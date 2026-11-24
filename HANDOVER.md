@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** on Wi-Fi and linked to the Flex; tuning not yet confirmed
+**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** tunes the Flex 6600 (confirmed by Manoj 2026-11-24)
 
 ---
 
@@ -61,7 +61,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   ~1,610 characters; the 1 KB line buffer dropped every one. Now 4 KB, and an
   over-long line is dropped whole with a log warning. After the fix the dial
   connected to <flex-ip> (API 1.4.0.0) from <dial-ip> and dropped
-  no lines.
+  no lines. **Manoj confirmed "Flex slice A" and the knob tunes the radio**
+  (checklist item 6, without `client bind`).
 - **Weak signal where the dial sits:** RSSI -91/-92 dBm on `<home-wifi>`;
   the first join after each restart fails (AuthenticationExpired) and the
   dial drops off now and then. Move it nearer the AP if it misbehaves.

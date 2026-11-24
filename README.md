@@ -5,8 +5,8 @@ A FlexRadio tuning dial on the Guition **JC3636K718C**: a 1.85-inch round
 the [esp-rs](https://github.com/esp-rs) stack (`esp-hal` 1.2, `esp-radio`,
 Embassy, `no_std`).
 
-> **Status:** runs on the board: screen, Wi-Fi, settings page and the Flex
-> link work. Tuning, touch, LED ring and the TCI link are not yet confirmed.
+> **Status:** runs on the board: screen, Wi-Fi, settings page and Flex
+> tuning work. Touch, LED ring and the TCI link are not yet confirmed.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
