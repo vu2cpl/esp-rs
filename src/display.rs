@@ -162,12 +162,29 @@ impl DrawTarget for Frame {
         let area = area.intersection(&self.bounding_box());
         let Some(br) = area.bottom_right() else { return Ok(()) };
         let raw = color.into_storage();
-        let (hi, lo) = ((raw >> 8) as u8, raw as u8);
-        for y in area.top_left.y as usize..=br.y as usize {
-            let row = &mut self.buf[(y * W + area.top_left.x as usize) * 2..(y * W + br.x as usize + 1) * 2];
-            for px in row.chunks_exact_mut(2) {
-                px[0] = hi;
-                px[1] = lo;
+        // Two big-endian pixels per 32-bit word: PSRAM is slow per access, so
+        // write words, not bytes (byte-wise clears cost ~10 ms a frame).
+        let px = [(raw >> 8) as u8, raw as u8];
+        let word = u32::from_ne_bytes([px[0], px[1], px[0], px[1]]);
+        let full_rows = area.top_left.x == 0 && br.x as usize == W - 1;
+        let mut fill = |a: usize, b: usize| {
+            let bytes = &mut self.buf[a..b];
+            let (pre, mid, post) = unsafe { bytes.align_to_mut::<u32>() };
+            for (i, v) in pre.iter_mut().enumerate() {
+                *v = px[i % 2];
+            }
+            mid.fill(word);
+            let off = pre.len() + mid.len() * 4;
+            for (i, v) in post.iter_mut().enumerate() {
+                *v = px[(off + i) % 2];
+            }
+        };
+        let (x0, x1) = (area.top_left.x as usize, br.x as usize + 1);
+        if full_rows {
+            fill(area.top_left.y as usize * W * 2, (br.y as usize + 1) * W * 2);
+        } else {
+            for y in area.top_left.y as usize..=br.y as usize {
+                fill((y * W + x0) * 2, (y * W + x1) * 2);
             }
         }
         Ok(())

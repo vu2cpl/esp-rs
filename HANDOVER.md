@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** tunes the Flex 6600 (confirmed by Manoj 2026-11-24)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24)
 
 ---
 
@@ -69,6 +69,37 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - **LED ring works (2026-11-24):** it was on but invisible: levels 10-14
   of 255 with one LED lit. Now lit LEDs run near full, the idle track about
   10 %, and a start-up sweep lights each LED in turn. Manoj: "ok now".
+- **New screen (2026-11-24):** layout "A" (VFO scale ticks round the rim,
+  sliding as you tune) in the "B" colours (navy #070b12, teal #2fd3b4),
+  chosen by Manoj from three mockups. Band/mode pills, BAND and MODE pages
+  show neighbours either side, status dot pulses while connecting.
+- **Smoothness work (2026-11-24), Manoj: "much better", "now its fine,
+  still not perfect":**
+  - The UI runs on the **second core** (`esp_rtos::start_second_core`,
+    16 KB stack, its own embassy executor). On core 0 a ~40 ms frame of
+    drawing plus blocking SPI delayed the knob, Wi-Fi and the Flex link.
+  - **QSPI at 80 MHz** (was 40). madpsy ran 80; his 40 is a temporary test
+    that didn't fix anything. Full flush ~11 ms. Watch for speckles.
+  - Frames up to 50/s (`FRAME` 20 ms). While tuning only rows 0..214 are
+    redrawn and sent; the rest only when `bottom_key()` changes.
+  - `fill_solid` writes 32-bit words (PSRAM is slow per access).
+  - Scale: one plain detent lands at once; accelerated spins slide 55 % per
+    frame; band changes spin from a few divisions short.
+  - Knob: a detent isn't dropped when its task ran late (pulse already over).
+  - Measured: draw ~13 ms, full flush ~11 ms.
+- **Band/frequency jumping fixed:** late echoes of older steps arrived after
+  the old 400 ms ignore window. Now `RadioState::pending` holds the last
+  frequency the dial sent and radio reports are ignored until that one comes
+  back (or 2 s pass).
+- **Battery (2026-11-24):** GPIO6 ADC1, curve calibration, x2 divider, the
+  ESPHome/madpsy volts-to-percent curve. 64 samples per reading, middle 32
+  averaged; ~25 s smoothing; shown in 5 % steps with 4 % hysteresis
+  (it wandered and dipped into amber before). No charge-status pin:
+  "charging" = >= 4.13 V, or rising over 30 s, sticky until it falls twice.
+  On USB at 3.80 V it reads 50 % and may not show the bolt.
+- **Audio hardware exists but is unused:** PCM5100A DAC (I2S BCK 3, WS 45,
+  DOUT 42) and an NS4150B mono speaker amp (enable GPIO46). Manoj asked what
+  the socket at the back is; not identified yet (speaker or battery?).
 - **USB checks reset the dial:** `espflash board-info` resets it and
   `read-flash` leaves it in the bootloader (page unreachable) until
   `espflash reset`. Don't poke it over USB while Manoj is testing.
@@ -119,8 +150,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 2. Choose a licence. The ST77916 init table reached this repo through
    madpsy/ubersdr_dial (GPL-3.0); GPL-3.0 is the safe choice if it ever goes
    public.
-3. Backlight brightness (GPIO21 is PWM-able; it's plain on/off now).
-4. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
+3. Backlight brightness (GPIO21 is PWM-able; it's plain on/off now), and
+   an LED-ring brightness setting.
+4. Smoothness: Manoj says "not perfect". Next options: tearing-free updates
+   if the panel's TE pin is wired; double buffering so drawing overlaps the
+   DMA send; rolling digits.
+5. Identify the socket at the back of the board; audio out (sidetone or
+   radio audio over TCI) if Manoj wants it.
+6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
+   do.
+7. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 
 ## Conventions (see ~/.claude/CLAUDE.md)

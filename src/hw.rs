@@ -35,10 +35,12 @@ pub async fn knob_task(mut cw: Input<'static>, mut ccw: Input<'static>) -> ! {
             Either::Second(()) => -1i8,
         };
         let at = Instant::now();
-        // Debounce: a real detent is still low a few ms later.
+        // Debounce: a real detent is still low a few ms later. If this task
+        // ran late (the screen was busy), trust the edge rather than drop a
+        // detent whose pulse has already ended.
         Timer::after(Duration::from_millis(3)).await;
         let pin = if dir > 0 { &mut cw } else { &mut ccw };
-        if pin.is_high() {
+        if pin.is_high() && at.elapsed() < Duration::from_millis(10) {
             continue;
         }
         let _ = EVENTS.try_send(Event::Knob { dir, at });

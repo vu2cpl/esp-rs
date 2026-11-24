@@ -130,9 +130,11 @@ pub struct RadioState {
     pub volume: u8,
     /// Last frequency used on each band, so band jumps return there.
     pub band_memory: [u32; BANDS.len()],
-    /// When the dial last changed the frequency itself. Echoes from the radio
-    /// older than this are ignored for a moment so fast tuning doesn't jitter.
-    pub local_tune_at: Option<Instant>,
+    /// The last frequency the dial sent, and when. Until the radio reports
+    /// that frequency back, its other reports are echoes of older steps and
+    /// are ignored (applying them made the band and frequency jump back and
+    /// forth while tuning).
+    pub pending: Option<(u32, Instant)>,
 }
 
 impl RadioState {
@@ -150,19 +152,30 @@ impl RadioState {
             mode: None,
             volume: 50,
             band_memory: mem,
-            local_tune_at: None,
+            pending: None,
         }
     }
 
-    /// Apply a frequency report from the radio, unless the dial tuned in the
-    /// last 400 ms (the report may be an echo of an older step).
+    /// Apply a frequency report from the radio, unless it is an echo of an
+    /// older step the dial sent. If the radio never confirms (it clamped or
+    /// rejected the step), its own word wins after 2 s.
     pub fn radio_freq(&mut self, hz: u32) {
-        if let Some(t) = self.local_tune_at
-            && t.elapsed() < Duration::from_millis(400)
-        {
-            return;
+        if let Some((want, at)) = self.pending {
+            if hz == want {
+                self.pending = None;
+            } else if at.elapsed() < Duration::from_secs(2) {
+                return;
+            } else {
+                self.pending = None;
+            }
         }
         self.set_freq(hz);
+    }
+
+    /// The dial tuned the radio itself: show it now and expect the echo.
+    pub fn local_freq(&mut self, hz: u32) {
+        self.set_freq(hz);
+        self.pending = Some((hz, Instant::now()));
     }
 
     pub fn set_freq(&mut self, hz: u32) {

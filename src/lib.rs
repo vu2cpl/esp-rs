@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod battery;
 pub mod display;
 pub mod hw;
 pub mod portal;

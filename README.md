@@ -19,7 +19,12 @@ Embassy, `no_std`).
   - **VOL:** slice AF level.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
-- **Screen:** link status, band, frequency, mode, step, and the dial's IP.
+- **Screen:** a VFO scale round the rim that slides as you tune, band and
+  mode pills, the frequency, the page's control, link status with a dot,
+  battery level and the dial's IP. Navy and teal.
+- **Battery:** percentage and icon (amber below 30 %, red below 15 %, a bolt
+  while charging). The board has no charge-status pin, so "charging" is
+  guessed from the voltage.
 - **LED ring:** shows the page (tuning position, volume level, band, mode).
   Red all round when there's no link. Each LED lights in turn at start-up.
 - **Haptic tick** on each detent and a click on each touch.
@@ -90,11 +95,12 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/display.rs` | ST77916 QSPI driver and PSRAM framebuffer |
 | `src/st77916_init.rs` | Vendor panel init table (generated, don't edit) |
 | `src/hw.rs` | Knob, CST816 touch, DRV2605 haptic, LED ring |
-| `src/ui.rs` | Screen layout, pages, knob behaviour |
+| `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
+| `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |
 | `docs/hardware.md` | Board pin map and sources |
 
 ## Credits

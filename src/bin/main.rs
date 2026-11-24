@@ -17,6 +17,8 @@ use embassy_net::{Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::{
+    system::Stack as CoreStack,
+    analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
     Async,
     clock::CpuClock,
     dma_rx_buffer, dma_tx_buffer,
@@ -39,7 +41,7 @@ use esp_radio::wifi::{
 use esp_storage::FlashStorage;
 use knob_dial::{
     display::{DMA_CHUNK, FB_BYTES, Frame, Panel},
-    hw, portal, radio,
+    battery, hw, portal, radio,
     settings::{Backend, Settings},
     shared, ui,
 };
@@ -85,7 +87,7 @@ async fn main(spawner: Spawner) -> ! {
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
         peripherals.SPI2,
-        SpiConfig::default().with_frequency(Rate::from_mhz(40)).with_mode(SpiMode::_0),
+        SpiConfig::default().with_frequency(Rate::from_mhz(80)).with_mode(SpiMode::_0),
     )
     .unwrap()
     .with_sck(peripherals.GPIO11)
@@ -127,6 +129,11 @@ async fn main(spawner: Spawner) -> ! {
     // ---- knob (external 10k pull-ups)
     let knob_cw = Input::new(peripherals.GPIO1, InputConfig::default());
     let knob_ccw = Input::new(peripherals.GPIO2, InputConfig::default());
+
+    // ---- Battery: GPIO6 via a 1/2 divider, ADC1 with curve calibration
+    let mut adc_cfg = AdcConfig::new();
+    let bat_pin = adc_cfg.enable_pin_with_cal::<_, AdcCalCurve<_>>(peripherals.GPIO6, Attenuation::_11dB);
+    let adc = Adc::new(peripherals.ADC1, adc_cfg);
 
     // ---- LED ring: WS2812 x13 on GPIO0 (also the BOOT strap; fine after reset)
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
@@ -192,8 +199,30 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
+    spawner.spawn(battery_task(adc, bat_pin).unwrap());
 
-    ui::Ui::new(st.led_ring).run(panel, fb).await
+    // The screen gets the second core to itself: a frame takes ~40 ms of
+    // drawing and blocking SPI, which on this core delayed the knob, Wi-Fi
+    // and the radio link (the dial felt sluggish and dropped detents).
+    let led_ring = st.led_ring;
+    let app_stack = mk_static!(CoreStack<16384>, CoreStack::new());
+    esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
+        let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
+        exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring).unwrap()));
+    });
+    loop {
+        Timer::after(Duration::from_secs(3600)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn ui_task(panel: Panel, fb: Frame, led_ring: bool) {
+    ui::Ui::new(led_ring).run(panel, fb).await
+}
+
+#[embassy_executor::task]
+async fn battery_task(adc: Adc<'static, esp_hal::peripherals::ADC1<'static>, esp_hal::Blocking>, pin: battery::Pin) {
+    battery::task(adc, pin).await
 }
 
 type Leds = RmtSmartLeds<'static, { buffer_size::<RGB8>(hw::RING_LEDS) }, esp_hal::Blocking, RGB8, color_order::Grb>;
