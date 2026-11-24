@@ -114,6 +114,15 @@ impl Ui {
                 self.tap(x as i32, y as i32);
             }
             Event::LongPress { .. } => {}
+            Event::Hold5s => {
+                hw::HAPTIC.signal(Buzz::Click);
+                let mut st = shared::settings();
+                st.force_setup = true;
+                if shared::save_settings(st) {
+                    log::info!("5 s hold: restarting into setup mode");
+                    esp_hal::system::software_reset();
+                }
+            }
         }
     }
 

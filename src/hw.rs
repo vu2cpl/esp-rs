@@ -18,6 +18,8 @@ pub enum Event {
     Knob { dir: i8, at: Instant },
     Tap { x: u16, y: u16 },
     LongPress { x: u16, y: u16 },
+    /// Finger held 5 s: go to setup mode.
+    Hold5s,
 }
 
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 32> = Channel::new();
@@ -121,6 +123,7 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
     let mut last_buzz = Instant::from_ticks(0);
     // (start, x, y, long-press already sent)
     let mut down: Option<(Instant, u16, u16, bool)> = None;
+    let mut hold_sent = false;
 
     loop {
         let timeout = if down.is_some() { Duration::from_millis(120) } else { Duration::from_secs(3600) };
@@ -129,6 +132,7 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
             Either::First(Ok(())) => {
                 if let Some((f, x, y)) = touch_read(&mut i2c).await {
                     if f == 0 {
+                        hold_sent = false;
                         release(&mut down);
                     } else {
                         match &mut down {
@@ -138,12 +142,20 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
                                     *sent = true;
                                     let _ = EVENTS.try_send(Event::LongPress { x: *x0, y: *y0 });
                                 }
+                                if !hold_sent && t.elapsed() > Duration::from_secs(5) {
+                                    hold_sent = true;
+                                    let _ = EVENTS.try_send(Event::Hold5s);
+                                }
                             }
                         }
                     }
                 }
             }
-            Either::First(Err(_)) => release(&mut down), // pulses stopped: finger lifted
+            Either::First(Err(_)) => {
+                // Pulses stopped: finger lifted.
+                hold_sent = false;
+                release(&mut down);
+            }
             Either::Second(b) => {
                 if !haptic {
                     continue;

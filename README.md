@@ -34,9 +34,11 @@ Pick one on the settings page.
 
 ## Setup
 
-1. **First power-on**, or **touch and hold the screen while switching on**:
-   the dial starts a hotspot **`vu2cpl-knob-dial-setup`**, password
-   **`vu2cpl1234`**, and its screen says so.
+1. **First power-on**, or **hold the screen for 5 seconds while the dial is
+   running**: it restarts into a hotspot **`vu2cpl-knob-dial-setup`**,
+   password **`vu2cpl1234`**, and its screen says so. Your saved settings
+   stay until you save new ones. (Holding the screen *while switching on*
+   doesn't work: the touch chip calibrates a finger that is already down.)
 2. Join it from a phone or the Mac. The setup page should open by itself; if
    not, open **http://192.168.4.1**.
 3. Enter the **Trusted** Wi-Fi (the network the Mac is on, not the IoT

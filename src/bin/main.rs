@@ -111,8 +111,18 @@ async fn main(spawner: Spawner) -> ! {
     let tp_int = Input::new(peripherals.GPIO7, InputConfig::default().with_pull(Pull::Up));
     hw::touch_reset(&mut tp_rst).await;
 
-    // Setup mode: never configured, or the screen held while switching on.
-    let setup = !st.is_configured() || hw::touch_held(&mut i2c, Duration::from_millis(1500)).await;
+    // Setup mode: never configured, or asked for by a 5 s hold on the screen
+    // (which sets force_setup and restarts). A hold *at power-on* is also
+    // checked, but is unreliable: the touch chip calibrates a finger that is
+    // already down at reset into its baseline.
+    let setup = !st.is_configured()
+        || st.force_setup
+        || hw::touch_held(&mut i2c, Duration::from_millis(1500)).await;
+    if st.force_setup {
+        let mut cleared = st.clone();
+        cleared.force_setup = false;
+        shared::save_settings(cleared);
+    }
 
     // ---- knob (external 10k pull-ups)
     let knob_cw = Input::new(peripherals.GPIO1, InputConfig::default());

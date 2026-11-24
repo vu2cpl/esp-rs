@@ -37,6 +37,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   "Flex: finding radio". Discovery is a broadcast and never crosses VLANs:
   always enter the radio IP <flex-ip>.
 - Wi-Fi join works (DHCP address shown on screen). DRV2605L found (id 7).
+- **Setup trigger:** hold the screen 5 s while running (sets `force_setup`,
+  restarts into the hotspot). The hold-at-power-on check failed on the
+  board: the CST816 baselines a finger present at reset. To force setup over
+  USB instead: `espflash erase-region --chip esp32s3 --port <dial> 0x800000
+  0x10000` (clears all settings).
+- 2026-11-24: second flash (5 s hold), settings cleared, setup screen shown
+  again. After a reset the USB port sometimes vanishes for a while; check
+  the screen rather than assuming a crash.
 
 ## Bring-up checklist (do in order, on hardware)
 

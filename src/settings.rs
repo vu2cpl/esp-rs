@@ -39,6 +39,9 @@ pub struct Settings {
     pub tci_port: u16,
     pub haptic: bool,
     pub led_ring: bool,
+    /// Set by a 5 s hold on the screen: the next boot starts the setup
+    /// hotspot (and clears this flag), keeping everything else.
+    pub force_setup: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +56,7 @@ impl Default for Settings {
             tci_port: 50001,
             haptic: true,
             led_ring: true,
+            force_setup: false,
         }
     }
 }
@@ -87,6 +91,7 @@ impl Settings {
                 "tci_port" => st.tci_port = v.parse().unwrap_or(50001),
                 "haptic" => st.haptic = v != "0",
                 "led_ring" => st.led_ring = v != "0",
+                "force_setup" => st.force_setup = v == "1",
                 _ => {}
             }
         }
@@ -98,7 +103,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nforce_setup={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -108,6 +113,7 @@ impl Settings {
             self.tci_port,
             self.haptic as u8,
             self.led_ring as u8,
+            self.force_setup as u8,
         );
         out
     }
