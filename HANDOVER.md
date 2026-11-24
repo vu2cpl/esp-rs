@@ -18,6 +18,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 
 ## Current state
 
+- Repo: https://github.com/vu2cpl/esp-rs (private, branch `master`).
 - `cargo build --release` is clean (one linker RWX warning, the same as the
   stock esp-generate template). App image 650 KB of an 8 MB slot.
 - `espflash save-image` with `partitions.csv` succeeds (dry run, no board).
@@ -74,7 +75,6 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 3. Backlight brightness (GPIO21 is PWM-able; it's plain on/off now).
 4. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
-5. Create the private GitHub repo (not done yet).
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 
