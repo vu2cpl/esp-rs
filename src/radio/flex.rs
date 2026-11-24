@@ -50,7 +50,18 @@ pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
         });
         let ip = match st.flex_host.parse::<Ipv4Address>() {
             Ok(ip) => ip,
-            Err(_) => discover(stack).await,
+            Err(_) => match embassy_time::with_timeout(Duration::from_secs(20), discover(stack)).await {
+                Ok(ip) => ip,
+                Err(_) => {
+                    // Discovery is a broadcast: it never crosses VLANs or
+                    // subnets. Say so instead of searching silently forever.
+                    update(|s| {
+                        s.label.clear();
+                        let _ = s.label.push_str("Flex: set radio IP");
+                    });
+                    discover(stack).await
+                }
+            },
         };
         log::info!("flex: connecting to {ip}:{API_PORT}");
         update(|s| {

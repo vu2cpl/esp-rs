@@ -31,6 +31,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   before flashing.
 - espflash's `monitor` hung at "Connecting..." on this board; reading the
   port directly after `espflash reset` worked (see session notes).
+- **Network:** the dial must join the **Trusted** Wi-Fi (one VLAN, same as the
+  Mac), not `<iot-wifi>`. `<iot-wifi>` is an IoT VLAN, firewalled from the radio, so from there the dial reached neither the Flex (on another VLAN)
+  nor the Mac (TCI, settings page). First try on `<iot-wifi>` (2026-11-24) sat at
+  "Flex: finding radio". Discovery is a broadcast and never crosses VLANs:
+  always enter the radio IP <flex-ip>.
+- Wi-Fi join works (DHCP address shown on screen). DRV2605L found (id 7).
 
 ## Bring-up checklist (do in order, on hardware)
 

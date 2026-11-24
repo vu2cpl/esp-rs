@@ -39,9 +39,10 @@ Pick one on the settings page.
    **`vu2cpl1234`**, and its screen says so.
 2. Join it from a phone or the Mac. The setup page should open by itself; if
    not, open **http://192.168.4.1**.
-3. Enter the shack Wi-Fi, choose the link, fill in the radio IP
-   (`<flex-ip>`) or the AetherSDR computer's IP, and click
-   **Save and restart**.
+3. Enter the **Trusted** Wi-Fi (the network the Mac is on, not the IoT
+   `<iot-wifi>`, which is firewalled away from the radio), choose the link, fill
+   in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the
+   AetherSDR computer's IP, and click **Save and restart**.
 4. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
