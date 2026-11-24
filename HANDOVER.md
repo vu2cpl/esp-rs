@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** builds, never run on hardware
+**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** boots on hardware; setup screen verified
 
 ---
 
@@ -22,9 +22,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - `cargo build --release` is clean (one linker RWX warning, the same as the
   stock esp-generate template). App image 650 KB of an 8 MB slot.
 - `espflash save-image` with `partitions.csv` succeeds (dry run, no board).
-- **Nothing has run on the board.** No dial was plugged in during the first
-  session; the only USB serial port, `/dev/cu.usbmodem13101`, belonged to
-  AetherSDR and was left alone.
+- **First flash 2026-11-24** (board MAC 44:bd:8d:6e:40:1c, enumerates as
+  `/dev/cu.usbmodem13301`, USB 303a). Boot log: PSRAM 8 MB octal OK, setup
+  mode AP up. Manoj confirmed the setup screen is readable, right way up,
+  correct colours. Checklist items 1-3 done; 4 onwards not yet tested.
+- `/dev/cu.usbmodem13101` (USB 2192:0010) is held by AetherSDR: a different
+  device. Never flash it; check the MAC above with `espflash board-info`
+  before flashing.
+- espflash's `monitor` hung at "Connecting..." on this board; reading the
+  port directly after `espflash reset` worked (see session notes).
 
 ## Bring-up checklist (do in order, on hardware)
 
