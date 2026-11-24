@@ -5,8 +5,9 @@ A FlexRadio tuning dial on the Guition **JC3636K718C**: a 1.85-inch round
 the [esp-rs](https://github.com/esp-rs) stack (`esp-hal` 1.2, `esp-radio`,
 Embassy, `no_std`).
 
-> **Status:** runs on the board: screen, Wi-Fi, settings page and Flex
-> tuning work. Touch, LED ring and the TCI link are not yet confirmed.
+> **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
+> tuning and the LED ring work. Touch pages and the TCI link are not yet
+> confirmed.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
@@ -20,7 +21,7 @@ Embassy, `no_std`).
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
 - **Screen:** link status, band, frequency, mode, step, and the dial's IP.
 - **LED ring:** shows the page (tuning position, volume level, band, mode).
-  Dim red when there's no link.
+  Red all round when there's no link. Each LED lights in turn at start-up.
 - **Haptic tick** on each detent and a click on each touch.
 
 ## Two ways to reach the radio

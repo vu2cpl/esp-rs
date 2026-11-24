@@ -66,6 +66,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - **Weak signal where the dial sits:** RSSI -91/-92 dBm on `<home-wifi>`;
   the first join after each restart fails (AuthenticationExpired) and the
   dial drops off now and then. Move it nearer the AP if it misbehaves.
+- **LED ring works (2026-11-24):** it was on but invisible: levels 10-14
+  of 255 with one LED lit. Now lit LEDs run near full, the idle track about
+  10 %, and a start-up sweep lights each LED in turn. Manoj: "ok now".
 - **USB checks reset the dial:** `espflash board-info` resets it and
   `read-flash` leaves it in the bootloader (page unreachable) until
   `espflash reset`. Don't poke it over USB while Manoj is testing.

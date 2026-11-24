@@ -293,29 +293,36 @@ impl Ui {
             return;
         }
         let st = radio::snapshot();
-        let mut leds = [RGB8::default(); RING_LEDS];
+        // Levels out of 255. madpsy's 40 was barely visible on Manoj's board
+        // (the ring sits behind the knob's diffuser), so the lit LEDs run near
+        // full and the idle track at about 10 %.
+        let track = RGB8::new(10, 14, 28);
+        let mut leds = [track; RING_LEDS];
         if st.link != Link::Up {
-            leds[0] = RGB8::new(12, 0, 0);
+            leds = [RGB8::new(60, 0, 0); RING_LEDS];
         } else {
             match self.page {
                 Page::Tune => {
+                    // A bright dot with dim neighbours that walks round as you tune.
                     let pos = (st.freq_hz / STEPS[self.step_idx]) as usize % RING_LEDS;
-                    leds[pos] = RGB8::new(0, 10, 14);
+                    leds[(pos + RING_LEDS - 1) % RING_LEDS] = RGB8::new(0, 50, 70);
+                    leds[(pos + 1) % RING_LEDS] = RGB8::new(0, 50, 70);
+                    leds[pos] = RGB8::new(0, 200, 255);
                 }
                 Page::Volume => {
-                    let n = st.volume as usize * RING_LEDS / 100;
+                    let n = (st.volume as usize * RING_LEDS).div_ceil(100);
                     for l in leds.iter_mut().take(n) {
-                        *l = RGB8::new(0, 12, 2);
+                        *l = RGB8::new(0, 220, 40);
                     }
                 }
                 Page::Band => {
                     if let Some(b) = band_of(st.freq_hz) {
-                        leds[b % RING_LEDS] = RGB8::new(14, 8, 0);
+                        leds[b % RING_LEDS] = RGB8::new(255, 140, 0);
                     }
                 }
                 Page::Mode => {
                     if let Some(i) = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m)) {
-                        leds[i % RING_LEDS] = RGB8::new(10, 0, 14);
+                        leds[i % RING_LEDS] = RGB8::new(170, 0, 255);
                     }
                 }
             }

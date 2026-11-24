@@ -200,7 +200,17 @@ type Leds = RmtSmartLeds<'static, { buffer_size::<RGB8>(hw::RING_LEDS) }, esp_ha
 
 #[embassy_executor::task]
 async fn led_task(mut leds: Leds) {
+    // Start-up sweep: each LED in turn, so a dead ring is obvious at a glance.
+    for i in 0..hw::RING_LEDS {
+        let mut f = [RGB8::default(); hw::RING_LEDS];
+        f[i] = RGB8::new(200, 200, 200);
+        if let Err(e) = leds.write(f) {
+            warn!("led ring: {e:?}");
+        }
+        embassy_time::Timer::after_millis(60).await;
+    }
     let _ = leds.write([RGB8::default(); hw::RING_LEDS]);
+    info!("led ring: start-up sweep done");
     loop {
         let frame = hw::RING.wait().await;
         if let Err(e) = leds.write(frame) {
