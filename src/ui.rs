@@ -353,7 +353,7 @@ pub async fn setup_screen(mut panel: Panel, mut fb: Frame) -> ! {
     text(&mut fb, &F_SMALL, "password", 180, 196, DIM);
     text(&mut fb, &F_SMALL, portal::AP_PASS, 180, 224, FG);
     text(&mut fb, &F_SMALL, "then open", 180, 264, DIM);
-    text(&mut fb, &F_SMALL, "192.168.4.1", 180, 292, FG);
+    text(&mut fb, &F_SMALL, portal::AP_IP_STR, 180, 292, FG);
     panel.flush(&fb);
     panel.backlight(true);
     loop {

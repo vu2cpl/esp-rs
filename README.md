@@ -40,7 +40,8 @@ Pick one on the settings page.
    stay until you save new ones. (Holding the screen *while switching on*
    doesn't work: the touch chip calibrates a finger that is already down.)
 2. Join it from a phone or the Mac. The setup page should open by itself; if
-   not, open **http://192.168.4.1**.
+   not, open **http://192.168.71.1**. Turn off any VPN on
+   the phone first: a VPN can route the page somewhere else.
 3. Enter the **Trusted** Wi-Fi (the network the Mac is on, not the IoT
    `<iot-wifi>`, which is firewalled away from the radio), choose the link, fill
    in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the

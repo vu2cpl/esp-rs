@@ -1,9 +1,9 @@
 //! The settings web page, plus the captive-portal plumbing for setup mode.
 //!
 //! Setup mode (first boot, or the screen held while switching on): the dial
-//! is an access point `vu2cpl-knob-dial-setup` / `vu2cpl1234` at 192.168.4.1.
+//! is an access point `vu2cpl-knob-dial-setup` / `vu2cpl1234` at 192.168.71.1.
 //! A tiny DHCP server hands out addresses, a DNS responder answers every name
-//! with 192.168.4.1 so phones pop the page up, and the HTTP server serves the
+//! with 192.168.71.1 so phones pop the page up, and the HTTP server serves the
 //! form.
 //!
 //! In normal mode only the HTTP server runs, on the dial's LAN address, so the
@@ -27,7 +27,11 @@ use crate::{
 
 pub const AP_SSID: &str = "vu2cpl-knob-dial-setup";
 pub const AP_PASS: &str = "vu2cpl1234";
-pub const AP_IP: Ipv4Address = Ipv4Address::new(192, 168, 4, 1);
+/// Not the ESP default 192.168.4.1: the shack's Radio WireGuard VPN is
+/// 192.168.4.0/24, so a phone with that VPN up sent the page to the gateway.
+/// 192.168.71.0/24 is unused in the shack (vlan-setup address plan).
+pub const AP_IP: Ipv4Address = Ipv4Address::new(192, 168, 71, 1);
+pub const AP_IP_STR: &str = "192.168.71.1";
 
 // ------------------------------------------------------------------ HTTP
 
@@ -230,7 +234,7 @@ pub async fn dns_task(stack: Stack<'static>) -> ! {
 
 // ------------------------------------------------------------------ DHCP
 
-/// Minimal DHCP server for the setup AP: offers 192.168.4.2..=.9, the dial
+/// Minimal DHCP server for the setup AP: offers .2..=.9 in the AP subnet, the dial
 /// as router and DNS, and remembers nothing beyond the last few MACs.
 pub async fn dhcp_task(stack: Stack<'static>) -> ! {
     let mut rx_meta = [PacketMetadata::EMPTY; 4];
@@ -264,7 +268,8 @@ pub async fn dhcp_task(stack: Stack<'static>) -> ! {
                 s
             }
         };
-        let ip = [192, 168, 4, 2 + slot as u8];
+        let a = AP_IP.octets();
+        let ip = [a[0], a[1], a[2], 2 + slot as u8];
 
         let mut r = [0u8; 300];
         r[0] = 2; // BOOTREPLY

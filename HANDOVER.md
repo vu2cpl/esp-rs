@@ -42,6 +42,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   board: the CST816 baselines a finger present at reset. To force setup over
   USB instead: `espflash erase-region --chip esp32s3 --port <dial> 0x800000
   0x10000` (clears all settings).
+- **Setup hotspot is 192.168.71.1**, not the ESP default 192.168.4.1:
+  the shack's Radio WireGuard VPN is 192.168.4.0/24, and with it up the
+  phone sent 192.168.4.1 to an nginx in the shack instead of the dial.
 - 2026-11-24: second flash (5 s hold), settings cleared, setup screen shown
   again. After a reset the USB port sometimes vanishes for a while; check
   the screen rather than assuming a crash.

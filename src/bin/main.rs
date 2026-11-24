@@ -156,7 +156,7 @@ async fn main(spawner: Spawner) -> ! {
             dns_servers: Default::default(),
         });
         let (stack, runner) = embassy_net::new(Interface::access_point(), net, resources, seed);
-        shared::set_ip("192.168.4.1");
+        shared::set_ip(portal::AP_IP_STR);
         spawner.spawn(net_task(runner).unwrap());
         spawner.spawn(ap_keep(controller).unwrap());
         spawner.spawn(dhcp_task(stack).unwrap());
