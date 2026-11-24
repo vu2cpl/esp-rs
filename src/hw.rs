@@ -115,9 +115,12 @@ pub async fn touch_held(i2c: &mut I2c<'static, Async>, window: Duration) -> bool
     seen > 0
 }
 
-/// Owns the I2C bus shared by touch and haptic. Touch reports come on INT
-/// (pulsed repeatedly while a finger is down); a gap in the pulses is a
-/// release.
+/// Owns the I2C bus shared by touch and haptic.
+///
+/// A touch starts on an INT edge. While a finger is down the chip is asked
+/// every 100 ms whether it is still there: INT pulses can't be trusted to
+/// repeat during a steady hold (relying on them made every hold look like a
+/// tap on the board, so the 5 s setup hold never fired).
 pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, haptic_on: bool) -> ! {
     let haptic = haptic_on && haptic_init(&mut i2c).await;
     let mut last_buzz = Instant::from_ticks(0);
@@ -126,35 +129,34 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
     let mut hold_sent = false;
 
     loop {
-        let timeout = if down.is_some() { Duration::from_millis(120) } else { Duration::from_secs(3600) };
+        let timeout = if down.is_some() { Duration::from_millis(100) } else { Duration::from_secs(3600) };
         let ev = select(with_timeout(timeout, int.wait_for_falling_edge()), HAPTIC.wait()).await;
         match ev {
-            Either::First(Ok(())) => {
-                if let Some((f, x, y)) = touch_read(&mut i2c).await {
-                    if f == 0 {
-                        hold_sent = false;
-                        release(&mut down);
-                    } else {
-                        match &mut down {
-                            None => down = Some((Instant::now(), x, y, false)),
-                            Some((t, x0, y0, sent)) => {
-                                if !*sent && t.elapsed() > Duration::from_millis(800) {
-                                    *sent = true;
-                                    let _ = EVENTS.try_send(Event::LongPress { x: *x0, y: *y0 });
-                                }
-                                if !hold_sent && t.elapsed() > Duration::from_secs(5) {
-                                    hold_sent = true;
-                                    let _ = EVENTS.try_send(Event::Hold5s);
-                                }
+            // An edge, or a poll tick while a finger is down: read the chip.
+            Either::First(r) => {
+                if r.is_err() && down.is_none() {
+                    continue;
+                }
+                match touch_read(&mut i2c).await {
+                    Some((f, x, y)) if f > 0 => match &mut down {
+                        None => down = Some((Instant::now(), x, y, false)),
+                        Some((t, x0, y0, sent)) => {
+                            if !*sent && t.elapsed() > Duration::from_millis(800) {
+                                *sent = true;
+                                let _ = EVENTS.try_send(Event::LongPress { x: *x0, y: *y0 });
+                            }
+                            if !hold_sent && t.elapsed() > Duration::from_secs(5) {
+                                hold_sent = true;
+                                let _ = EVENTS.try_send(Event::Hold5s);
                             }
                         }
+                    },
+                    // No finger (or the chip didn't answer): released.
+                    _ => {
+                        hold_sent = false;
+                        release(&mut down);
                     }
                 }
-            }
-            Either::First(Err(_)) => {
-                // Pulses stopped: finger lifted.
-                hold_sent = false;
-                release(&mut down);
             }
             Either::Second(b) => {
                 if !haptic {

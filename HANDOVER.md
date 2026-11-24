@@ -42,6 +42,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   board: the CST816 baselines a finger present at reset. To force setup over
   USB instead: `espflash erase-region --chip esp32s3 --port <dial> 0x800000
   0x10000` (clears all settings).
+- **Touch:** the CST816 doesn't reliably keep pulsing INT during a steady
+  hold, so a hold looked like a tap and the 5 s setup hold never fired.
+  `hw::i2c_task` now polls the chip every 100 ms while a finger is down.
+  Not yet confirmed on the board.
 - **Setup hotspot is 192.168.71.1**, not the ESP default 192.168.4.1:
   the shack's Radio WireGuard VPN is 192.168.4.0/24, and with it up the
   phone sent 192.168.4.1 to an nginx in the shack instead of the dial.
