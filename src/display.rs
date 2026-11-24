@@ -1,0 +1,179 @@
+//! ST77916 360x360 round panel over QSPI, plus a PSRAM framebuffer that
+//! `embedded-graphics` draws into.
+//!
+//! QSPI framing (same as ESP-IDF `esp_lcd_st77916`, see docs/hardware.md):
+//! - register write: opcode 0x02 on 1 line, 24-bit address `00 CMD 00`,
+//!   parameters on 1 line;
+//! - pixel write: opcode 0x32 on 1 line, address `00 2C 00` for the first
+//!   chunk and `00 3C 00` to continue, RGB565 big-endian pixels on 4 lines.
+
+use core::convert::Infallible;
+
+use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use esp_hal::{
+    Blocking,
+    delay::Delay,
+    gpio::Output,
+    spi::master::{Address, Command, DataMode, SpiDma},
+};
+
+use crate::st77916_init;
+
+pub const W: usize = 360;
+pub const H: usize = 360;
+pub const FB_BYTES: usize = W * H * 2;
+
+/// Bytes per DMA transaction. Must not exceed the TX DMA buffer handed to the
+/// SPI bus in main.rs (`dma_buffers!(.., DMA_CHUNK)`).
+pub const DMA_CHUNK: usize = 32_400; // 45 full rows
+
+pub struct Panel {
+    spi: SpiDma<'static, Blocking>,
+    rst: Output<'static>,
+    bl: Output<'static>,
+}
+
+impl Panel {
+    pub fn new(spi: SpiDma<'static, Blocking>, rst: Output<'static>, bl: Output<'static>) -> Self {
+        Self { spi, rst, bl }
+    }
+
+    fn cmd(&mut self, cmd: u8, data: &[u8]) {
+        let r = self.spi.half_duplex_write(
+            DataMode::Single,
+            Command::_8Bit(0x02, DataMode::Single),
+            Address::_24Bit((cmd as u32) << 8, DataMode::Single),
+            0,
+            data,
+        );
+        if let Err(e) = r {
+            log::warn!("lcd cmd {cmd:#04x}: {e:?}");
+        }
+    }
+
+    /// Hardware reset, vendor init table, RGB565, inversion on, sleep out,
+    /// display on. Leaves the backlight off; call [`Panel::backlight`] after
+    /// the first frame so the panel's power-on noise is never seen.
+    pub fn init(&mut self) {
+        let delay = Delay::new();
+        self.bl.set_low();
+        self.rst.set_high();
+        delay.delay_millis(10);
+        self.rst.set_low();
+        delay.delay_millis(10);
+        self.rst.set_high();
+        delay.delay_millis(120);
+
+        for (cmd, data) in st77916_init::INIT {
+            self.cmd(*cmd, data);
+        }
+        self.cmd(0x3A, &[0x55]); // COLMOD: RGB565
+        self.cmd(0x21, &[]); // INVON: the panel is wired inverted
+        self.cmd(0x36, &[0x00]); // MADCTL: factory orientation, no mirroring
+        self.cmd(0x11, &[]); // sleep out
+        delay.delay_millis(120);
+        self.cmd(0x29, &[]); // display on
+        delay.delay_millis(20);
+    }
+
+    pub fn backlight(&mut self, on: bool) {
+        if on { self.bl.set_high() } else { self.bl.set_low() }
+    }
+
+    fn window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {
+        self.cmd(0x2A, &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8]);
+        self.cmd(0x2B, &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8]);
+    }
+
+    /// Send rows `y0..y1` (exclusive) of the framebuffer to the panel.
+    pub fn flush_rows(&mut self, fb: &Frame, y0: usize, y1: usize) {
+        let y1 = y1.min(H);
+        if y0 >= y1 {
+            return;
+        }
+        self.window(0, y0 as u16, (W - 1) as u16, (y1 - 1) as u16);
+        let bytes = &fb.buf[y0 * W * 2..y1 * W * 2];
+        let mut first = true;
+        for chunk in bytes.chunks(DMA_CHUNK) {
+            let ramwr = if first { 0x2C } else { 0x3C };
+            first = false;
+            if let Err(e) = self.spi.half_duplex_write(
+                DataMode::Quad,
+                Command::_8Bit(0x32, DataMode::Single),
+                Address::_24Bit(ramwr << 8, DataMode::Single),
+                0,
+                chunk,
+            ) {
+                log::warn!("lcd pixels: {e:?}");
+                return;
+            }
+        }
+    }
+
+    pub fn flush(&mut self, fb: &Frame) {
+        self.flush_rows(fb, 0, H);
+    }
+}
+
+/// 360x360 RGB565 framebuffer, stored big-endian (the panel's byte order) so
+/// a flush is a straight copy.
+pub struct Frame {
+    buf: &'static mut [u8],
+}
+
+impl Frame {
+    /// `buf` must be at least [`FB_BYTES`] long (it lives in PSRAM).
+    pub fn new(buf: &'static mut [u8]) -> Self {
+        assert!(buf.len() >= FB_BYTES);
+        Self { buf: &mut buf[..FB_BYTES] }
+    }
+
+    #[inline]
+    fn put(&mut self, x: usize, y: usize, raw: u16) {
+        let i = (y * W + x) * 2;
+        self.buf[i] = (raw >> 8) as u8;
+        self.buf[i + 1] = raw as u8;
+    }
+}
+
+impl OriginDimensions for Frame {
+    fn size(&self) -> Size {
+        Size::new(W as u32, H as u32)
+    }
+}
+
+impl DrawTarget for Frame {
+    type Color = Rgb565;
+    type Error = Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        for Pixel(p, c) in pixels {
+            if p.x >= 0 && p.y >= 0 && (p.x as usize) < W && (p.y as usize) < H {
+                self.put(p.x as usize, p.y as usize, c.into_storage());
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
+        let area = area.intersection(&self.bounding_box());
+        let Some(br) = area.bottom_right() else { return Ok(()) };
+        let raw = color.into_storage();
+        let (hi, lo) = ((raw >> 8) as u8, raw as u8);
+        for y in area.top_left.y as usize..=br.y as usize {
+            let row = &mut self.buf[(y * W + area.top_left.x as usize) * 2..(y * W + br.x as usize + 1) * 2];
+            for px in row.chunks_exact_mut(2) {
+                px[0] = hi;
+                px[1] = lo;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
+        self.fill_solid(&self.bounding_box(), color)
+    }
+}

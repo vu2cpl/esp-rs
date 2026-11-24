@@ -1,0 +1,286 @@
+//! Knob Dial: a Flex / AetherSDR tuning dial on the Guition JC3636K718C
+//! (ESP32-S3, 1.85" 360x360 ST77916 round display, rotary knob).
+//! Pin map and sources: docs/hardware.md.
+
+#![no_std]
+#![no_main]
+#![deny(
+    clippy::mem_forget,
+    reason = "mem::forget is generally not safe to do with esp_hal types, especially those \
+    holding buffers for the duration of a data transfer."
+)]
+
+extern crate alloc;
+
+use embassy_executor::Spawner;
+use embassy_net::{Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
+use embassy_time::{Duration, Timer};
+use esp_backtrace as _;
+use esp_hal::{
+    Async,
+    clock::CpuClock,
+    dma_rx_buffer, dma_tx_buffer,
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
+    i2c::master::{Config as I2cConfig, I2c},
+    psram::Psram,
+    rmt::Rmt,
+    spi::{
+        Mode as SpiMode,
+        master::{Config as SpiConfig, Spi},
+    },
+    time::Rate,
+    timer::timg::TimerGroup,
+};
+use esp_hal_smartled::{RmtSmartLeds, WS2812_TIMING, buffer_size, color_order};
+use esp_radio::wifi::{
+    AuthenticationMethodConfig, Config as WifiConfig, Interface, WifiController, ap::AccessPointConfig,
+    sta::StationConfig,
+};
+use esp_storage::FlashStorage;
+use knob_dial::{
+    display::{DMA_CHUNK, FB_BYTES, Frame, Panel},
+    hw, portal, radio,
+    settings::{Backend, Settings},
+    shared, ui,
+};
+use log::{info, warn};
+use smart_leds::{RGB8, SmartLedsWrite};
+use static_cell::StaticCell;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+macro_rules! mk_static {
+    ($t:ty, $val:expr) => {{
+        static STATIC_CELL: StaticCell<$t> = StaticCell::new();
+        STATIC_CELL.init($val)
+    }};
+}
+
+#[allow(clippy::large_stack_frames, reason = "one-off setup in main")]
+#[esp_rtos::main]
+async fn main(spawner: Spawner) -> ! {
+    esp_println::logger::init_logger_from_env();
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 73744);
+    esp_alloc::heap_allocator!(size: 48 * 1024);
+
+    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    info!("knob-dial {} starting", env!("CARGO_PKG_VERSION"));
+
+    // ---- settings
+    let st = shared::init(FlashStorage::new(peripherals.FLASH));
+
+    // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
+    let psram = mk_static!(Psram, Psram::new(peripherals.PSRAM, Default::default()));
+    let (ptr, len) = psram.raw_parts();
+    info!("PSRAM: {} KB", len / 1024);
+    assert!(len >= FB_BYTES, "no PSRAM for the framebuffer");
+    // SAFETY: the PSRAM region is ours alone (no PSRAM heap is registered).
+    let fb_mem: &'static mut [u8] = unsafe { core::slice::from_raw_parts_mut(ptr, FB_BYTES) };
+    let fb = Frame::new(fb_mem);
+
+    let dma_rx = dma_rx_buffer!(32).unwrap();
+    let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
+    let spi = Spi::new(
+        peripherals.SPI2,
+        SpiConfig::default().with_frequency(Rate::from_mhz(40)).with_mode(SpiMode::_0),
+    )
+    .unwrap()
+    .with_sck(peripherals.GPIO11)
+    .with_cs(peripherals.GPIO12)
+    .with_sio0(peripherals.GPIO13)
+    .with_sio1(peripherals.GPIO14)
+    .with_sio2(peripherals.GPIO15)
+    .with_sio3(peripherals.GPIO16)
+    .with_dma(peripherals.DMA_CH0)
+    .with_buffers(dma_rx, dma_tx);
+    let lcd_rst = Output::new(peripherals.GPIO17, Level::High, OutputConfig::default());
+    let lcd_bl = Output::new(peripherals.GPIO21, Level::Low, OutputConfig::default());
+    let mut panel = Panel::new(spi, lcd_rst, lcd_bl);
+    panel.init();
+
+    // ---- touch + haptic I2C (CST816 0x15, DRV2605 0x5A)
+    let mut i2c = I2c::new(peripherals.I2C0, I2cConfig::default().with_frequency(Rate::from_khz(400)))
+        .unwrap()
+        .with_sda(peripherals.GPIO9)
+        .with_scl(peripherals.GPIO10)
+        .into_async();
+    let mut tp_rst = Output::new(peripherals.GPIO8, Level::High, OutputConfig::default());
+    let tp_int = Input::new(peripherals.GPIO7, InputConfig::default().with_pull(Pull::Up));
+    hw::touch_reset(&mut tp_rst).await;
+
+    // Setup mode: never configured, or the screen held while switching on.
+    let setup = !st.is_configured() || hw::touch_held(&mut i2c, Duration::from_millis(1500)).await;
+
+    // ---- knob (external 10k pull-ups)
+    let knob_cw = Input::new(peripherals.GPIO1, InputConfig::default());
+    let knob_ccw = Input::new(peripherals.GPIO2, InputConfig::default());
+
+    // ---- LED ring: WS2812 x13 on GPIO0 (also the BOOT strap; fine after reset)
+    let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).unwrap();
+    let leds = RmtSmartLeds::<{ buffer_size::<RGB8>(hw::RING_LEDS) }, _, RGB8, color_order::Grb>::new(
+        WS2812_TIMING,
+        rmt.channel0,
+        peripherals.GPIO0,
+        Rate::from_mhz(80),
+    )
+    .unwrap();
+
+    // ---- Wi-Fi
+    let mut controller = WifiController::new(peripherals.WIFI, Default::default()).expect("wifi init");
+    let rng = esp_hal::rng::Rng::new();
+    let seed = (rng.random() as u64) << 32 | rng.random() as u64;
+    let resources = mk_static!(StackResources<10>, StackResources::new());
+
+    if setup {
+        info!("setup mode: AP {}", portal::AP_SSID);
+        let ap = AccessPointConfig::default()
+            .with_ssid(portal::AP_SSID.try_into().unwrap())
+            .with_authentication(AuthenticationMethodConfig::Wpa2Personal(portal::AP_PASS.try_into().unwrap()));
+        controller.set_config(&WifiConfig::AccessPoint(ap)).expect("ap config");
+        let net = embassy_net::Config::ipv4_static(StaticConfigV4 {
+            address: Ipv4Cidr::new(portal::AP_IP, 24),
+            gateway: Some(portal::AP_IP),
+            dns_servers: Default::default(),
+        });
+        let (stack, runner) = embassy_net::new(Interface::access_point(), net, resources, seed);
+        shared::set_ip("192.168.4.1");
+        spawner.spawn(net_task(runner).unwrap());
+        spawner.spawn(ap_keep(controller).unwrap());
+        spawner.spawn(dhcp_task(stack).unwrap());
+        spawner.spawn(dns_task(stack).unwrap());
+        spawner.spawn(http_task(stack).unwrap());
+        ui::setup_screen(panel, fb).await;
+    }
+
+    let sta = StationConfig::default()
+        .with_ssid(st.ssid.as_str().try_into().unwrap_or_default())
+        .with_authentication(if st.pass.is_empty() {
+            AuthenticationMethodConfig::Open
+        } else {
+            AuthenticationMethodConfig::Wpa2Personal(st.pass.as_str().try_into().unwrap_or_default())
+        });
+    if let Err(e) = controller.set_config(&WifiConfig::Station(sta)) {
+        warn!("wifi config: {e:?}");
+    }
+    let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(Default::default()), resources, seed);
+
+    spawner.spawn(net_task(runner).unwrap());
+    spawner.spawn(wifi_task(controller).unwrap());
+    spawner.spawn(ip_task(stack).unwrap());
+    spawner.spawn(http_task(stack).unwrap());
+    match st.backend {
+        Backend::Flex => spawner.spawn(flex_task(stack, st.clone()).unwrap()),
+        Backend::Tci => spawner.spawn(tci_task(stack, st.clone()).unwrap()),
+    }
+    spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
+    spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
+    spawner.spawn(led_task(leds).unwrap());
+
+    ui::Ui::new(st.led_ring).run(panel, fb).await
+}
+
+type Leds = RmtSmartLeds<'static, { buffer_size::<RGB8>(hw::RING_LEDS) }, esp_hal::Blocking, RGB8, color_order::Grb>;
+
+#[embassy_executor::task]
+async fn led_task(mut leds: Leds) {
+    let _ = leds.write([RGB8::default(); hw::RING_LEDS]);
+    loop {
+        let frame = hw::RING.wait().await;
+        if let Err(e) = leds.write(frame) {
+            warn!("led ring: {e:?}");
+        }
+    }
+}
+
+#[embassy_executor::task]
+async fn net_task(mut runner: Runner<'static, Interface>) {
+    runner.run().await
+}
+
+/// Keep the station connected; reconnect after drops.
+#[embassy_executor::task]
+async fn wifi_task(mut controller: WifiController<'static>) {
+    loop {
+        radio::update(|s| {
+            if s.link == radio::Link::Up {
+                s.link = radio::Link::NoWifi;
+            }
+        });
+        match controller.connect_async().await {
+            Ok(_) => {
+                info!("wifi: connected");
+                let _ = controller.wait_for_disconnect_async().await;
+                warn!("wifi: disconnected");
+                radio::update(|s| s.link = radio::Link::NoWifi);
+            }
+            Err(e) => {
+                warn!("wifi: connect failed: {e:?}");
+                radio::update(|s| s.link = radio::Link::NoWifi);
+                Timer::after(Duration::from_secs(5)).await;
+            }
+        }
+    }
+}
+
+/// Holds the AP controller for setup mode (dropping it would stop the AP).
+#[embassy_executor::task]
+async fn ap_keep(_controller: WifiController<'static>) {
+    loop {
+        Timer::after(Duration::from_secs(3600)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn ip_task(stack: Stack<'static>) {
+    loop {
+        stack.wait_config_up().await;
+        if let Some(cfg) = stack.config_v4() {
+            let mut ip: heapless::String<16> = heapless::String::new();
+            use core::fmt::Write;
+            let _ = write!(ip, "{}", cfg.address.address());
+            info!("wifi: IP {ip}");
+            shared::set_ip(&ip);
+            radio::CHANGED.signal(());
+        }
+        stack.wait_config_down().await;
+        shared::set_ip("");
+    }
+}
+
+#[embassy_executor::task]
+async fn http_task(stack: Stack<'static>) {
+    portal::http_task(stack).await
+}
+
+#[embassy_executor::task]
+async fn dns_task(stack: Stack<'static>) {
+    portal::dns_task(stack).await
+}
+
+#[embassy_executor::task]
+async fn dhcp_task(stack: Stack<'static>) {
+    portal::dhcp_task(stack).await
+}
+
+#[embassy_executor::task]
+async fn flex_task(stack: Stack<'static>, st: Settings) {
+    radio::flex::run(stack, st).await
+}
+
+#[embassy_executor::task]
+async fn tci_task(stack: Stack<'static>, st: Settings) {
+    radio::tci::run(stack, st).await
+}
+
+#[embassy_executor::task]
+async fn knob_task(cw: Input<'static>, ccw: Input<'static>) {
+    hw::knob_task(cw, ccw).await
+}
+
+#[embassy_executor::task]
+async fn i2c_task(i2c: I2c<'static, Async>, int: Input<'static>, haptic: bool) {
+    hw::i2c_task(i2c, int, haptic).await
+}

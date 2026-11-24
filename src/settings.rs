@@ -1,0 +1,197 @@
+//! Dial settings, kept as `key=value` lines in the `dialcfg` flash partition
+//! (partitions.csv). Text rather than a binary struct, so a dump is readable
+//! and adding a field never needs a migration.
+//!
+//! Nothing here is compiled in: Wi-Fi credentials and the radio address come
+//! from the setup portal (shack rule: captive portal, never compile-time
+//! secrets).
+
+use esp_storage::FlashStorage;
+use heapless::String;
+
+/// Must match the `dialcfg` offset in partitions.csv.
+pub const SETTINGS_OFFSET: u32 = 0x80_0000;
+const MAGIC: &str = "KD1\n";
+const MAX: usize = 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Backend {
+    /// SmartSDR API, TCP 4992, straight to the radio.
+    Flex,
+    /// AetherSDR TCI WebSocket.
+    Tci,
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub ssid: String<32>,
+    pub pass: String<64>,
+    pub backend: Backend,
+    /// Radio IP. Empty = listen for the radio's discovery broadcast (only
+    /// works on the radio's own subnet).
+    pub flex_host: String<40>,
+    /// Send "client bind" to the GUI client. Off by default: esp32-vukeyer
+    /// found binding can wedge the radio after a GUI client restarts, and
+    /// tuning works without it.
+    pub flex_bind: bool,
+    /// Host running AetherSDR (IPv4).
+    pub tci_host: String<40>,
+    pub tci_port: u16,
+    pub haptic: bool,
+    pub led_ring: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ssid: String::new(),
+            pass: String::new(),
+            backend: Backend::Flex,
+            flex_host: String::new(),
+            flex_bind: false,
+            tci_host: String::new(),
+            tci_port: 50001,
+            haptic: true,
+            led_ring: true,
+        }
+    }
+}
+
+fn s<const N: usize>(v: &str) -> String<N> {
+    let mut out = String::new();
+    for c in v.chars() {
+        if out.push(c).is_err() {
+            break;
+        }
+    }
+    out
+}
+
+impl Settings {
+    pub fn is_configured(&self) -> bool {
+        !self.ssid.is_empty()
+    }
+
+    /// Parse the text form. Unknown keys are ignored, missing ones default.
+    pub fn parse(text: &str) -> Self {
+        let mut st = Settings::default();
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            match k {
+                "ssid" => st.ssid = s(v),
+                "pass" => st.pass = s(v),
+                "backend" => st.backend = if v == "tci" { Backend::Tci } else { Backend::Flex },
+                "flex_host" => st.flex_host = s(v),
+                "flex_bind" => st.flex_bind = v == "1",
+                "tci_host" => st.tci_host = s(v),
+                "tci_port" => st.tci_port = v.parse().unwrap_or(50001),
+                "haptic" => st.haptic = v != "0",
+                "led_ring" => st.led_ring = v != "0",
+                _ => {}
+            }
+        }
+        st
+    }
+
+    pub fn to_text(&self) -> String<MAX> {
+        use core::fmt::Write;
+        let mut out: String<MAX> = String::new();
+        let _ = write!(
+            out,
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\n",
+            self.ssid,
+            self.pass,
+            if self.backend == Backend::Tci { "tci" } else { "flex" },
+            self.flex_host,
+            self.flex_bind as u8,
+            self.tci_host,
+            self.tci_port,
+            self.haptic as u8,
+            self.led_ring as u8,
+        );
+        out
+    }
+
+    pub fn load(flash: &mut FlashStorage<'_>) -> Self {
+        let mut buf = [0u8; MAX];
+        if let Err(e) = flash.read(SETTINGS_OFFSET, &mut buf) {
+            log::warn!("settings read: {e:?}");
+            return Settings::default();
+        }
+        let len = buf.iter().position(|&b| b == 0 || b == 0xFF).unwrap_or(MAX);
+        match core::str::from_utf8(&buf[..len]) {
+            Ok(t) if t.starts_with(MAGIC) => Settings::parse(&t[MAGIC.len()..]),
+            _ => Settings::default(),
+        }
+    }
+
+    pub fn save(&self, flash: &mut FlashStorage<'_>) -> bool {
+        let text = self.to_text();
+        let mut buf = [0u8; MAX];
+        buf[..text.len()].copy_from_slice(text.as_bytes());
+        // FlashStorage::write does read-modify-write and erases as needed.
+        match flash.write(SETTINGS_OFFSET, &buf) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("settings write: {e:?}");
+                false
+            }
+        }
+    }
+}
+
+/// Decode one `application/x-www-form-urlencoded` value.
+pub fn url_decode<const N: usize>(v: &str) -> String<N> {
+    let mut out: String<N> = String::new();
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = match b[i] {
+            b'+' => b' ',
+            b'%' if i + 2 < b.len() => {
+                let h = core::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                match h {
+                    Some(x) => {
+                        i += 2;
+                        x
+                    }
+                    None => b'%',
+                }
+            }
+            x => x,
+        };
+        // Settings are line-based: never let a value carry a newline.
+        if c != b'\n' && c != b'\r' {
+            let _ = out.push(c as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Fill settings from a submitted setup form body.
+pub fn from_form(body: &str, mut st: Settings) -> Settings {
+    for pair in body.split('&') {
+        let Some((k, v)) = pair.split_once('=') else { continue };
+        match k {
+            "ssid" => st.ssid = url_decode(v),
+            // An empty password field keeps the stored one, so the page never
+            // has to echo the password back.
+            "pass" if !v.is_empty() => st.pass = url_decode(v),
+            "backend" => st.backend = if v == "tci" { Backend::Tci } else { Backend::Flex },
+            "flex_host" => st.flex_host = url_decode(v),
+            "tci_host" => st.tci_host = url_decode(v),
+            "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
+            _ => {}
+        }
+    }
+    // Checkboxes are absent from the body when unticked.
+    st.flex_bind = kv_form(body, "flex_bind");
+    st.haptic = kv_form(body, "haptic");
+    st.led_ring = kv_form(body, "led_ring");
+    st
+}
+
+fn kv_form(body: &str, key: &str) -> bool {
+    body.split('&').any(|p| p.split_once('=').map(|(k, _)| k == key).unwrap_or(false))
+}

@@ -1,0 +1,84 @@
+# Knob Dial (esp-rs) — Project Handover
+*For continuation in a new Claude session*
+
+**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** builds, never run on hardware
+
+---
+
+## What this is
+
+Rust firmware (esp-rs: `esp-hal` 1.2.2, `esp-rtos` 0.4, `esp-radio`
+1.0.0-beta.1, Embassy, `no_std`) that turns a Guition JC3636K718C 1.85-inch
+ESP32-S3 knob display into a tuning dial for Manoj's Flex 6600
+(<flex-ip>). Two links, chosen on the settings page: the SmartSDR API
+direct to the radio (TCP 4992) or AetherSDR's TCI (port 50001).
+
+Board bought from AliExpress item 1005011771382178, colour
+JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
+
+## Current state
+
+- `cargo build --release` is clean (one linker RWX warning, the same as the
+  stock esp-generate template). App image 650 KB of an 8 MB slot.
+- `espflash save-image` with `partitions.csv` succeeds (dry run, no board).
+- **Nothing has run on the board.** No dial was plugged in during the first
+  session; the only USB serial port, `/dev/cu.usbmodem13101`, belonged to
+  AetherSDR and was left alone.
+
+## Bring-up checklist (do in order, on hardware)
+
+1. Flash with `./flash.sh` (BOOT-button download mode the first time).
+2. Log shows `PSRAM: 8192 KB`. If PSRAM is 0, the framebuffer assert fires:
+   set the PSRAM mode to octal explicitly in `Psram::new` config.
+3. Setup screen appears and is readable. Noise or a fading image means the
+   init table or QSPI framing is wrong (`src/display.rs`). A mirrored or
+   upside-down image means the MADCTL value (0x36) is wrong.
+4. Hotspot `vu2cpl-knob-dial-setup` is visible. A phone gets an IP (DHCP),
+   and the page opens. **Not known yet:** whether `set_config` alone starts
+   the AP in esp-radio beta.1, or whether it needs an explicit start.
+5. Save, reboot, joins the shack Wi-Fi, IP shows on screen.
+6. Flex link: label goes "Flex slice A", frequency follows SmartSDR /
+   AetherSDR, the knob tunes. Check whether tuning works **without**
+   `client bind` (the default); if it doesn't, tick the bind box.
+7. Touch: page bar taps land on the right button. If x or y comes out
+   mirrored, flip it in `hw::touch_read`.
+8. Knob direction: GPIO1 = clockwise per sources. Swap if reversed.
+9. Haptic tick and LED ring (GPIO0, 13 LEDs, GRB).
+10. TCI link against AetherSDR with its TCI server enabled.
+
+## Decisions
+
+- **Settings via captive portal**, per the shack rule (no compile-time Wi-Fi
+  secrets). The DHCP, DNS and HTTP servers are written by hand on
+  `embassy-net` rather than pulling in edge-net/picoserve, to avoid
+  version-matching another crate family.
+- **Settings stored as `key=value` text** in a 64 KB `dialcfg` partition at
+  0x800000 (`partitions.csv`, subtype `undefined`; espflash rejects custom
+  numeric subtypes).
+- **No `client bind` by default** on the Flex link: esp32-vukeyer found it
+  can wedge the radio after a GUI client restarts.
+- **Haptic as ERM, library 1**, as madpsy's firmware does on this board
+  (M0LTE's notes say LRA; madpsy's is tested on the same colour variant).
+- **Framebuffer in PSRAM** (360×360 RGB565, 253 KB, big-endian), flushed in
+  32,400-byte DMA chunks at 40 MHz QSPI.
+- **Build output on HUB_NVME** during development
+  (`CARGO_TARGET_DIR=/Volumes/HUB_NVME/claude-scratch/esp-rs/target`); the
+  scripts use the default `target/`.
+
+## Open items
+
+1. Run the bring-up checklist above.
+2. Choose a licence. The ST77916 init table reached this repo through
+   madpsy/ubersdr_dial (GPL-3.0); GPL-3.0 is the safe choice if it ever goes
+   public.
+3. Backlight brightness (GPIO21 is PWM-able; it's plain on/off now).
+4. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
+   switching, OTA updates.
+5. Create the private GitHub repo (not done yet).
+
+## Conventions (see ~/.claude/CLAUDE.md)
+
+- **CDP** — Commit, Document, Push together on every substantive change.
+- GitHub repos are **private** unless explicitly published.
+- Never pin the serial port; use `flash.sh` / `monitor.sh`.
+- Credit upstream authors (madpsy, M0LTE) where the work is derivative.

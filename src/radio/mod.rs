@@ -1,0 +1,248 @@
+//! What the dial knows about the radio, and what it asks the radio to do.
+//!
+//! Two interchangeable links fill [`STATE`] and act on [`CMDS`]:
+//! - [`flex`]: the Flex 6000 SmartSDR API, TCP 4992, straight to the radio;
+//! - [`tci`]: AetherSDR's TCI WebSocket (default port 50001).
+//!
+//! The UI never talks to a link directly. It reads [`STATE`], writes
+//! commands into [`CMDS`], and redraws when [`CHANGED`] fires.
+
+pub mod flex;
+pub mod tci;
+
+use core::cell::RefCell;
+
+use embassy_sync::{
+    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex},
+    channel::Channel,
+    signal::Signal,
+};
+use embassy_time::{Duration, Instant};
+use heapless::String;
+
+/// Which link is up, for the status line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Link {
+    NoWifi,
+    Connecting,
+    Up,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Lsb,
+    Usb,
+    Cw,
+    DigU,
+    DigL,
+    Am,
+    Sam,
+    Fm,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 8] =
+        [Mode::Lsb, Mode::Usb, Mode::Cw, Mode::DigU, Mode::DigL, Mode::Am, Mode::Sam, Mode::Fm];
+
+    /// The name the screen shows, and the name the Flex API uses.
+    pub fn flex_name(self) -> &'static str {
+        match self {
+            Mode::Lsb => "LSB",
+            Mode::Usb => "USB",
+            Mode::Cw => "CW",
+            Mode::DigU => "DIGU",
+            Mode::DigL => "DIGL",
+            Mode::Am => "AM",
+            Mode::Sam => "SAM",
+            Mode::Fm => "FM",
+        }
+    }
+
+    /// TCI modulation name (lower case on the wire).
+    pub fn tci_name(self) -> &'static str {
+        match self {
+            Mode::Lsb => "lsb",
+            Mode::Usb => "usb",
+            Mode::Cw => "cw",
+            Mode::DigU => "digu",
+            Mode::DigL => "digl",
+            Mode::Am => "am",
+            Mode::Sam => "sam",
+            Mode::Fm => "nfm",
+        }
+    }
+
+    /// Parse either protocol's name, case-insensitive.
+    pub fn parse(s: &str) -> Option<Mode> {
+        let mut up: String<8> = String::new();
+        for c in s.chars().take(8) {
+            let _ = up.push(c.to_ascii_uppercase());
+        }
+        Some(match up.as_str() {
+            "LSB" => Mode::Lsb,
+            "USB" => Mode::Usb,
+            "CW" | "CWL" | "CWU" => Mode::Cw,
+            "DIGU" => Mode::DigU,
+            "DIGL" => Mode::DigL,
+            "AM" => Mode::Am,
+            "SAM" => Mode::Sam,
+            "FM" | "NFM" | "DFM" => Mode::Fm,
+            _ => return None,
+        })
+    }
+}
+
+/// An amateur band: its name, edges, and where to land when jumping to it.
+pub struct Band {
+    pub name: &'static str,
+    pub lo_hz: u32,
+    pub hi_hz: u32,
+    pub home_hz: u32,
+    pub home_mode: Mode,
+}
+
+/// IARU Region 3 edges (VU). 60 m is left out: not allocated in India.
+pub const BANDS: &[Band] = &[
+    Band { name: "160m", lo_hz: 1_810_000, hi_hz: 2_000_000, home_hz: 1_840_000, home_mode: Mode::Lsb },
+    Band { name: "80m", lo_hz: 3_500_000, hi_hz: 3_900_000, home_hz: 3_573_000, home_mode: Mode::DigU },
+    Band { name: "40m", lo_hz: 7_000_000, hi_hz: 7_300_000, home_hz: 7_074_000, home_mode: Mode::DigU },
+    Band { name: "30m", lo_hz: 10_100_000, hi_hz: 10_150_000, home_hz: 10_136_000, home_mode: Mode::DigU },
+    Band { name: "20m", lo_hz: 14_000_000, hi_hz: 14_350_000, home_hz: 14_074_000, home_mode: Mode::DigU },
+    Band { name: "17m", lo_hz: 18_068_000, hi_hz: 18_168_000, home_hz: 18_100_000, home_mode: Mode::DigU },
+    Band { name: "15m", lo_hz: 21_000_000, hi_hz: 21_450_000, home_hz: 21_074_000, home_mode: Mode::DigU },
+    Band { name: "12m", lo_hz: 24_890_000, hi_hz: 24_990_000, home_hz: 24_915_000, home_mode: Mode::DigU },
+    Band { name: "10m", lo_hz: 28_000_000, hi_hz: 29_700_000, home_hz: 28_074_000, home_mode: Mode::DigU },
+    Band { name: "6m", lo_hz: 50_000_000, hi_hz: 54_000_000, home_hz: 50_313_000, home_mode: Mode::DigU },
+];
+
+pub fn band_of(hz: u32) -> Option<usize> {
+    BANDS.iter().position(|b| hz >= b.lo_hz && hz <= b.hi_hz)
+}
+
+#[derive(Clone, Debug)]
+pub struct RadioState {
+    pub link: Link,
+    /// "6600 slice A" / "AetherSDR" — whatever the link can say about itself.
+    pub label: String<24>,
+    pub freq_hz: u32,
+    pub mode: Option<Mode>,
+    /// 0..=100.
+    pub volume: u8,
+    /// Last frequency used on each band, so band jumps return there.
+    pub band_memory: [u32; BANDS.len()],
+    /// When the dial last changed the frequency itself. Echoes from the radio
+    /// older than this are ignored for a moment so fast tuning doesn't jitter.
+    pub local_tune_at: Option<Instant>,
+}
+
+impl RadioState {
+    pub const fn new() -> Self {
+        let mut mem = [0u32; BANDS.len()];
+        let mut i = 0;
+        while i < BANDS.len() {
+            mem[i] = BANDS[i].home_hz;
+            i += 1;
+        }
+        Self {
+            link: Link::NoWifi,
+            label: String::new(),
+            freq_hz: 0,
+            mode: None,
+            volume: 50,
+            band_memory: mem,
+            local_tune_at: None,
+        }
+    }
+
+    /// Apply a frequency report from the radio, unless the dial tuned in the
+    /// last 400 ms (the report may be an echo of an older step).
+    pub fn radio_freq(&mut self, hz: u32) {
+        if let Some(t) = self.local_tune_at
+            && t.elapsed() < Duration::from_millis(400)
+        {
+            return;
+        }
+        self.set_freq(hz);
+    }
+
+    pub fn set_freq(&mut self, hz: u32) {
+        self.freq_hz = hz;
+        if let Some(b) = band_of(hz) {
+            self.band_memory[b] = hz;
+        }
+    }
+}
+
+impl Default for RadioState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What the UI asks the active link to do. Frequencies are absolute: the UI
+/// owns the arithmetic so both links behave the same.
+#[derive(Clone, Copy, Debug)]
+pub enum Cmd {
+    Tune(u32),
+    Mode(Mode),
+    Volume(u8),
+}
+
+pub static STATE: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =
+    Mutex::new(RefCell::new(RadioState::new()));
+pub static CMDS: Channel<CriticalSectionRawMutex, Cmd, 16> = Channel::new();
+pub static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub fn with_state<R>(f: impl FnOnce(&mut RadioState) -> R) -> R {
+    STATE.lock(|s| f(&mut s.borrow_mut()))
+}
+
+/// Change the state and wake the UI.
+pub fn update(f: impl FnOnce(&mut RadioState)) {
+    with_state(f);
+    CHANGED.signal(());
+}
+
+pub fn snapshot() -> RadioState {
+    with_state(|s| s.clone())
+}
+
+/// Space-separated `key=value` lookup that matches the whole key.
+///
+/// A plain substring search is wrong: a Flex slice status carries `mode=`
+/// and also `agc_mode=`, `rfgain_mode=`... (lesson from esp32-vukeyer).
+pub fn kv<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    body.split(' ').find_map(|tok| {
+        let (k, v) = tok.split_once('=')?;
+        (k == key).then_some(v)
+    })
+}
+
+/// Parse "14.074000" (MHz, as Flex reports it) into Hz without floats.
+pub fn mhz_str_to_hz(s: &str) -> Option<u32> {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let mut hz: u64 = int.parse::<u64>().ok()? * 1_000_000;
+    let mut scale = 100_000u64;
+    for c in frac.chars().take(6) {
+        hz += c.to_digit(10)? as u64 * scale;
+        scale /= 10;
+    }
+    u32::try_from(hz).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mhz() {
+        assert_eq!(mhz_str_to_hz("14.074000"), Some(14_074_000));
+        assert_eq!(mhz_str_to_hz("7.1"), Some(7_100_000));
+    }
+
+    #[test]
+    fn kv_exact() {
+        let b = "slice 0 agc_mode=med mode=USB RF_frequency=14.074000";
+        assert_eq!(kv(b, "mode"), Some("USB"));
+    }
+}
