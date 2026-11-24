@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** boots on hardware; setup screen verified
+**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** on Wi-Fi and linked to the Flex; tuning not yet confirmed
 
 ---
 
@@ -52,6 +52,22 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - 2026-11-24: second flash (5 s hold), settings cleared, setup screen shown
   again. After a reset the USB port sometimes vanishes for a while; check
   the screen rather than assuming a crash.
+- **Captive portal (2026-11-24, not yet confirmed by Manoj):** phones said
+  "no internet" and didn't open the page. Now: 4 HTTP workers (phones probe
+  several URLs at once), any request for another host gets a 302 to
+  http://192.168.71.1/, DHCP option 114 (RFC 8910 captive-portal URL), and
+  DNS answers only A queries (AAAA etc. get an empty NOERROR).
+- **Flex "no slice open" fixed (2026-11-24):** a 6600 slice status line is
+  ~1,610 characters; the 1 KB line buffer dropped every one. Now 4 KB, and an
+  over-long line is dropped whole with a log warning. After the fix the dial
+  connected to <flex-ip> (API 1.4.0.0) from <dial-ip> and dropped
+  no lines.
+- **Weak signal where the dial sits:** RSSI -91/-92 dBm on `<home-wifi>`;
+  the first join after each restart fails (AuthenticationExpired) and the
+  dial drops off now and then. Move it nearer the AP if it misbehaves.
+- **USB checks reset the dial:** `espflash board-info` resets it and
+  `read-flash` leaves it in the bootloader (page unreachable) until
+  `espflash reset`. Don't poke it over USB while Manoj is testing.
 
 ## Bring-up checklist (do in order, on hardware)
 

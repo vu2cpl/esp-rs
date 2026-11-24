@@ -160,7 +160,10 @@ async fn send(w: &mut embassy_net::tcp::TcpWriter<'_>, seq: &mut u32, cmd: &str)
 async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
     let (mut r, mut w) = sock.split();
     let mut c = Conn { seq: 1, slices: [Slice::default(); MAX_SLICES], subscribed: false, bound: false };
-    let mut line: String<1024> = String::new();
+    // Slice statuses are long: 1,610 characters on the 6600 (a 1 KB buffer
+    // dropped every one, so the dial always said "no slice open").
+    let mut line: String<4096> = String::new();
+    let mut too_long = false;
     let mut buf = [0u8; 512];
 
     loop {
@@ -173,11 +176,16 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
                 }
                 for &b in &buf[..n] {
                     if b == b'\n' {
-                        handle_line(&line, &mut c, &mut w, st).await?;
+                        if !too_long {
+                            handle_line(&line, &mut c, &mut w, st).await?;
+                        }
                         line.clear();
-                    } else if b != b'\r' && line.push(b as char).is_err() {
-                        // An over-long status: drop it rather than mis-parse it.
-                        line.clear();
+                        too_long = false;
+                    } else if b != b'\r' && !too_long && line.push(b as char).is_err() {
+                        // Still over-long: drop the whole line (not just its
+                        // start) rather than mis-parse its tail.
+                        log::warn!("flex: status line over {} bytes dropped", line.capacity());
+                        too_long = true;
                     }
                 }
             }

@@ -142,7 +142,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut controller = WifiController::new(peripherals.WIFI, Default::default()).expect("wifi init");
     let rng = esp_hal::rng::Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    let resources = mk_static!(StackResources<10>, StackResources::new());
+    let resources = mk_static!(StackResources<12>, StackResources::new());
 
     if setup {
         info!("setup mode: AP {}", portal::AP_SSID);
@@ -161,7 +161,9 @@ async fn main(spawner: Spawner) -> ! {
         spawner.spawn(ap_keep(controller).unwrap());
         spawner.spawn(dhcp_task(stack).unwrap());
         spawner.spawn(dns_task(stack).unwrap());
-        spawner.spawn(http_task(stack).unwrap());
+        for _ in 0..HTTP_WORKERS {
+            spawner.spawn(http_task(stack, true).unwrap());
+        }
         ui::setup_screen(panel, fb).await;
     }
 
@@ -180,7 +182,9 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(net_task(runner).unwrap());
     spawner.spawn(wifi_task(controller).unwrap());
     spawner.spawn(ip_task(stack).unwrap());
-    spawner.spawn(http_task(stack).unwrap());
+    for _ in 0..HTTP_WORKERS {
+        spawner.spawn(http_task(stack, false).unwrap());
+    }
     match st.backend {
         Backend::Flex => spawner.spawn(flex_task(stack, st.clone()).unwrap()),
         Backend::Tci => spawner.spawn(tci_task(stack, st.clone()).unwrap()),
@@ -260,9 +264,12 @@ async fn ip_task(stack: Stack<'static>) {
     }
 }
 
-#[embassy_executor::task]
-async fn http_task(stack: Stack<'static>) {
-    portal::http_task(stack).await
+/// Phones open several connections at once when they join; answer them all.
+const HTTP_WORKERS: usize = 4;
+
+#[embassy_executor::task(pool_size = HTTP_WORKERS)]
+async fn http_task(stack: Stack<'static>, captive: bool) {
+    portal::http_task(stack, captive).await
 }
 
 #[embassy_executor::task]

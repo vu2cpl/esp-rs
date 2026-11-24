@@ -35,8 +35,15 @@ pub const AP_IP_STR: &str = "192.168.71.1";
 
 // ------------------------------------------------------------------ HTTP
 
-/// Serve the settings page forever. One connection at a time is plenty.
-pub async fn http_task(stack: Stack<'static>) -> ! {
+/// One HTTP worker; main.rs runs several so a phone's parallel
+/// connectivity probes are all answered (with one worker the extra
+/// connections were refused, the phone decided "no internet" and never
+/// showed the page).
+///
+/// `captive`: in setup mode, any request for another host (a phone's probe
+/// such as captive.apple.com or connectivitycheck.gstatic.com) gets a 302
+/// to the settings page, which is what makes phones pop the page up.
+pub async fn http_task(stack: Stack<'static>, captive: bool) -> ! {
     let mut rx = [0u8; 2048];
     let mut tx = [0u8; 4096];
     loop {
@@ -45,7 +52,7 @@ pub async fn http_task(stack: Stack<'static>) -> ! {
         if sock.accept(80).await.is_err() {
             continue;
         }
-        if let Err(e) = handle(&mut sock).await {
+        if let Err(e) = handle(&mut sock, captive).await {
             log::debug!("http: {e:?}");
         }
         sock.close();
@@ -55,7 +62,7 @@ pub async fn http_task(stack: Stack<'static>) -> ! {
     }
 }
 
-async fn handle(sock: &mut TcpSocket<'_>) -> Result<(), embassy_net::tcp::Error> {
+async fn handle(sock: &mut TcpSocket<'_>, captive: bool) -> Result<(), embassy_net::tcp::Error> {
     // Read the request: headers, then Content-Length bytes of body.
     let mut buf = [0u8; 1536];
     let mut n = 0;
@@ -84,6 +91,25 @@ async fn handle(sock: &mut TcpSocket<'_>) -> Result<(), embassy_net::tcp::Error>
     }
     let req = core::str::from_utf8(&buf[..n]).unwrap_or("");
     let (head, body) = req.split_at(body_at.unwrap_or(n).min(req.len()));
+
+    if captive {
+        let host = head
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.eq_ignore_ascii_case("host").then(|| v.trim())
+            })
+            .unwrap_or("");
+        if host != AP_IP_STR {
+            let mut h: String<160> = String::new();
+            let _ = write!(
+                h,
+                "HTTP/1.1 302 Found\r\nLocation: http://{AP_IP_STR}/\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(h.as_bytes()).await?;
+            return sock.flush().await;
+        }
+    }
 
     if head.starts_with("POST /save") {
         let st = settings::from_form(body, shared::settings());
@@ -217,9 +243,18 @@ pub async fn dns_task(stack: Stack<'static>) -> ! {
         r[..qend].copy_from_slice(&q[..qend]);
         r[2] = 0x81; // response, recursion desired
         r[3] = 0x80; // recursion available, no error
+        r[8..12].fill(0); // no authority / additional
+        // Only A (IPv4) questions get an answer. AAAA/HTTPS/etc. get a clean
+        // "no records" reply: an A record in answer to them is malformed.
+        let qtype = u16::from_be_bytes([q[qend - 4], q[qend - 3]]);
+        if qtype != 1 {
+            r[6] = 0;
+            r[7] = 0;
+            let _ = sock.send_to(&r[..qend], from.endpoint).await;
+            continue;
+        }
         r[6] = 0; // ANCOUNT = 1
         r[7] = 1;
-        r[8..12].fill(0); // no authority / additional
         let a = [
             0xC0, 0x0C, // name: pointer to the question
             0x00, 0x01, 0x00, 0x01, // A, IN
@@ -271,7 +306,7 @@ pub async fn dhcp_task(stack: Stack<'static>) -> ! {
         let a = AP_IP.octets();
         let ip = [a[0], a[1], a[2], 2 + slot as u8];
 
-        let mut r = [0u8; 300];
+        let mut r = [0u8; 400];
         r[0] = 2; // BOOTREPLY
         r[1] = 1;
         r[2] = 6;
@@ -289,6 +324,8 @@ pub async fn dhcp_task(stack: Stack<'static>) -> ! {
             &[1, 4, 255, 255, 255, 0],
             &[3, 4, ap[0], ap[1], ap[2], ap[3]],
             &[6, 4, ap[0], ap[1], ap[2], ap[3]],
+            // RFC 8910 captive-portal URI: newer iOS/Android open it directly.
+            &CAPTIVE_OPT,
             &[255],
         ];
         let mut i = 240;
@@ -300,6 +337,19 @@ pub async fn dhcp_task(stack: Stack<'static>) -> ! {
         let _ = sock.send_to(&r[..i.max(300)], to).await;
     }
 }
+
+const CAPTIVE_URI: &[u8] = b"http://192.168.71.1/";
+const CAPTIVE_OPT: [u8; 2 + CAPTIVE_URI.len()] = {
+    let mut o = [0u8; 2 + CAPTIVE_URI.len()];
+    o[0] = 114;
+    o[1] = CAPTIVE_URI.len() as u8;
+    let mut i = 0;
+    while i < CAPTIVE_URI.len() {
+        o[2 + i] = CAPTIVE_URI[i];
+        i += 1;
+    }
+    o
+};
 
 fn dhcp_opt(opts: &[u8], code: u8) -> Option<&[u8]> {
     let mut i = 0;
