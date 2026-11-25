@@ -118,6 +118,9 @@ pub struct Ui {
     u_full_at: Instant,
     /// Redraw the whole UberSDR screen next time (after another screen).
     u_full: bool,
+    /// The frequency the knob has asked for, shown until the page reports
+    /// it (over Bluetooth that can take ~0.5 s): (Hz, last detent).
+    u_pred: Option<(u32, Instant)>,
     /// Its spectrum and waterfall (buffers in PSRAM).
     wf: Waterfall<'static>,
     /// Digit tuning: the step to go back to, and detents per click.
@@ -131,6 +134,8 @@ pub struct Ui {
 const U_STEPS: [u32; 9] = [1, 10, 100, 500, 1000, 5000, 9000, 10000, 100000];
 /// The knob's acceleration on UberSDR's TUNE page resets after this.
 const U_ACCEL_IDLE: Duration = Duration::from_millis(400);
+/// How long a predicted frequency stays without the page confirming it.
+const U_PRED_HOLD: Duration = Duration::from_millis(1500);
 
 /// The yes/no prompt closes as NO after this.
 const PROMPT_FOR: Duration = Duration::from_secs(5);
@@ -160,6 +165,7 @@ impl Ui {
             u_shown: UberUi::default(),
             u_full_at: Instant::now(),
             u_full: true,
+            u_pred: None,
             wf,
             digit_prev: None,
             digit_mult: 1,
@@ -889,7 +895,16 @@ impl Ui {
             self.wf.line(&pts, l.center, l.span);
             lines += 1;
         }
-        let st = uber::state();
+        let mut st = uber::state();
+        // A knob turn shows at once; the page's report takes over once it
+        // has caught up, or a moment after the knob stops.
+        if let Some((f, at)) = self.u_pred {
+            if st.freq == f || at.elapsed() > U_PRED_HOLD || !st.connected {
+                self.u_pred = None;
+            } else {
+                st.freq = f;
+            }
+        }
         // Rim meter: instant attack, eased fall (his 0.12 a pass).
         let target = st.snr.unwrap_or(-5.0);
         self.uui.meter = if target > self.uui.meter { target } else { self.uui.meter + (target - self.uui.meter) * 0.12 };
@@ -953,7 +968,16 @@ impl Ui {
         } else {
             1
         };
-        uber::input(1, (dir * self.uui.accel as i32) as i8);
+        let n = dir * self.uui.accel as i32;
+        uber::input(1, n as i8);
+        // Predict what the page will do: its step per detent, on its grid.
+        if st.valid && st.step > 0 {
+            let base = self.u_pred.filter(|p| p.1.elapsed() < U_PRED_HOLD).map(|p| p.0).unwrap_or(st.freq) as i64;
+            let step = st.step as i64;
+            let f = (base + n as i64 * step + step / 2).div_euclid(step) * step;
+            let f = f.clamp(st.min_hz as i64, st.max_hz as i64) as u32;
+            self.u_pred = Some((f, Instant::now()));
+        }
     }
 
     /// Leave digit tuning: give the page its old step back.

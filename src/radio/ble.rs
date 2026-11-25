@@ -16,7 +16,7 @@
 use core::sync::atomic::Ordering;
 
 use bt_hci::controller::ExternalController;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_time::{Duration, Timer};
 use esp_radio::ble::controller::BleConnector;
 use heapless::Vec;
@@ -47,6 +47,22 @@ struct DialService {
     name: Vec<u8, 32>,
     #[characteristic(uuid = "89540005-8c77-4d5f-9411-e7534b50c873", write)]
     spec: Vec<u8, 176>,
+}
+
+// From the coexistence library esp-radio links with `coex` (esp-radio keeps
+// its own binding private). 0 = prefer Wi-Fi, 1 = Bluetooth, 2 = balance.
+unsafe extern "C" {
+    fn coex_preference_set(prefer: u32) -> i32;
+}
+
+/// While a page is connected, Bluetooth gets the radio first: the page
+/// sends state and waterfall lines many times a second, and HA / the meters
+/// can wait a little. madpsy's dial has Wi-Fi off in this mode altogether.
+fn prefer_bt(on: bool) {
+    let r = unsafe { coex_preference_set(if on { 1 } else { 2 }) };
+    if r != 0 {
+        log::warn!("ble: coex preference: {r}");
+    }
 }
 
 fn frame(t: u8, p: &[u8]) {
@@ -130,14 +146,53 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
                     continue;
                 }
             };
-            log::info!("ble: page connected");
+            log::info!("ble: page connected, ATT MTU {}", conn.raw().att_mtu());
             while BLE_OUT.try_receive().is_ok() {}
             VIA_BLE.store(true, Ordering::Relaxed);
+            prefer_bt(true);
             frame(uber::HELLO, &[1]);
 
+            // Writes seen (state, spec pieces, spec bytes), logged every 5 s.
+            let ct = core::cell::Cell::new([0u32; 3]);
             let events = async {
+                // A short connection interval, as madpsy's dial asks: the
+                // computer's default (30-50 ms) can't carry the waterfall
+                // and the state, one write per interval.
+                let want = RequestedConnParams {
+                    min_connection_interval: Duration::from_micros(7_500),
+                    max_connection_interval: Duration::from_micros(15_000),
+                    max_latency: 0,
+                    supervision_timeout: Duration::from_secs(4),
+                    ..Default::default()
+                };
+                // Asked a few seconds in, not at once: the page sets up and
+                // sends its first waterfall line meanwhile (a line refused
+                // then makes it send 20-byte pieces for good).
+                let mut asked = false;
+                let ask_at = embassy_time::Instant::now() + Duration::from_secs(3);
                 loop {
-                    match conn.next().await {
+                    if !asked && embassy_time::Instant::now() >= ask_at {
+                        asked = true;
+                        if let Err(e) = conn.raw().update_connection_params(&stack, &want).await {
+                            log::warn!("ble: interval request: {e:?}");
+                        }
+                    }
+                    let ev = if asked {
+                        conn.next().await
+                    } else {
+                        match select(conn.next(), Timer::at(ask_at)).await {
+                            Either::First(ev) => ev,
+                            Either::Second(()) => continue,
+                        }
+                    };
+                    match ev {
+                        GattConnectionEvent::ConnectionParamsUpdated { conn_interval, peripheral_latency, .. } => {
+                            log::info!(
+                                "ble: interval {} us, latency {peripheral_latency}, ATT MTU {}",
+                                conn_interval.as_micros(),
+                                conn.raw().att_mtu()
+                            );
+                        }
                         GattConnectionEvent::Disconnected { reason } => {
                             log::info!("ble: page gone: {reason:?}");
                             break;
@@ -153,7 +208,9 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
                                     Err(e) => log::warn!("ble: write reply: {e:?}"),
                                 }
                                 let d = &server.dial;
+                                let mut c = ct.get();
                                 if h == d.state.handle {
+                                    c[0] += 1;
                                     if let Ok(v) = server.get(&d.state) {
                                         frame(uber::STATE, &v);
                                     }
@@ -164,8 +221,11 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
                                 } else if h == d.spec.handle
                                     && let Ok(v) = server.get(&d.spec)
                                 {
+                                    c[1] += 1;
+                                    c[2] += v.len() as u32;
                                     frame(uber::SPEC, &v);
                                 }
+                                ct.set(c);
                             }
                             other => {
                                 if let Ok(r) = other.accept() {
@@ -185,9 +245,17 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
                     }
                 }
             };
-            match select(events, notify).await {
-                Either::First(()) | Either::Second(()) => {}
+            let stats = async {
+                loop {
+                    Timer::after(Duration::from_secs(5)).await;
+                    let c = ct.replace([0; 3]);
+                    log::info!("ble: 5 s: {} state, {} spec writes ({} B), ATT MTU {}", c[0], c[1], c[2], conn.raw().att_mtu());
+                }
+            };
+            match select3(events, notify, stats).await {
+                Either3::First(()) | Either3::Second(()) | Either3::Third(()) => {}
             }
+            prefer_bt(false);
             VIA_BLE.store(false, Ordering::Relaxed);
             frame(uber::BYE, &[]);
         }

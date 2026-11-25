@@ -312,6 +312,26 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   rim table, set up with `write_bytes(0)`; Flex and TCI share one
   `radio_task`. Core-0 stack is now 52 KB (was 16.6 KB before BLE).
   Settings page checked after the move (200, full form).
+- **Bluetooth tuning made quick (2026-11-25, flashed, Manoj: "feels quick
+  now"):** first BLE test was "sluggish". Log: the page sends the
+  waterfall in **8-point pieces** (20-byte writes, 20 per line) from the
+  first line, so the link carries <1 line/s and the page's single write
+  queue keeps state updates waiting ~0.5 s. The page (`dial.js`
+  `setSpectrum`) falls back to 8-point pieces after one failed 172-byte
+  write; that write never reaches the dial (no Prepare/Execute Write in
+  the dial's GATT log), so Chrome/macOS fails it locally. Cause not found
+  (Claude in Chrome would not sign in; a bleak test from the Mac is
+  killed by macOS Bluetooth permissions). Mitigations in the firmware:
+  - the UberSDR screen shows the knob's frequency at once (`u_pred` in
+    `ui.rs`: page step per detent on the page's grid), until the page
+    reports it or 1.5 s after the last detent;
+  - over BLE the dial asks for 2 waterfall lines/s (USB 5);
+  - asks for a 7.5-15 ms interval (Mac grants 15 ms) 3 s after connect,
+    as madpsy's dial does at connect; Bluetooth gets coex priority
+    (`coex_preference_set`) while the page is connected;
+  - logs `ble: 5 s: N state, N spec writes (B), ATT MTU` while connected.
+  Open: find why Chrome on macOS refuses the whole-line write (madpsy's
+  NimBLE dial for comparison; `chrome://bluetooth-internals`).
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
   pages) are indigo `P_INDIGO` 0x818cf8 (was green), Manoj's pick from
   rendered candidates.
@@ -472,7 +492,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    do.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
    drag pan and squelch drag (touch-move events), his menu, band/mode
-   pickers; Bluetooth built and flashed, test with the page pending; maybe faster `line()` (~12 ms) and column-clipped
+   pickers; Bluetooth works (quick tuning) but the waterfall comes in
+   8-point pieces over BLE (see the 2026-11-25 entry); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
