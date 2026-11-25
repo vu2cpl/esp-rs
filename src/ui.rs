@@ -60,8 +60,9 @@ const PAGES: [(Page, &str); 5] =
 const STEPS: [u32; 5] = [0, 10, 100, 1_000, 10_000];
 /// AUTO: the step follows spin speed, as on madpsy's UberSDR dial (which
 /// multiplies its step x2 / x4 under 70 / 35 ms). Here the step itself
-/// changes: (gap below this many ms, step). Slower than the first: 10 Hz.
-const AUTO_LADDER: [(u64, u32); 3] = [(25, 10_000), (50, 1_000), (100, 100)];
+/// changes: (gap below this many ms, step), slow to fast. Slower than the
+/// first: 10 Hz. 10 kHz only on a really fast spin (Manoj: too coarse).
+const AUTO_LADDER: [(u64, u32); 4] = [(100, 100), (50, 500), (30, 1_000), (12, 10_000)];
 /// AUTO drops back to 10 Hz once the knob is still this long.
 const AUTO_IDLE: Duration = Duration::from_millis(400);
 
@@ -256,7 +257,7 @@ impl Ui {
             Link::NoWifi => 2,
         };
         let (bp, bc) = crate::battery::get().map(|b| (b.percent, b.charging as u8)).unwrap_or((255, 0));
-        mix(&[page, self.step_idx as u8, (self.step_hz() / 10).ilog10() as u8, st.volume, band, mode, link, bp, bc]);
+        mix(&[page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
         h
@@ -340,8 +341,12 @@ impl Ui {
                     // AUTO: up at once to the step the speed asks for, down
                     // one size a detent (one slow click mid-spin isn't a stop).
                     let ms = gap.as_millis();
-                    let want = AUTO_LADDER.iter().find(|(lim, _)| ms < *lim).map_or(10, |(_, hz)| *hz);
-                    self.auto_hz = if want >= self.auto_hz { want } else { (self.auto_hz / 10).max(want) };
+                    // Rung 0 = 10 Hz, rung i + 1 = AUTO_LADDER[i].
+                    let rung = |hz: u32| AUTO_LADDER.iter().position(|(_, h)| *h == hz).map_or(0, |i| i + 1);
+                    let want = AUTO_LADDER.iter().rposition(|(lim, _)| ms < *lim).map_or(0, |i| i + 1);
+                    let now = rung(self.auto_hz);
+                    let next = if want >= now { want } else { now - 1 };
+                    self.auto_hz = if next == 0 { 10 } else { AUTO_LADDER[next - 1].1 };
                     self.auto_hz
                 } else {
                     // A fixed step: spin faster, move further.
@@ -644,6 +649,7 @@ fn step_name(hz: u32) -> &'static str {
     match hz {
         10 => "10 Hz",
         100 => "100 Hz",
+        500 => "500 Hz",
         1_000 => "1 kHz",
         _ => "10 kHz",
     }

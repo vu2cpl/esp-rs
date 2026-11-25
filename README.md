@@ -17,8 +17,9 @@ Embassy, `no_std`).
 - **Knob** tunes the active slice. Spin faster for bigger steps.
 - **Touch page bar** (TUNE · VOL · BAND · MODE · HA) picks what the knob does:
   - **TUNE:** frequency. The step starts on **AUTO**: turning slowly tunes
-    in 10 Hz, and spinning faster moves to 100 Hz, 1 kHz and 10 kHz (under
-    100 / 50 / 25 ms between clicks); 0.4 s after the knob stops it is back
+    in 10 Hz, and spinning faster moves to 100 Hz, 500 Hz and 1 kHz (under
+    100 / 50 / 30 ms between clicks); 10 kHz only on a very fast spin
+    (under 12 ms); 0.4 s after the knob stops it is back
     at 10 Hz. The line under the frequency shows the step in use. Tap the
     frequency to pick a fixed step instead (AUTO, 10 Hz, 100 Hz, 1 kHz,
     10 kHz); a fixed step still grows x4 / x10 on a fast spin. The idea

@@ -223,7 +223,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   70 / 35 ms between clicks and resets after 400 ms still
   (`src/hw/input.cpp` `knob_accel`). Ours goes further: on AUTO (now the
   default, first in `STEPS`) the step itself is 10 Hz when slow and jumps
-  at once to 100 Hz / 1 kHz / 10 kHz below 100 / 50 / 25 ms
+  at once to 100 Hz / 500 Hz / 1 kHz below 100 / 50 / 30 ms, 10 kHz only
+  below 12 ms (Manoj: "10 khz is too coarse")
   (`AUTO_LADDER` in `src/ui.rs`); it drops one size per slower click and
   back to 10 Hz after `AUTO_IDLE` (400 ms). The scale, LED dot and glide
   use the step in use. Fixed steps keep the old x4 / x10. Not yet tried by
