@@ -8,13 +8,13 @@
 //!   config for this board (MichalZaniewicz/esphome-guition-jc3636k718c-va).
 //! - The samples sit on a large constant offset (~-27 dBFS) that the
 //!   hardware high-pass doesn't remove, so a software high-pass (~30 Hz)
-//!   takes it off, then [`GAIN`] lifts the voice.
+//!   takes it off, then a compressor ([`Agc`]) lifts the voice.
 //! - Runs only while the test screen is open ([`TESTING`]); otherwise the
 //!   I2S unit is stopped.
 
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
     dma_rx_stream_buffer,
@@ -29,8 +29,46 @@ pub const RATE: u32 = 16_000;
 /// The recording: 3 s at [`RATE`].
 pub const CLIP: usize = 3 * RATE as usize;
 
-/// Software gain after the offset is removed (the voice peaks only ~-20 dBFS).
-const GAIN: i32 = 4;
+/// The mic's level control: a compressor (automatic gain) and a limiter.
+/// A voice at the dial peaks around -23 dBFS raw and varies a lot with
+/// distance; fixed gains were either "low audio" on the air (3, 8) or
+/// clipped a close voice (4, hard clip).
+///
+/// - The envelope follows the peaks at once and falls back over ~0.25 s.
+/// - The gain aims the envelope at [`TARGET`], up to [`MAX_GAIN`]; it drops
+///   at once and rises slowly (no pumping between words).
+/// - Below [`GATE`] (room noise) the gain stays at [`IDLE_GAIN`], so pauses
+///   aren't filled with hiss.
+struct Agc {
+    env: i32,
+    /// Gain, Q8.
+    gain: i32,
+}
+
+/// Peak aimed at: about -6 dBFS.
+const TARGET: i32 = 16_000;
+const MAX_GAIN: i32 = 40 << 8;
+const IDLE_GAIN: i32 = 6 << 8;
+/// Raw peak under which it is only room noise (about -44 dBFS).
+const GATE: i32 = 200;
+
+impl Agc {
+    const fn new() -> Self {
+        Self { env: 0, gain: IDLE_GAIN }
+    }
+
+    fn run(&mut self, x: i32) -> i16 {
+        let a = x.abs();
+        self.env = if a > self.env { a } else { self.env - (self.env >> 12) };
+        let want = if self.env < GATE { IDLE_GAIN } else { ((TARGET << 8) / self.env).min(MAX_GAIN) };
+        if want < self.gain {
+            self.gain = want;
+        } else {
+            self.gain += (want - self.gain) >> 10;
+        }
+        ((x * self.gain) >> 8).clamp(-32768, 32767) as i16
+    }
+}
 
 /// The recording, in PSRAM (main.rs places it).
 pub struct MicMem {
@@ -39,6 +77,15 @@ pub struct MicMem {
 
 /// The test screen is open: run the mic (and keep UberSDR's audio off).
 pub static TESTING: AtomicBool = AtomicBool::new(false);
+/// Push-to-talk (Flex TRX): run the mic and queue its samples on [`TXQ`].
+pub static TX: AtomicBool = AtomicBool::new(false);
+/// 10 ms blocks of mic audio (16 kHz) for the transmit stream.
+pub const BLOCK: usize = 160;
+pub static TXQ: Channel<CriticalSectionRawMutex, [i16; BLOCK], 4> = Channel::new();
+
+fn active() -> bool {
+    TESTING.load(Ordering::Relaxed) || TX.load(Ordering::Relaxed)
+}
 /// Record, then play back.
 pub static RECORD: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// 0 failed, 1 listening, 2 recording, 3 playing.
@@ -71,10 +118,12 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
     let mut buf = dma_rx_stream_buffer!(4096, 512);
     let clip = &mut mem.clip;
     'outer: loop {
-        while !TESTING.load(Ordering::Relaxed) {
-            Timer::after(Duration::from_millis(100)).await;
+        while !active() {
+            Timer::after(Duration::from_millis(5)).await;
         }
+        let tested = TESTING.load(Ordering::Relaxed);
         log::info!("mic: on");
+        while TXQ.try_receive().is_ok() {}
         RECORD.reset();
         STATE.store(1, Ordering::Relaxed);
         let mut tr = match rx.read(buf) {
@@ -87,7 +136,7 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
                 STATE.store(0, Ordering::Relaxed);
                 rx = r;
                 buf = b;
-                while TESTING.load(Ordering::Relaxed) {
+                while active() {
                     Timer::after(Duration::from_millis(100)).await;
                 }
                 continue;
@@ -97,6 +146,7 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
         let (mut sl, mut pk, mut n) = (0f32, 0i32, 0u32);
         // The offset, Q8 (starts at the value seen, so no thump).
         let mut dc: i32 = 0;
+        let mut agc = Agc::new();
         let mut rec: Option<usize> = None;
         let mut log_at = Instant::now();
         let mut chunk = [0u8; 512];
@@ -105,7 +155,9 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
         // descriptor before we hand them back, it stops for good. So poll
         // (5 ms, the buffer holds 64 ms) and restart it if it ever stalls.
         let (mut bytes, mut restarts, mut last_data) = (0u32, 0u32, Instant::now());
-        while TESTING.load(Ordering::Relaxed) && !play_now {
+        let (mut block, mut bi) = ([0i16; BLOCK], 0usize);
+        let (mut tx_ok, mut tx_drop) = (0u32, 0u32);
+        while active() && !play_now {
             Timer::after(Duration::from_millis(5)).await;
             if RECORD.signaled() && rec.is_none() {
                 RECORD.reset();
@@ -129,7 +181,19 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
                         dc = x << 8;
                     }
                     dc += ((x << 8) - dc) >> 7;
-                    let v = ((x - (dc >> 8)) * GAIN).clamp(-32768, 32767) as i16;
+                    let v = agc.run(x - (dc >> 8));
+                    if TX.load(Ordering::Relaxed) {
+                        block[bi] = v;
+                        bi += 1;
+                        if bi == BLOCK {
+                            bi = 0;
+                            if TXQ.try_send(block).is_ok() {
+                                tx_ok += 1;
+                            } else {
+                                tx_drop += 1;
+                            }
+                        }
+                    }
                     sl += v as f32 * v as f32;
                     pk = pk.max((v as i32).abs());
                     n += 1;
@@ -144,7 +208,11 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
                         RMS.store(d, Ordering::Relaxed);
                         PEAK.store(db(pk as f32 * pk as f32), Ordering::Relaxed);
                         (sl, pk, n) = (0.0, 0, 0);
-                        crate::radio::CHANGED.signal(());
+                        // Only the test screen shows the level: no screen
+                        // wake-ups while transmitting.
+                        if TESTING.load(Ordering::Relaxed) {
+                            crate::radio::CHANGED.signal(());
+                        }
                     }
                 }
             }
@@ -175,7 +243,7 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
             }
             if log_at.elapsed() >= Duration::from_secs(2) {
                 log::info!(
-                    "mic: rms {} dB, peak {} dB, {} B/s, {restarts} restarts",
+                    "mic: rms {} dB, peak {} dB, {} B/s, {restarts} restarts, tx blocks {tx_ok} queued {tx_drop} dropped",
                     RMS.load(Ordering::Relaxed) / 10,
                     PEAK.load(Ordering::Relaxed) / 10,
                     bytes as u64 * 1000 / log_at.elapsed().as_millis().max(1)
@@ -194,7 +262,9 @@ pub async fn run(i2s0: I2S0<'static>, dma: DMA_CH2<'static>, clk: GPIO5<'static>
             play(clip).await;
             continue;
         }
-        audio::clip_end();
+        if tested {
+            audio::clip_end();
+        }
         log::info!("mic: off");
     }
 }

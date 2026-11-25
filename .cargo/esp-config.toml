@@ -1,3 +1,6 @@
 # Keep user/runtime configuration values in this file.
 [env]
 ESP_LOG="info"
+# Frames embassy-net takes from the Wi-Fi driver per poll (default 3): the
+# Flex audio arrives in bursts.
+ESP_RADIO_CONFIG_WIFI_MAX_BURST_SIZE="8"

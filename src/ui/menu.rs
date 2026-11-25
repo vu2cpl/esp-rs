@@ -40,25 +40,27 @@ pub(super) enum Saver {
     SpecOff,
 }
 
+/// The first three rows switch the dial to the modes it is not in.
 const BACK: usize = 0;
-/// The other UberSDR mode (Controller <-> Receiver).
 const SWITCH: usize = 1;
-const BG: usize = 2;
-const SPEED: usize = 3;
-const READOUT: usize = 4;
-const BRIGHT: usize = 5;
-const HAPTICS: usize = 6;
-const SAVER: usize = 7;
-const SAVER_AFTER: usize = 8;
-const OFF_AFTER: usize = 9;
-const SLEEP: usize = 10;
-const MIC: usize = 11;
-const RESTART: usize = 12;
-const CLOSE: usize = 13;
-const N_ITEMS: usize = 14;
+const SWITCH2: usize = 2;
+const BG: usize = 3;
+const SPEED: usize = 4;
+const READOUT: usize = 5;
+const BRIGHT: usize = 6;
+const HAPTICS: usize = 7;
+const SAVER: usize = 8;
+const SAVER_AFTER: usize = 9;
+const OFF_AFTER: usize = 10;
+const SLEEP: usize = 11;
+const MIC: usize = 12;
+const RESTART: usize = 13;
+const CLOSE: usize = 14;
+const N_ITEMS: usize = 15;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
+    ("\u{f028}", "Receiver"),
     ("\u{f028}", "Receiver"),
     ("\u{f03e}", "Background"),
     ("\u{f0e7}", "Background speed"),
@@ -136,35 +138,31 @@ fn set(item: usize, i: usize, s: &mut Prefs) {
     }
 }
 
-/// Where the menu is: 0 the Flex, 1 UberSDR controller, 2 UberSDR receiver.
+/// Where the menu is (a mode, as `radio::start` takes it).
 fn where_now() -> u8 {
-    match (radio::uber_active(), radio::receiver_on()) {
-        (false, _) => 0,
-        (true, false) => 1,
-        (true, true) => 2,
-    }
+    radio::mode_now()
 }
 
-/// The two switch rows: (icon, title, value, mode it starts). From the Flex
-/// they are Controller and Receiver; from UberSDR, the Flex and the other
-/// UberSDR mode.
+/// The modes in the order they are offered: Flex Controller, Flex TRX,
+/// UberSDR Controller, UberSDR Receiver.
+pub(crate) const MODE_ORDER: [u8; 4] = [0, 3, 1, 2];
+
+/// A switch row: (icon, title, value, mode it starts). The three rows offer
+/// the three modes the dial is not in, in [`MODE_ORDER`].
 fn switch_row(item: usize, at: u8) -> (&'static str, &'static str, &'static str, u8) {
-    const FLEX: (&str, &str, &str, u8) = ("\u{f1eb}", "Flex radio", "switch the dial", 0);
-    const CTRL: (&str, &str, &str, u8) = ("\u{f293}", "Controller", "UberSDR page", 1);
-    const RECV: (&str, &str, &str, u8) = ("\u{f028}", "Receiver", "UberSDR on Wi-Fi", 2);
-    match (item, at) {
-        (BACK, 0) => CTRL,
-        (_, 0) => RECV,
-        (BACK, _) => FLEX,
-        (_, 1) => RECV,
-        _ => CTRL,
+    let mode = MODE_ORDER.iter().copied().filter(|m| *m != at).nth(item).unwrap_or(0);
+    match mode {
+        0 => ("\u{f1eb}", "Flex Controller", "with AetherSDR", 0),
+        3 => ("\u{f095}", "Flex TRX", "stand-alone", 3),
+        1 => ("\u{f293}", "Uber Controller", "web page", 1),
+        _ => ("\u{f028}", "Uber Receiver", "on Wi-Fi", 2),
     }
 }
 
-/// The list; its first two rows switch the dial (see [`switch_row`]).
+/// The list; its first three rows switch the dial (see [`switch_row`]).
 fn rows(s: &Prefs, at: u8) -> [Row<'static>; N_ITEMS] {
     core::array::from_fn(|i| {
-        if i == BACK || i == SWITCH {
+        if i <= SWITCH2 {
             let (icon, title, value, _) = switch_row(i, at);
             return Row { icon, title, value: Some(value) };
         }
@@ -226,11 +224,15 @@ impl Prefs {
 
 const TITLE: &str = "C O N T R O L L E R";
 const TITLE_RX: &str = "R E C E I V E R";
-/// The start-up choices (madpsy's screen_mode_select, plus the Flex).
-pub(crate) const CHOICES: [Choice<'static>; 3] = [
-    Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
-    Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "web page", colour: ACCENT2 },
-    Choice { icon: "\u{f028}", title: "RECEIVER", sub: "Wi-Fi", colour: ACCENT2 },
+const TITLE_TRX: &str = "F L E X   T R X";
+const MODE_NAMES: [&str; 4] = ["Flex Controller", "UberSDR Controller", "UberSDR Receiver", "Flex TRX"];
+/// The start-up choices, in [`MODE_ORDER`] (madpsy's screen_mode_select,
+/// plus the Flex's two).
+pub(crate) const CHOICES: [Choice<'static>; 4] = [
+    Choice { icon: "\u{f1eb}", title: "CONTROLLER", sub: "Flex", colour: ACCENT },
+    Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },
+    Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "UberSDR", colour: ACCENT2 },
+    Choice { icon: "\u{f028}", title: "RECEIVER", sub: "UberSDR", colour: ACCENT2 },
 ];
 const TITLE_FLEX: &str = "S E T T I N G S";
 /// Knob step in the list (px).
@@ -336,9 +338,9 @@ impl Ui {
             Menu::List => {
                 let r = rows(&self.cfg(), where_now());
                 match m::row_at(&r, self.m_scroll, x, y) {
-                    Some(i @ (BACK | SWITCH)) => {
+                    Some(i @ (BACK | SWITCH | SWITCH2)) => {
                         let mode = switch_row(i, where_now()).3;
-                        log::info!("menu: switch to {}", ["radio", "UberSDR controller", "UberSDR receiver"][mode as usize]);
+                        log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
                         self.menu_close();
                         radio::start(mode);
                         return;
@@ -425,8 +427,8 @@ impl Ui {
             Menu::Off => return (0, 0),
             Menu::List => {
                 let at = where_now();
-                let title = [TITLE_FLEX, TITLE, TITLE_RX][at as usize];
-                m::list(fb, title, if at > 0 { ACCENT2 } else { ACCENT }, &rows(&s, at), self.m_scroll)
+                let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX][at as usize];
+                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at), self.m_scroll)
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Mic => {
@@ -542,7 +544,7 @@ impl Ui {
     /// starts by itself after 10 s untouched.
     pub(super) async fn chooser(&mut self, panel: &mut Panel, fb: &mut Frame) {
         let saved = shared::settings().start_mode;
-        let mut sel = saved.min(2) as usize;
+        let mut sel = MODE_ORDER.iter().position(|m| *m == saved).unwrap_or(0);
         let list = CHOICES;
         let mut at = Instant::now();
         let mut drawn = usize::MAX;
@@ -555,12 +557,15 @@ impl Ui {
             match select(EVENTS.receive(), Timer::at(at + Duration::from_secs(10))).await {
                 Either::First(Event::Knob { dir, .. }) => {
                     hw::HAPTIC.signal(hw::Buzz::Tick);
-                    sel = (sel as i32 + dir as i32).clamp(0, 2) as usize;
+                    sel = (sel as i32 + dir as i32).clamp(0, 3) as usize;
                     at = Instant::now();
                 }
                 Either::First(Event::Tap { x, y }) => {
                     hw::HAPTIC.signal(hw::Buzz::Click);
-                    if let Some(i) = (0..3).find(|&i| (x as i32 - m::chooser_x(3, i)).abs() < 55 && (y as i32 - m::CHOOSER_Y).abs() < 55) {
+                    if let Some(i) = (0..4).find(|&i| {
+                        let (cx, cy, _) = m::chooser_at(4, i);
+                        (x as i32 - cx).abs() < 54 && (y as i32 - cy).abs() < 50
+                    }) {
                         sel = i;
                     }
                     break;
@@ -569,12 +574,13 @@ impl Ui {
                 Either::Second(()) => break,
             }
         }
-        log::info!("start: {}", ["radio", "UberSDR controller", "UberSDR receiver"][sel]);
-        if sel as u8 != saved {
+        let mode = MODE_ORDER[sel];
+        log::info!("start: {}", MODE_NAMES[mode as usize]);
+        if mode != saved {
             let mut s = shared::settings();
-            s.start_mode = sel as u8;
+            s.start_mode = mode;
             shared::save_soon(s, false);
         }
-        radio::start(sel as u8);
+        radio::start(mode);
     }
 }

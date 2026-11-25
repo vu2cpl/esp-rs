@@ -24,7 +24,16 @@ pub enum Event {
     Swipe { dy: i16 },
     /// Finger held 5 s: go to setup mode.
     Hold5s,
+    /// A finger has rested in one place for [`HOLD`] (push-to-talk starts
+    /// here); always followed by `HoldEnd` when it lifts.
+    HoldStart { x: u16, y: u16 },
+    HoldEnd,
 }
+
+/// A steady finger this long is a hold (push-to-talk).
+const HOLD: Duration = Duration::from_millis(350);
+/// The UI took the hold as push-to-talk: the 5 s setup hold must not fire.
+pub static PTT_HELD: AtomicBool = AtomicBool::new(false);
 
 pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 32> = Channel::new();
 
@@ -174,6 +183,8 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
     // (start, x, y, long-press already sent)
     let mut down: Option<(Instant, u16, u16, bool)> = None;
     let mut hold_sent = false;
+    // HoldStart sent for this touch (HoldEnd is owed).
+    let mut holding = false;
     let mut last_y = 0u16;
 
     loop {
@@ -197,11 +208,15 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
                             if (y as i32 - *y0 as i32).abs() > SWIPE {
                                 *sent = true;
                             }
+                            if !holding && !*sent && t.elapsed() > HOLD {
+                                holding = true;
+                                let _ = EVENTS.try_send(Event::HoldStart { x: *x0, y: *y0 });
+                            }
                             if !*sent && t.elapsed() > Duration::from_millis(800) {
                                 *sent = true;
                                 let _ = EVENTS.try_send(Event::LongPress { x: *x0, y: *y0 });
                             }
-                            if !hold_sent && t.elapsed() > Duration::from_secs(5) {
+                            if !hold_sent && !PTT_HELD.load(Ordering::Relaxed) && t.elapsed() > Duration::from_secs(5) {
                                 hold_sent = true;
                                 let _ = EVENTS.try_send(Event::Hold5s);
                             }
@@ -210,6 +225,11 @@ pub async fn i2c_task(mut i2c: I2c<'static, Async>, mut int: Input<'static>, hap
                     // No finger (or the chip didn't answer): released.
                     _ => {
                         hold_sent = false;
+                        if holding {
+                            holding = false;
+                            // Must arrive: it ends a transmission.
+                            EVENTS.send(Event::HoldEnd).await;
+                        }
                         release(&mut down, last_y);
                     }
                 }

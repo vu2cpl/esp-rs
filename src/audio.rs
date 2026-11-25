@@ -99,13 +99,33 @@ pub fn live() -> bool {
     LIVE.load(Ordering::Relaxed)
 }
 
-/// The mic test is playing its recording (the ring is its, at its rate).
-static CLIP: AtomicBool = AtomicBool::new(false);
+/// Another source has the ring (0 = none, else its fixed volume in
+/// percent): the mic test's recording, or the Flex's audio in TRX mode.
+static EXT: AtomicU32 = AtomicU32::new(0);
 
-pub fn clip_start(rate: u32) {
+/// Give the ring to another source at `rate`, played at `volume` percent.
+pub fn ext_start(rate: u32, volume: u32) {
     flush();
     RATE.store(rate, Ordering::Relaxed);
-    CLIP.store(true, Ordering::Relaxed);
+    EXT.store(volume.clamp(1, 100), Ordering::Relaxed);
+}
+
+/// Queue one sample (dropped when the ring is full).
+pub fn ext_push(s: i16) {
+    push(s);
+}
+
+pub fn ext_on() -> bool {
+    EXT.load(Ordering::Relaxed) != 0
+}
+
+pub fn ext_end() {
+    EXT.store(0, Ordering::Relaxed);
+    flush();
+}
+
+pub fn clip_start(rate: u32) {
+    ext_start(rate, 70);
 }
 
 /// Queue one sample; false while 0.4 s is queued (more, and the player's
@@ -123,8 +143,7 @@ pub fn clip_left() -> usize {
 }
 
 pub fn clip_end() {
-    CLIP.store(false, Ordering::Relaxed);
-    flush();
+    ext_end();
 }
 
 /// The server's audio gate (Receiver mode's squelch): None = open.
@@ -202,7 +221,7 @@ pub async fn play(
         // (250 wake-ups a second) cost the Bluetooth link ~40 % of its
         // writes even with no audio (2026-11-25).
         mute.set_level(Level::Low);
-        while !LIVE.load(Ordering::Relaxed) && !CLIP.load(Ordering::Relaxed) {
+        while !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 {
             Timer::after(Duration::from_millis(50)).await;
         }
         let mut tr = match tx.write(buf) {
@@ -228,7 +247,7 @@ pub async fn play(
                 });
             }
             mute.set_level(if o.audible { Level::High } else { Level::Low });
-            if !LIVE.load(Ordering::Relaxed) && !CLIP.load(Ordering::Relaxed) && o.gain == 0 {
+            if !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 && o.gain == 0 {
                 quiet += 1;
                 if quiet > 6 {
                     break;
@@ -274,8 +293,8 @@ impl Out {
     fn fill(&mut self, b: &mut [u8]) {
         let rate = RATE.load(Ordering::Relaxed).clamp(8_000, 48_000);
         let ms = |m: u32| (rate * m / 1000) as usize;
-        let clip = CLIP.load(Ordering::Relaxed);
-        let live = LIVE.load(Ordering::Relaxed) || clip;
+        let ext = EXT.load(Ordering::Relaxed) as i32;
+        let live = LIVE.load(Ordering::Relaxed) || ext != 0;
         let (target, ahead, jump) = (ms(300), ms(500), ms(900));
 
         if !live {
@@ -300,8 +319,8 @@ impl Out {
         if self.vol_at.elapsed() >= Duration::from_millis(50) {
             self.vol_at = Instant::now();
             let st = uber::state();
-            // The mic test plays at a fixed 70 %.
-            let vol = if clip { 70 } else if st.muted { 0 } else { st.volume.min(100) as i32 };
+            // Another source plays at its own fixed volume.
+            let vol = if ext != 0 { ext } else if st.muted { 0 } else { st.volume.min(100) as i32 };
             self.want = vol.pow(2) * 32768 / 10_000;
         }
         let want = if live { self.want } else { 0 };

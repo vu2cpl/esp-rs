@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -424,6 +424,67 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `radio::start(mode)`; no restart (added 2026-11-25, Manoj: "works").
     Page-gone in `uber.rs` leaves the state alone while in Receiver mode.
   - A few audio underruns seen right after start; watch for crackles.
+- **Flex TRX (2026-11-25, flashed, NOT finished):** Manoj asked for "a
+  small Flex client with TX": mic for SSB, vukeyer maybe for CW, FT8 only
+  on the Mac. He named the modes: the old Flex mode is **Controller**, the
+  new one **Flex TRX**; both stay. `start_mode` 0 Flex Controller, 1 Uber
+  Controller, 2 Uber Receiver, 3 Flex TRX (`radio::start`, `mode_now`);
+  chooser has four (two rows), menu's first three rows switch.
+  - **What works (he confirmed):** RX audio, tuning, PTT keys the radio,
+    TX screen comes up (the radio's interlock state also drives it).
+  - **Open: TX audio is choppy / low average power.** Only part of the
+    mic's packets (188/s needed) leave the dial in time; sends stall in
+    ~100 ms steps. Receive audio in TRX is also less smooth than UberSDR's.
+  - How it is built: `flex.rs` in TRX sends `client gui <fixed id>`,
+    `client station KnobDial`, `client udpport 4993`, subscribes, creates
+    `remote_audio_rx compression=none` and `dax_tx`. `flexaudio.rs`: UDP
+    4993, class 0x03E3 (28 B header, 128 stereo BE f32 frames, 24 kHz) to
+    the audio ring (`audio::ext_*`); mic 16 kHz blocks (`mic::TXQ`) ->
+    24 kHz -> 128-sample BE i16 packets, class 0x0123, to radio:4991.
+    PTT: `hw` HoldStart/HoldEnd (350 ms steady finger), `ui.rs`
+    `ptt_start/stop` (TRX, TUNE page, frequency area, voice modes only,
+    60 s), `flex::PTT` -> `transmit set dax=1` if needed, `xmit 1/0`,
+    65 s limit, restore dax. Mic: `mic::Agc` compressor.
+  - **Radio facts found (6600, API V1.4.0.0):** a non-GUI client may
+    create `dax_tx` and `dax_rx` but not `remote_audio_rx` ("Invalid
+    command for this client type"); a GUI client gets a pan + waterfall
+    + slice by itself; `client program X` is rejected; **`client gui
+    list` registers a GUI client named "list"** (my slip: it is not a
+    query); pan `fps=1` works, waterfall can't be slowed (65-130 kB/s);
+    `display panafall remove <waterfall id>` removes pan + waterfall and
+    keeps the slice and audio, **but that slice then outlives the client**
+    (orphans filled all 4 slots; removed with `slice remove N` from a
+    non-GUI client). The dial removes its own slice on leaving TRX and
+    sweeps slices whose owner is not connected when it connects in TRX.
+    `stream create type=dax_tx` at PTT time cost up to 2 s: made at
+    session start instead.
+  - **Wi-Fi findings (in order):** the driver's queues were 5 in / 3 out
+    (now 32 / 16, burst 8): fixed 23 % RX loss and late status lines.
+    Power saving was on by default: off now (`set_power_saving(None)`),
+    uplink went 20 -> 188 pkt/s in bursts. Still stalls of ~100 ms that
+    come and go. **Ruled out** by a dry-transmit A/B on the dial itself
+    (no RF, `UPLINK_TEST` in `flexaudio.rs`): the mic (on/off no
+    difference), Bluetooth and coex (a build without them degrades the
+    same), and RF (Manoj said so; the dry run shows it too). Screen
+    redraws hurt (now 2 frames/s while PTT is held; the mic no longer
+    wakes the screen). Best runs are perfect (377 packets / 2 s, sends
+    < 0.4 ms), so the code path can do it.
+  - **Next ideas:** log RSSI (`controller.rssi()`) and the AP's channel
+    during the dry test; try 11b/g only or a fixed rate; check the AP
+    side (which AP, band steering); smaller audio (DAX RX "reduced"
+    `client set send_reduced_bw_dax=1` = int16 mono, not yet measured);
+    a jitter buffer can't fix transmit. Also still to do: panadapter /
+    waterfall on the TRX screen (Manoj asked twice; pan FFT is ~4 kB/s,
+    the waterfall stream is not usable alongside transmit), CW with the
+    vukeyer on the dial's slice (untested).
+  - **Boot stack:** writing big values into PSRAM structs from `main`
+    (`DecompressorOxide::new()`, `String::new()`) put 11 + 4 KB on the
+    boot stack and overflowed it ("stack guard on ProCpu" right after
+    PSRAM init): zero them in place. Core 0 `.stack` 21.4 KB; the Flex
+    link's 8 KB of buffers are in PSRAM now (`flex::LinkMem`).
+  - Probe scripts (Mac, `tools/flex/`, see its README): `gui.py` (the prototype),
+    `state.py` (read-only state), `cleanup.py` (remove orphan slices),
+    `sink.py` (counts the dry test's packets).
 - **Mic test (2026-11-25, flashed, Manoj: "much better", full 3 s):** the
   first step towards a small Flex client with TX (PTT + DAX TX from the
   dial's mic). Menu row "Mic test": level meter, Record 3 s, play back.
@@ -615,9 +676,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
-8. Flex client with TX (after the mic test, 2026-11-25): PTT, DAX TX from
-   the mic, Flex RX audio. Check the VITA-49 DAX format against FlexLib,
-   and UDP across the VLANs (dial <lan>.x, radio <flex-ip>).
+8. **Flex TRX transmit audio is choppy** (2026-11-25): the dial's Wi-Fi
+   uplink stalls in ~100 ms steps; see the Flex TRX entry for what is
+   ruled out and the next ideas. Then: panadapter / waterfall on the TRX
+   screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
+   screen is drawn in `ui.rs`, not in `view/`).
 9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 

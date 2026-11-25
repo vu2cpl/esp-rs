@@ -59,14 +59,29 @@ unsafe extern "C" {
     fn coex_preference_set(prefer: u32) -> i32;
 }
 
-/// While a page is connected, Bluetooth gets the radio first: the page
+/// A page is connected over Bluetooth.
+static PAGE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Who gets the radio first. While a page is connected, Bluetooth: the page
 /// sends state and waterfall lines many times a second, and HA / the meters
-/// can wait a little. madpsy's dial has Wi-Fi off in this mode altogether.
-fn prefer_bt(on: bool) {
-    let r = unsafe { coex_preference_set(if on { 1 } else { 2 }) };
+/// can wait a little (madpsy's dial has Wi-Fi off in this mode altogether).
+/// In Flex TRX and UberSDR Receiver, Wi-Fi: they stream audio over it and
+/// Bluetooth only advertises (on "balance" the Flex's 197 kB/s lost a
+/// quarter of its packets and transmit audio hardly got out, 2026-11-25).
+/// Otherwise balance.
+pub fn coex_update() {
+    let page = PAGE.load(core::sync::atomic::Ordering::Relaxed);
+    let streaming = matches!(super::mode_now(), 2 | 3);
+    let pref = if page { 1 } else if streaming { 0 } else { 2 };
+    let r = unsafe { coex_preference_set(pref) };
     if r != 0 {
         log::warn!("ble: coex preference: {r}");
     }
+}
+
+fn prefer_bt(on: bool) {
+    PAGE.store(on, core::sync::atomic::Ordering::Relaxed);
+    coex_update();
 }
 
 fn frame(t: u8, p: &[u8]) {

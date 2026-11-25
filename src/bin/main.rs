@@ -161,11 +161,14 @@ async fn main(spawner: Spawner) -> ! {
         let at = (ha_buf.as_ptr() as usize + ha::REPLY_BYTES).next_multiple_of(core::mem::align_of::<RecvMem>());
         assert!(at + core::mem::size_of::<RecvMem>() <= ptr as usize + len);
         unsafe {
-            // SAFETY: PSRAM nobody else uses; the inflate state is written
-            // properly, the byte buffers may start zeroed.
+            // SAFETY: PSRAM nobody else uses. All-zero is a valid RecvMem:
+            // byte buffers, and an inflate state of plain integers and
+            // tables whose state enum's first variant (Start) is 0; the
+            // receiver calls `init()` before every use. (Writing
+            // `DecompressorOxide::new()` here put its 11 KB on the boot
+            // stack: with later buffers that overflowed it, 2026-11-25.)
             let p = at as *mut RecvMem;
             p.write_bytes(0, 1);
-            core::ptr::addr_of_mut!((*p).inflate).write(miniz_oxide::inflate::core::DecompressorOxide::new());
             &mut *p
         }
     };
@@ -180,6 +183,37 @@ async fn main(spawner: Spawner) -> ! {
         unsafe {
             // SAFETY: PSRAM nobody else uses; all-zero is a valid MicMem.
             let p = at as *mut MicMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
+    // Flex TRX: the UDP socket for the radio's audio (20 KB), after the mic's.
+    let flex_mem: &'static mut radio::flexaudio::FlexMem = {
+        use radio::flexaudio::FlexMem;
+        let at = (mic_mem as *mut knob_dial::mic::MicMem as usize + core::mem::size_of::<knob_dial::mic::MicMem>())
+            .next_multiple_of(core::mem::align_of::<FlexMem>());
+        assert!(at + core::mem::size_of::<FlexMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid FlexMem.
+            let p = at as *mut FlexMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
+    // The Flex link's receive buffer and status line (8 KB), after those.
+    let link_mem: &'static mut radio::flex::LinkMem = {
+        use radio::flex::LinkMem;
+        let at = (flex_mem as *mut radio::flexaudio::FlexMem as usize + core::mem::size_of::<radio::flexaudio::FlexMem>())
+            .next_multiple_of(core::mem::align_of::<LinkMem>());
+        assert!(at + core::mem::size_of::<LinkMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses. All-zero is a valid LinkMem: an
+            // empty heapless String is length 0 over uninitialised bytes.
+            // (Writing `String::new()` here put 4 KB on the boot stack and
+            // overflowed it, 2026-11-25.)
+            let p = at as *mut LinkMem;
             p.write_bytes(0, 1);
             &mut *p
         }
@@ -275,10 +309,15 @@ async fn main(spawner: Spawner) -> ! {
     .unwrap();
 
     // ---- Wi-Fi
-    let mut controller = WifiController::new(peripherals.WIFI, Default::default()).expect("wifi init");
+    // Bigger frame queues than the driver's 5 in / 3 out: the Flex's audio
+    // (187 packets a second, in bursts) overflowed them, which lost a
+    // quarter of the audio, delayed the radio's status lines by seconds and
+    // let hardly any transmit audio out (Flex TRX, 2026-11-25).
+    let wifi_cfg = esp_radio::wifi::ControllerConfig::default().with_rx_queue_size(32).with_tx_queue_size(16);
+    let mut controller = WifiController::new(peripherals.WIFI, wifi_cfg).expect("wifi init");
     let rng = esp_hal::rng::Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    let resources = mk_static!(StackResources<16>, StackResources::new());
+    let resources = mk_static!(StackResources<17>, StackResources::new());
 
     if setup {
         info!("setup mode: AP {}", portal::AP_SSID);
@@ -326,7 +365,7 @@ async fn main(spawner: Spawner) -> ! {
     for b in http_mem.by_ref() {
         spawner.spawn(http_task(stack, false, b).unwrap());
     }
-    spawner.spawn(radio_task(stack, st.clone()).unwrap());
+    spawner.spawn(radio_task(stack, st.clone(), link_mem).unwrap());
     spawner.spawn(ha_task(stack, st.clone(), ha_buf).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
@@ -350,6 +389,8 @@ async fn main(spawner: Spawner) -> ! {
         )
         .unwrap(),
     );
+    // Flex TRX: the radio's audio (UDP) on the speaker.
+    spawner.spawn(flex_audio_task(stack, flex_mem).unwrap());
     // The PDM microphone on I2S0 (only the mic test uses it so far).
     spawner.spawn(mic_task(peripherals.I2S0, peripherals.DMA_CH2, peripherals.GPIO5, peripherals.GPIO4, mic_mem).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
@@ -427,6 +468,10 @@ async fn wifi_task(mut controller: WifiController<'static>) {
         match controller.connect_async().await {
             Ok(c) => {
                 info!("wifi: connected to {:02x?} ch {}", c.bssid, c.channel);
+                // No modem sleep: asleep between beacons the dial could send
+                // only ~20 packets a second (Flex TRX's mic audio needs 188).
+                let ps = controller.set_power_saving(esp_radio::wifi::PowerSaveMode::None);
+                info!("wifi: power saving off: {ps:?}");
                 match controller.wait_for_disconnect_async().await {
                     Ok(d) => warn!("wifi: disconnected from {:02x?}: {:?}, rssi {}", d.bssid, d.reason, d.rssi),
                     Err(e) => warn!("wifi: disconnected: {e:?}"),
@@ -478,6 +523,11 @@ async fn audio_play_task(
     mute: esp_hal::peripherals::GPIO46<'static>,
 ) {
     knob_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
+}
+
+#[embassy_executor::task]
+async fn flex_audio_task(stack: Stack<'static>, mem: &'static mut radio::flexaudio::FlexMem) {
+    radio::flexaudio::run(stack, mem).await
 }
 
 #[embassy_executor::task]
@@ -562,11 +612,11 @@ async fn dhcp_task(stack: Stack<'static>) {
 }
 
 #[embassy_executor::task]
-async fn radio_task(stack: Stack<'static>, st: Settings) {
+async fn radio_task(stack: Stack<'static>, st: Settings, mem: &'static mut radio::flex::LinkMem) {
     // One task for whichever link is set: two tasks each kept room for
     // their whole state although only one ever runs.
     match st.backend {
-        Backend::Flex => radio::flex::run(stack, st).await,
+        Backend::Flex => radio::flex::run(stack, st, mem).await,
         Backend::Tci => radio::tci::run(stack, st).await,
     }
 }

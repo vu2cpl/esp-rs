@@ -11,6 +11,7 @@
 //! state, [`UBER`]; while [`USE_UBER`] is set the UI shows and drives it.
 
 pub mod flex;
+pub mod flexaudio;
 pub mod tci;
 pub mod uber;
 pub mod ble;
@@ -207,6 +208,8 @@ pub enum Cmd {
     Tune(u32),
     Mode(Mode),
     Volume(u8),
+    /// Push-to-talk changed (the state is `flex::PTT`): wake the link.
+    Ptt,
 }
 
 pub static STATE: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =
@@ -247,12 +250,27 @@ pub fn toggle_uber() {
 /// (the web page drives it), 2 the receiver (the dial on Wi-Fi itself).
 pub static LAST_UBER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(1);
 
-/// Start in a start-up choice: 0 the radio, 1 UberSDR controller, 2 receiver.
+/// Start in a start-up choice: 0 Flex Controller (the knob for AetherSDR's
+/// slice), 1 UberSDR Controller, 2 UberSDR Receiver, 3 Flex TRX (the dial
+/// is a Flex client of its own).
 pub fn start(mode: u8) {
-    if mode >= 1 {
-        LAST_UBER.store(mode.min(2), Ordering::Relaxed);
+    let uber = mode == 1 || mode == 2;
+    if uber {
+        LAST_UBER.store(mode, Ordering::Relaxed);
     }
-    set_uber(mode >= 1);
+    flex::TRX.store(mode == 3, Ordering::Relaxed);
+    set_uber(uber);
+    ble::coex_update();
+}
+
+/// The mode the dial is in now (as [`start`] takes it).
+pub fn mode_now() -> u8 {
+    match (uber_active(), receiver_on(), flex::TRX.load(Ordering::Relaxed)) {
+        (true, false, _) => 1,
+        (true, true, _) => 2,
+        (false, _, true) => 3,
+        (false, _, false) => 0,
+    }
 }
 
 /// Receiver mode is on.

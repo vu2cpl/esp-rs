@@ -85,6 +85,8 @@ const SCALE_HALF: f32 = 100.0;
 /// Degrees between labelled (major) ticks; 5 minor ticks per major.
 const MAJOR_DEG: f32 = 24.0;
 const FRAME: Duration = Duration::from_millis(20);
+/// The longest one push-to-talk may last.
+const PTT_MAX: Duration = Duration::from_secs(60);
 /// Rows the scale can touch (its ends reach y 210 at +-100 degrees).
 const SCALE_ROWS: usize = 214;
 
@@ -108,6 +110,10 @@ pub struct Ui {
     ha_touch: Instant,
     /// The TX screen is up (LP-700 sees power or the SPE says TX).
     tx_on: bool,
+    /// Push-to-talk is held (Flex TRX), and since when.
+    ptt: Option<Instant>,
+    /// When it ended: the tap that a short hold also produces is ignored.
+    ptt_end: Instant,
     /// TX screen full scale (W): only grows during one transmission.
     tx_scale: f32,
     /// The UberSDR screen (madpsy's Controller screen), full-screen while
@@ -187,6 +193,8 @@ impl Ui {
             prompt_at: Instant::from_ticks(0),
             ha_touch: Instant::from_ticks(0),
             tx_on: false,
+            ptt: None,
+            ptt_end: Instant::from_ticks(0),
             tx_scale: 0.0,
             uui: UberUi { accel: 1, meter: -5.0, ..Default::default() },
             u_band: (0, 0),
@@ -258,6 +266,9 @@ impl Ui {
             }
         }
         t = t.min(self.saver_wake_at());
+        if let Some(at) = self.ptt {
+            t = t.min(at + PTT_MAX);
+        }
         if self.tx_on {
             // Check again when the TX screen's hold may have run out.
             t = t.min(Instant::now() + Duration::from_millis(500));
@@ -319,6 +330,7 @@ impl Ui {
         let mut bottom_key = self.bottom_key();
         // The menu was up last frame (its rows need a full redraw after).
         let mut menu_shown = false;
+        let mut ptt_frame = Instant::from_ticks(0);
         loop {
             let st = radio::snapshot();
             let connecting = st.link == Link::Connecting;
@@ -345,10 +357,31 @@ impl Ui {
                 ha::read_into(self.ha);
             }
             self.expire();
+            // Push-to-talk: the time-out, and anything that takes the TUNE
+            // page or the link away.
+            if let Some(at) = self.ptt {
+                if at.elapsed() >= PTT_MAX {
+                    self.ptt_stop("60 s time-out");
+                } else if self.page != Page::Tune || !Self::ptt_allowed(&radio::snapshot()) {
+                    self.ptt_stop("mode, page or link changed");
+                } else if !radio::flex::PTT.load(core::sync::atomic::Ordering::Relaxed) && at.elapsed() > Duration::from_secs(1) {
+                    self.ptt_stop("the link dropped it");
+                }
+            }
             self.tx_check();
             self.saver_tick();
             last = Instant::now();
             self.glide();
+            // While push-to-talk is held, two frames a second at most: each
+            // redraw stalls the Wi-Fi's sending for a while (measured
+            // 2026-11-25: with the meters redrawing the screen many times a
+            // second, only a tenth of the mic's packets got out).
+            if self.ptt.is_some() || radio::flexaudio::dry() {
+                if ptt_frame.elapsed() < Duration::from_millis(500) {
+                    continue;
+                }
+                ptt_frame = Instant::now();
+            }
             // Tuning only changes the top of the screen: redraw and send just
             // that unless something below it changed (or the dot pulses).
             let key = self.bottom_key();
@@ -409,7 +442,7 @@ impl Ui {
             Link::NoWifi => 2,
         };
         let (bp, bc) = crate::battery::get().map(|b| (b.percent, b.charging as u8)).unwrap_or((255, 0));
-        mix(&[self.tx_on as u8, page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
+        mix(&[self.tx_on as u8, self.ptt.is_some() as u8, radio::mode_now(), page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
         h
@@ -452,7 +485,53 @@ impl Ui {
         }
     }
 
+    /// The mic may key the radio: Flex TRX, link up, a voice mode (CW is
+    /// the keyer's, digital modes the Mac's).
+    fn ptt_allowed(st: &radio::RadioState) -> bool {
+        radio::mode_now() == 3
+            && st.link == Link::Up
+            && matches!(st.mode, Some(radio::Mode::Lsb | radio::Mode::Usb | radio::Mode::Am | radio::Mode::Sam | radio::Mode::Fm))
+    }
+
+    /// Start transmitting: Flex TRX only, on the TUNE page, a hold on the
+    /// frequency, with the radio link up, in a voice mode.
+    fn ptt_start(&mut self, y: i32) {
+        let ok = Self::ptt_allowed(&radio::snapshot())
+            && self.menu == Menu::Off
+            && self.page == Page::Tune
+            && (FREQ_Y0..FREQ_Y1).contains(&y);
+        if !ok || self.ptt.is_some() {
+            return;
+        }
+        log::info!("ui: PTT on");
+        hw::HAPTIC.signal(Buzz::Click);
+        hw::PTT_HELD.store(true, core::sync::atomic::Ordering::Relaxed);
+        crate::mic::TX.store(true, core::sync::atomic::Ordering::Relaxed);
+        radio::flex::PTT.store(true, core::sync::atomic::Ordering::Relaxed);
+        let _ = CMDS.try_send(Cmd::Ptt);
+        self.ptt = Some(Instant::now());
+    }
+
+    /// Stop transmitting (finger lifted, time-out, or anything unexpected).
+    fn ptt_stop(&mut self, why: &str) {
+        if self.ptt.take().is_none() {
+            return;
+        }
+        log::info!("ui: PTT off ({why})");
+        hw::HAPTIC.signal(Buzz::Click);
+        radio::flex::PTT.store(false, core::sync::atomic::Ordering::Relaxed);
+        let _ = CMDS.try_send(Cmd::Ptt);
+        crate::mic::TX.store(false, core::sync::atomic::Ordering::Relaxed);
+        hw::PTT_HELD.store(false, core::sync::atomic::Ordering::Relaxed);
+        self.ptt_end = Instant::now();
+    }
+
     fn on_event(&mut self, ev: Event) {
+        // The end of a hold always counts: it ends a transmission.
+        if matches!(ev, Event::HoldEnd) {
+            self.ptt_stop("released");
+            return;
+        }
         if !matches!(ev, Event::Hold5s) && self.touch_wake() {
             log::info!("input only woke the screen: {ev:?}");
             // The first touch or turn only wakes the screen.
@@ -466,6 +545,10 @@ impl Ui {
                 hw::HAPTIC.signal(Buzz::Tick);
                 self.knob(dir as i32, gap);
             }
+            Event::HoldStart { y, .. } => self.ptt_start(y as i32),
+            Event::HoldEnd => {}
+            // The tap a short push-to-talk ends with is not a tap.
+            Event::Tap { .. } if self.ptt_end.elapsed() < Duration::from_millis(300) => {}
             Event::Tap { x, y } => {
                 hw::HAPTIC.signal(Buzz::Click);
                 log::info!("tap {x},{y}: uber {} menu {:?} tx {}", self.uber(), self.menu, self.tx_on);
@@ -641,7 +724,8 @@ impl Ui {
     /// Show or drop the TX screen; keep its scale for the transmission.
     fn tx_check(&mut self) {
         let m = meters::snapshot();
-        let on = meters::transmitting(&m);
+        // The meters see RF; in Flex TRX the radio also says so itself.
+        let on = meters::transmitting(&m) || radio::flex::ON_AIR.load(core::sync::atomic::Ordering::Relaxed);
         if on != self.tx_on {
             log::info!("ui: TX screen {}", if on { "on" } else { "off" });
         }
@@ -741,6 +825,11 @@ impl Ui {
                     let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
                 }
                 text(fb, &F_SMALL, &l, 180, 236, MUTED);
+                if Self::ptt_allowed(&st) {
+                    // Flex TRX, a voice mode: hold the frequency to transmit.
+                    let (t, c) = if self.ptt.is_some() { ("TRANSMIT", BAD) } else { ("hold frequency to talk", MUTED) };
+                    text(fb, &F_SMALL, t, 180, 256, c);
+                }
             }
             Page::Volume => {
                 let (x0, w) = (90i32, 180u32);

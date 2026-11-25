@@ -18,9 +18,11 @@ use embassy_net::{
     tcp::TcpSocket,
     udp::{PacketMetadata, UdpSocket},
 };
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::Write;
 use heapless::String;
+
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use super::{CMDS, Cmd, Link, Mode, kv, mhz_str_to_hz, update};
 use crate::settings::Settings;
@@ -30,8 +32,36 @@ const API_PORT: u16 = 4992;
 /// format on 4992. We listen on both.
 const DISCOVERY_PORTS: [u16; 2] = [4991, 4992];
 
+/// TRX mode: the dial is a GUI client of its own (its own slice, the
+/// radio's audio, later PTT), not a helper to AetherSDR's slice.
+pub static TRX: AtomicBool = AtomicBool::new(false);
+/// The radio's address while a session is up (0 = none), for the audio task.
+pub static RADIO_IP: AtomicU32 = AtomicU32::new(0);
+/// Our remote_audio_rx stream (0 = none).
+pub static RX_STREAM: AtomicU32 = AtomicU32::new(0);
+/// Our dax_tx stream (0 = none): the mic's audio goes out on it.
+pub static TX_STREAM: AtomicU32 = AtomicU32::new(0);
+/// Push-to-talk is held (the UI sets it, TRX mode only). The link keys the
+/// radio while it is set, and clears it itself on its time-out.
+pub static PTT: AtomicBool = AtomicBool::new(false);
+/// We have keyed the radio (`xmit 1` sent, not yet `xmit 0`).
+pub static KEYED: AtomicBool = AtomicBool::new(false);
+/// The radio says it is transmitting (interlock state).
+pub static ON_AIR: AtomicBool = AtomicBool::new(false);
+/// The link's own limit on one transmission, a little over the UI's 60 s.
+const PTT_MAX: Duration = Duration::from_secs(65);
+/// Where the radio sends our streams (VITA-49 over UDP).
+pub const UDP_PORT: u16 = 4993;
+/// The dial's client id: the radio keeps this client's slice and settings
+/// under it between sessions.
+const CLIENT_ID: &str = "6b6e6f62-6469-616c-2d76-753263706c01";
+
 #[derive(Clone, Copy, Default)]
 struct Slice {
+    /// Belongs to our own GUI client (TRX mode).
+    mine: bool,
+    /// The client that owns it (0 = not known).
+    owner: u32,
     in_use: bool,
     active: bool,
     freq_hz: u32,
@@ -41,7 +71,16 @@ struct Slice {
 
 const MAX_SLICES: usize = 8;
 
-pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
+/// The link's big buffers, in PSRAM (main.rs places them): in the task
+/// they came off core 0's stack (what .bss leaves over).
+pub struct LinkMem {
+    pub rx: [u8; 4096],
+    /// One status line: 1,610 characters for a slice on the 6600.
+    pub line: String<4096>,
+}
+
+pub async fn run(stack: Stack<'static>, st: Settings, mem: &'static mut LinkMem) -> ! {
+    let LinkMem { rx, line } = mem;
     loop {
         update(|s| {
             s.link = Link::Connecting;
@@ -69,14 +108,21 @@ pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
             let _ = write!(s.label, "Flex {ip}");
         });
 
-        let mut rx = [0u8; 4096];
         let mut tx = [0u8; 512];
-        let mut sock = TcpSocket::new(stack, &mut rx, &mut tx);
+        let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx);
         sock.set_timeout(Some(Duration::from_secs(60)));
         sock.set_keep_alive(Some(Duration::from_secs(15)));
         match sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), API_PORT)).await {
             Ok(()) => {
-                let r = session(&mut sock, &st).await;
+                RADIO_IP.store(u32::from_be_bytes(ip.octets()), Ordering::Relaxed);
+                let r = session(&mut sock, &st, line).await;
+                // The radio unkeys a client that disconnects.
+                RADIO_IP.store(0, Ordering::Relaxed);
+                RX_STREAM.store(0, Ordering::Relaxed);
+                TX_STREAM.store(0, Ordering::Relaxed);
+                PTT.store(false, Ordering::Relaxed);
+                KEYED.store(false, Ordering::Relaxed);
+                ON_AIR.store(false, Ordering::Relaxed);
                 log::warn!("flex: session ended: {r:?}");
             }
             Err(e) => log::warn!("flex: connect failed: {e:?}"),
@@ -132,6 +178,8 @@ fn find_ip(p: &[u8]) -> Option<Ipv4Address> {
 #[derive(Debug)]
 enum End {
     Closed,
+    /// Controller <-> TRX: reconnect as the other kind of client.
+    Mode,
     Tcp(#[allow(dead_code)] embassy_net::tcp::Error),
 }
 
@@ -146,6 +194,27 @@ struct Conn {
     slices: [Slice; MAX_SLICES],
     subscribed: bool,
     bound: bool,
+    /// TRX mode for this session, and our handle.
+    trx: bool,
+    handle: u32,
+    /// Sequence numbers of commands whose replies we need.
+    seq_audio: u32,
+    seq_tx: u32,
+    seq_slices: u32,
+    asked_pan: bool,
+    /// The radio's TX audio source: `transmit dax=` as last reported.
+    dax: Option<bool>,
+    /// We switched it to DAX for this transmission: put it back after.
+    dax_changed: bool,
+    keyed: Option<Instant>,
+    /// `stream create type=dax_tx` sent, reply not yet in.
+    tx_asked: bool,
+    /// Our waterfall display has been removed (see `handle_line`).
+    wf_removed: bool,
+    /// Handles of the GUI clients connected now.
+    clients: [u32; 6],
+    /// Orphan slices have been looked for (once a session).
+    swept: bool,
 }
 
 async fn send(w: &mut embassy_net::tcp::TcpWriter<'_>, seq: &mut u32, cmd: &str) -> Result<(), End> {
@@ -157,19 +226,102 @@ async fn send(w: &mut embassy_net::tcp::TcpWriter<'_>, seq: &mut u32, cmd: &str)
     Ok(())
 }
 
-async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
+async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096>) -> Result<(), End> {
     let (mut r, mut w) = sock.split();
-    let mut c = Conn { seq: 1, slices: [Slice::default(); MAX_SLICES], subscribed: false, bound: false };
+    let trx = TRX.load(Ordering::Relaxed);
+    let mut c = Conn {
+        seq: 1,
+        slices: [Slice::default(); MAX_SLICES],
+        subscribed: false,
+        bound: false,
+        trx,
+        handle: 0,
+        seq_audio: 0,
+        seq_tx: 0,
+        seq_slices: 0,
+        asked_pan: false,
+        dax: None,
+        dax_changed: false,
+        keyed: None,
+        tx_asked: false,
+        wf_removed: false,
+        clients: [0; 6],
+        swept: false,
+    };
     // Slice statuses are long: 1,610 characters on the 6600 (a 1 KB buffer
     // dropped every one, so the dial always said "no slice open").
-    let mut line: String<4096> = String::new();
+    line.clear();
     let mut too_long = false;
     let mut buf = [0u8; 512];
+    let mut idle = 0u32;
 
     loop {
-        let ev = select3(r.read(&mut buf), CMDS.receive(), Timer::after(Duration::from_secs(10))).await;
+        if TRX.load(Ordering::Relaxed) != trx {
+            if c.keyed.is_some() {
+                send(&mut w, &mut c.seq, "xmit 0").await?;
+            }
+            if trx {
+                // Without its panadapter our slice would outlive us.
+                for i in 0..MAX_SLICES {
+                    if c.slices[i].in_use && c.slices[i].mine {
+                        let mut cmd: String<24> = String::new();
+                        let _ = write!(cmd, "slice remove {i}");
+                        send(&mut w, &mut c.seq, &cmd).await?;
+                    }
+                }
+                Timer::after(Duration::from_millis(200)).await;
+            }
+            return Err(End::Mode);
+        }
+        // Push-to-talk: key while the UI holds it, never past PTT_MAX.
+        let want = trx && c.subscribed && PTT.load(Ordering::Relaxed);
+        match c.keyed {
+            None if want => {
+                if TX_STREAM.load(Ordering::Relaxed) == 0 {
+                    // Normally made when the session starts (below): asking
+                    // for it here cost up to 2 s before the radio keyed.
+                    // While the dial is in TRX it may hold the DAX transmit
+                    // route: FT8 from the Mac wants Flex Controller mode.
+                    if !c.tx_asked {
+                        c.tx_asked = true;
+                        c.seq_tx = c.seq;
+                        send(&mut w, &mut c.seq, "stream create type=dax_tx").await?;
+                    }
+                } else {
+                    // SSB takes its audio from the mic socket unless
+                    // `transmit dax=1`: switch for this transmission only.
+                    if c.dax != Some(true) {
+                        send(&mut w, &mut c.seq, "transmit set dax=1").await?;
+                        c.dax_changed = true;
+                    }
+                    // The receive audio stays on while we talk (the radio
+                    // sends silence): with nothing arriving the dial's Wi-Fi
+                    // sends only a third of the mic's packets, even with
+                    // power saving off (measured 2026-11-25).
+                    send(&mut w, &mut c.seq, "xmit 1").await?;
+                    c.keyed = Some(Instant::now());
+                    KEYED.store(true, Ordering::Relaxed);
+                    log::info!("flex: PTT on");
+                }
+            }
+            Some(t) if !want || t.elapsed() > PTT_MAX => {
+                send(&mut w, &mut c.seq, "xmit 0").await?;
+                if c.dax_changed {
+                    send(&mut w, &mut c.seq, "transmit set dax=0").await?;
+                    c.dax_changed = false;
+                }
+                log::info!("flex: PTT off after {} ms{}", t.elapsed().as_millis(), if want { " (time-out)" } else { "" });
+                c.keyed = None;
+                KEYED.store(false, Ordering::Relaxed);
+                PTT.store(false, Ordering::Relaxed);
+                continue;
+            }
+            _ => {}
+        }
+        let ev = select3(r.read(&mut buf), CMDS.receive(), Timer::after(Duration::from_secs(2))).await;
         match ev {
             Either3::First(res) => {
+                idle = 0;
                 let n = res?;
                 if n == 0 {
                     return Err(End::Closed);
@@ -177,7 +329,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
                 for &b in &buf[..n] {
                     if b == b'\n' {
                         if !too_long {
-                            handle_line(&line, &mut c, &mut w, st).await?;
+                            handle_line(line, &mut c, &mut w, st).await?;
                         }
                         line.clear();
                         too_long = false;
@@ -190,7 +342,10 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
                 }
             }
             Either3::Second(cmd) => {
-                let Some(idx) = active_slice(&c.slices) else {
+                if matches!(cmd, Cmd::Ptt) {
+                    continue; // handled at the top of the loop
+                }
+                let Some(idx) = active_slice(&c.slices, c.trx) else {
                     log::warn!("flex: no slice in use, dropping {cmd:?}");
                     continue;
                 };
@@ -205,13 +360,33 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings) -> Result<(), End> {
                     Cmd::Volume(v) => {
                         let _ = write!(text, "slice set {idx} audio_level={v}");
                     }
+                    Cmd::Ptt => {}
                 }
                 send(&mut w, &mut c.seq, &text).await?;
             }
             Either3::Third(()) => {
                 // Nothing for 10 s: a cheap request proves the link is alive
-                // (the TCP timeout then catches a dead radio).
-                if c.subscribed {
+                // (the TCP timeout then catches a dead radio). The 2 s tick
+                // also notices a Controller <-> TRX change (loop top).
+                idle += 1;
+                if c.trx && c.subscribed && !c.swept {
+                    // Once, when the statuses have settled: slices whose
+                    // owner is no longer connected are ours from a session
+                    // that ended without the clean-up above (power off, a
+                    // flash). Nobody can use them; they only fill slots.
+                    c.swept = true;
+                    for i in 0..MAX_SLICES {
+                        let sl = c.slices[i];
+                        if sl.in_use && !sl.mine && sl.owner != 0 && !c.clients.contains(&sl.owner) {
+                            log::warn!("flex: removing orphan slice {i} (owner {:08X} gone)", sl.owner);
+                            let mut cmd: String<24> = String::new();
+                            let _ = write!(cmd, "slice remove {i}");
+                            send(&mut w, &mut c.seq, &cmd).await?;
+                        }
+                    }
+                }
+                if c.subscribed && idle >= 5 {
+                    idle = 0;
                     send(&mut w, &mut c.seq, "ping").await?;
                 }
             }
@@ -230,12 +405,37 @@ async fn handle_line(
         'V' => log::info!("flex: radio API {}", &line[1..]),
         'H' => {
             log::info!("flex: our handle {}", &line[1..]);
+            c.handle = u32::from_str_radix(line[1..].trim(), 16).unwrap_or(0);
             if !c.subscribed {
+                if c.trx {
+                    // Our own GUI client: the radio gives it a panadapter
+                    // and a slice, and only a GUI client may have the
+                    // radio's audio (remote_audio_rx). No "client program":
+                    // the radio rejects unknown names.
+                    let mut cmd: String<64> = String::new();
+                    let _ = write!(cmd, "client gui {CLIENT_ID}");
+                    send(w, &mut c.seq, &cmd).await?;
+                    send(w, &mut c.seq, "client station KnobDial").await?;
+                    cmd.clear();
+                    let _ = write!(cmd, "client udpport {UDP_PORT}");
+                    send(w, &mut c.seq, &cmd).await?;
+                }
                 // No "client program": SmartSDR 1.4 rejects it, and nothing
                 // needs it (esp32-vukeyer).
                 send(w, &mut c.seq, "sub slice all").await?;
                 send(w, &mut c.seq, "sub client all").await?;
+                c.seq_slices = c.seq;
                 send(w, &mut c.seq, "slice list").await?;
+                if c.trx {
+                    send(w, &mut c.seq, "sub pan all").await?;
+                    send(w, &mut c.seq, "sub tx all").await?;
+                    c.seq_audio = c.seq;
+                    send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
+                    // The transmit stream, ready for push-to-talk.
+                    c.tx_asked = true;
+                    c.seq_tx = c.seq;
+                    send(w, &mut c.seq, "stream create type=dax_tx").await?;
+                }
                 c.subscribed = true;
                 update(|s| s.link = Link::Up);
             }
@@ -244,15 +444,59 @@ async fn handle_line(
             let Some((_, body)) = line.split_once('|') else { return Ok(()) };
             if let Some(rest) = body.strip_prefix("slice ") {
                 slice_status(rest, c);
-            } else if body.starts_with("client 0x") && st.flex_bind && !c.bound {
-                // A GUI client announces itself with client_id= (a GUID).
-                if let Some(id) = kv(body, "client_id").filter(|id| id.len() > 8)
-                    && !body.contains("disconnected")
-                {
-                    let mut cmd: String<80> = String::new();
-                    let _ = write!(cmd, "client bind client_id={id}");
+            } else if let Some(rest) = body.strip_prefix("display waterfall ") {
+                // Our GUI client gets a panadapter and waterfall (4 + 65..130
+                // kB/s over UDP) the dial doesn't show, and while they
+                // arrive the dial's Wi-Fi can hardly send: transmit audio
+                // took up to 1 s a packet (2026-11-25). Removing the
+                // waterfall display removes both and leaves the slice and
+                // its audio. The price: the slice then outlives our client
+                // (see `orphans` and the slice removal on leaving TRX).
+                let mine = kv(rest, "client_handle")
+                    .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+                    .is_some_and(|h| h == c.handle);
+                if c.trx && mine && !c.wf_removed && let Some(id) = rest.split(' ').next() {
+                    c.wf_removed = true;
+                    let mut cmd: String<48> = String::new();
+                    let _ = write!(cmd, "display panafall remove {id}");
+                    log::info!("flex: {cmd}");
                     send(w, &mut c.seq, &cmd).await?;
-                    c.bound = true;
+                }
+            } else if let Some(rest) = body.strip_prefix("client 0x") {
+                // Which GUI clients are connected (for `orphans`).
+                let h = u32::from_str_radix(rest.split(' ').next().unwrap_or(""), 16).unwrap_or(0);
+                if h != 0 {
+                    let gone = rest.contains("disconnected");
+                    if let Some(slot) = c.clients.iter_mut().find(|x| **x == h) {
+                        if gone {
+                            *slot = 0;
+                        }
+                    } else if !gone && let Some(slot) = c.clients.iter_mut().find(|x| **x == 0) {
+                        *slot = h;
+                    }
+                }
+                if st.flex_bind && !c.bound {
+                    // A GUI client announces itself with client_id= (a GUID).
+                    if let Some(id) = kv(body, "client_id").filter(|id| id.len() > 8)
+                        && !body.contains("disconnected")
+                    {
+                        let mut cmd: String<80> = String::new();
+                        let _ = write!(cmd, "client bind client_id={id}");
+                        send(w, &mut c.seq, &cmd).await?;
+                        c.bound = true;
+                    }
+                }
+            } else if body.starts_with("transmit ") {
+                if let Some(v) = kv(body, "dax") {
+                    c.dax = Some(v == "1");
+                }
+            } else if body.starts_with("interlock ") {
+                if let Some(v) = kv(body, "state") {
+                    let on = v == "TRANSMITTING";
+                    if ON_AIR.swap(on, Ordering::Relaxed) != on || c.keyed.is_some() {
+                        log::info!("flex: interlock {v} {}", kv(body, "reason").unwrap_or(""));
+                        super::CHANGED.signal(());
+                    }
                 }
             }
         }
@@ -260,15 +504,34 @@ async fn handle_line(
             // R<seq>|<code>|... ; 0 and 0x50001000 are both success.
             let mut it = line[1..].split('|');
             let (seq, code) = (it.next().unwrap_or(""), it.next().unwrap_or("0"));
+            let seq_n: u32 = seq.parse().unwrap_or(0);
             if code != "0" && !code.eq_ignore_ascii_case("50001000") {
                 log::warn!("flex: command {seq} failed: {line}");
+                if c.trx && c.tx_asked && seq_n == c.seq_tx {
+                    // No transmit stream: give the push-to-talk up.
+                    c.tx_asked = false;
+                    PTT.store(false, Ordering::Relaxed);
+                }
+            } else if c.trx && c.tx_asked && seq_n == c.seq_tx {
+                let id = u32::from_str_radix(it.next().unwrap_or("").trim(), 16).unwrap_or(0);
+                log::info!("flex: TX stream {id:08X}");
+                TX_STREAM.store(id, Ordering::Relaxed);
+            } else if c.trx && seq_n == c.seq_audio {
+                let id = u32::from_str_radix(it.next().unwrap_or("").trim(), 16).unwrap_or(0);
+                log::info!("flex: audio stream {id:08X}");
+                RX_STREAM.store(id, Ordering::Relaxed);
             } else if let Some(list) = it.next()
-                && !list.is_empty()
-                && list.split(' ').all(|t| t.parse::<u8>().is_ok())
+                && seq_n == c.seq_slices
             {
                 // Reply to "slice list": the indices in use. Statuses for them
                 // follow from the subscription.
                 log::info!("flex: slices in use: {list}");
+                if c.trx && !c.asked_pan && list.trim().is_empty() {
+                    // The radio opened nothing for us: ask for a panadapter
+                    // (a slice comes with it).
+                    c.asked_pan = true;
+                    send(w, &mut c.seq, "display panafall create x=100 y=100").await?;
+                }
             }
         }
         _ => {}
@@ -282,7 +545,12 @@ fn slice_status(rest: &str, c: &mut Conn) {
     if idx >= MAX_SLICES {
         return;
     }
+    let (trx, handle) = (c.trx, c.handle);
     let s = &mut c.slices[idx];
+    if let Some(h) = kv(body, "client_handle").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+        s.mine = h == handle;
+        s.owner = h;
+    }
     if let Some(v) = kv(body, "in_use") {
         s.in_use = v == "1";
     }
@@ -298,18 +566,18 @@ fn slice_status(rest: &str, c: &mut Conn) {
     if let Some(v) = kv(body, "audio_level").and_then(|v| v.parse().ok()) {
         s.audio_level = v;
     }
-    publish(&c.slices);
+    publish(&c.slices, trx);
 }
 
-/// The slice the GUI has active, else the lowest one in use.
-fn active_slice(sl: &[Slice; MAX_SLICES]) -> Option<usize> {
-    sl.iter()
-        .position(|s| s.in_use && s.active)
-        .or_else(|| sl.iter().position(|s| s.in_use))
+/// The slice the GUI has active, else the lowest one in use. In TRX mode
+/// only our own client's slices count.
+fn active_slice(sl: &[Slice; MAX_SLICES], trx: bool) -> Option<usize> {
+    let ok = |s: &Slice| s.in_use && (!trx || s.mine);
+    sl.iter().position(|s| ok(s) && s.active).or_else(|| sl.iter().position(ok))
 }
 
-fn publish(sl: &[Slice; MAX_SLICES]) {
-    let Some(i) = active_slice(sl) else {
+fn publish(sl: &[Slice; MAX_SLICES], trx: bool) {
+    let Some(i) = active_slice(sl, trx) else {
         update(|s| {
             s.label.clear();
             let _ = s.label.push_str("Flex: no slice open");
@@ -320,7 +588,7 @@ fn publish(sl: &[Slice; MAX_SLICES]) {
     let slice = sl[i];
     update(|s| {
         s.label.clear();
-        let _ = write!(s.label, "Flex slice {}", (b'A' + i as u8) as char);
+        let _ = write!(s.label, "Flex {}slice {}", if trx { "TRX " } else { "" }, (b'A' + i as u8) as char);
         if slice.freq_hz != 0 {
             s.radio_freq(slice.freq_hz);
         }

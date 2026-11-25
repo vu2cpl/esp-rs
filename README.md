@@ -112,6 +112,30 @@ start-up or in the menu: then its screen stays up, waiting for the page. The
 protocol is madpsy's (see Credits). While Chrome has the USB port open,
 nothing else can read the log or flash the dial.
 
+## Flex TRX (the dial as a small Flex client) - experimental
+
+Chosen at start-up or in the menu, the dial registers with the radio as a
+GUI client of its own (`client gui`, station "KnobDial"): the radio gives
+it its own slice, the knob tunes that slice, and the radio's receive audio
+(`remote_audio_rx`, uncompressed, 24 kHz) plays on the dial's speaker.
+AetherSDR does not need to run; the dial takes one of the 6600's two
+client seats.
+
+**Transmit:** on the TUNE page, in LSB / USB / AM / SAM / FM, hold a finger
+on the frequency (about a third of a second) to key the radio; lift it to
+unkey. The mic's audio (compressed by a small AGC) goes out as a DAX TX
+stream; the radio's TX source is set to DAX for the transmission. Limits:
+60 s per transmission (65 s in the link), unkey when the touch chip stops
+answering, on leaving the TUNE page or the mode, and when the link drops.
+CW (the keyer's) and digital modes (the Mac's) never key from the mic.
+While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller
+mode instead: the dial's DAX TX stream may hold the transmit route.
+
+**Not finished:** receive works; transmit audio is choppy (as of
+2026-11-25 only part of the mic's packets leave the dial's Wi-Fi in time).
+See HANDOVER for what has been measured. No panadapter or waterfall on
+this screen yet.
+
 ## Receiver mode (UberSDR without a page)
 
 Chosen at start-up, the dial is its own UberSDR client over Wi-Fi, as
@@ -126,19 +150,21 @@ is remembered across restarts.
 
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
-- **Start-up:** "How shall we start?" with **RADIO** (Flex),
-  **CONTROLLER** (UberSDR, driven by its web page over USB or Bluetooth) or
-  **RECEIVER** (UberSDR on the dial alone, over Wi-Fi). Turn the knob to
-  choose, tap to start; untouched, the last choice starts after 10 s. After
-  deep sleep the dial goes straight back to it.
+- **Start-up:** "How shall we start?" with four modes, two for each
+  receiver: Flex **CONTROLLER** (the knob for the slice AetherSDR /
+  SmartSDR has active), Flex **TRX** (the dial is a Flex client of its own,
+  below), UberSDR **CONTROLLER** (driven by its web page over USB or
+  Bluetooth) and UberSDR **RECEIVER** (UberSDR on the dial alone, over
+  Wi-Fi). Turn the knob to choose, tap to start; untouched, the last choice
+  starts after 10 s. After deep sleep the dial goes straight back to it.
 - **Menu:** the cog at the bottom right of the UberSDR screen, or the
   bottom status line (with its cog) on the Flex and HA pages. Swipe or turn
   the knob to scroll; tap a row for its choices (the knob steps through
   them too; a choice applies at once). Close, or a tap on the title or
   under the list, goes back. Rows:
-  - **The first two rows switch the dial** to the modes it is not in:
-    Flex radio, Controller (UberSDR page) or Receiver (UberSDR on Wi-Fi).
-    The switch is immediate, no restart.
+  - **The first three rows switch the dial** to the modes it is not in:
+    Flex Controller, Flex TRX, Uber Controller, Uber Receiver. The switch
+    is immediate, no restart.
   - **Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
     Battery 5/s or Smooth 10/s (over Bluetooth capped at 5/s: next to the
     Wi-Fi audio, 10/s made the page's writes fail).
@@ -230,9 +256,10 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `view/src/uber_menu.rs` | Drawing of the menu list, its choice sheets and the start-up chooser (madpsy's sizes) |
 | `view/` | `dial-view` crate: HA model, colours/fonts, icons, HA screens and knob/tap rules, shared with the renderer |
 | `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
-| `src/radio/flex.rs` | Flex SmartSDR API link |
+| `src/radio/flex.rs` | Flex SmartSDR API link (Controller: AetherSDR's slice; TRX: its own GUI client, PTT) |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
+| `src/radio/flexaudio.rs` | Flex TRX: the radio's audio (VITA-49 over UDP) to the speaker, the mic's audio to the radio (DAX TX) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
 | `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
@@ -242,6 +269,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `view/src/tx_view.rs` | The TX screen |
 | `view/src/uber_view.rs` | The UberSDR screen (madpsy's layout: waterfall, spectrum, SNR rim) |
 | `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables, and the blending surface |
+| `tools/flex/` | Mac-side probe scripts for the Flex API (read state, clean orphan slices, the GUI-client prototype) |
 | `tools/lvfont/convert.py` | Converts LVGL font sources into `view/src/lvfont/` |
 | `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
@@ -263,7 +291,10 @@ colours and drawing, and the menu, its options and the start-up choice
 follow his `menu.cpp` and `screen_mode_select.cpp`. The microphone set-up
 (mono, right slot, 16 kHz) comes from **MichalZaniewicz**'s
 [ESPHome voice-assistant config](https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va)
-for this board. Receiver mode follows his
+for this board. Flex TRX's stream formats and commands (VITA-49 headers,
+`dax_tx` class 0x0123, `remote_audio_rx`, `xmit`) were read from
+[AetherSDR](https://github.com/aethersdr/AetherSDR)'s source and checked
+against the 6600. Receiver mode follows his
 `sdr.cpp` and `local_radio.cpp` (spectrum session, modes, filters, zoom
 steps, bands, squelch); its config messages are inflated with
 [miniz_oxide](https://github.com/Frommi/miniz_oxide). Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,

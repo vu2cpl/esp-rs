@@ -67,8 +67,9 @@ pub struct Settings {
     /// Deep sleep after this many idle minutes (no page connected, not
     /// transmitting); 0 = never. The knob wakes it.
     pub sleep_mins: u16,
-    /// The start-up chooser's last pick: 0 radio, 1 UberSDR controller
-    /// (the web page drives it), 2 UberSDR receiver (the dial on Wi-Fi).
+    /// The start-up chooser's last pick: 0 Flex Controller, 1 UberSDR
+    /// Controller (the web page drives it), 2 UberSDR Receiver (the dial on
+    /// Wi-Fi), 3 Flex TRX (the dial is its own Flex client).
     pub start_mode: u8,
     /// Receiver mode's last tuning: Hz, mode (v2 index), zoom step, volume.
     pub rx_hz: u32,
@@ -154,7 +155,7 @@ impl Settings {
                 "saver_secs" => st.saver_secs = v.parse().unwrap_or(120),
                 "saver_off_secs" => st.saver_off_secs = v.parse().unwrap_or(0),
                 "sleep_mins" => st.sleep_mins = v.parse().unwrap_or(0),
-                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(2),
+                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(3),
                 "rx_hz" => st.rx_hz = v.parse().unwrap_or(14_074_000),
                 "rx_mode" => st.rx_mode = v.parse().unwrap_or(1).min(7),
                 "rx_zoom" => st.rx_zoom = v.parse().unwrap_or(9).min(10),

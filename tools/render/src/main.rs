@@ -418,8 +418,9 @@ fn main() {
         use dial_view::uber_menu::{self as m, Choice, Row};
         use dial_view::uber_view::{ACCENT, ACCENT2};
         let rows = [
-            Row { icon: "\u{f1eb}", title: "Flex radio", value: Some("switch the dial") },
-            Row { icon: "\u{f028}", title: "Receiver", value: Some("UberSDR on Wi-Fi") },
+            Row { icon: "\u{f1eb}", title: "Flex Controller", value: Some("with AetherSDR") },
+            Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") },
+            Row { icon: "\u{f028}", title: "Uber Receiver", value: Some("on Wi-Fi") },
             Row { icon: "\u{f03e}", title: "Background", value: Some("Both") },
             Row { icon: "\u{f0e7}", title: "Background speed", value: Some("Battery\n5/s") },
             Row { icon: "\u{f06e}", title: "Centre readout", value: Some("SNR") },
@@ -443,20 +444,22 @@ fn main() {
             ("m7-bright.png", "Brightness sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Brightness", ACCENT2, &["20%", "40%", "60%", "80%", "100%"], Some(3)))),
             ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart"], None))),
             ("m6-start.png", "Start-up: choose the mode", Box::new(|f: &mut Canvas| m::chooser(f, "VU2CPL Knob Dial", &[
-                Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
-                Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "web page", colour: ACCENT2 },
-                Choice { icon: "\u{f028}", title: "RECEIVER", sub: "Wi-Fi", colour: ACCENT2 },
-            ], 2))),
+                Choice { icon: "\u{f1eb}", title: "CONTROLLER", sub: "Flex", colour: ACCENT },
+                Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },
+                Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "UberSDR", colour: ACCENT2 },
+                Choice { icon: "\u{f028}", title: "RECEIVER", sub: "UberSDR", colour: ACCENT2 },
+            ], 1))),
             ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
-                r[1] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };
+                r[2] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
                 m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
             })),
             ("m11-mic.png", "Mic test, listening", Box::new(|f: &mut Canvas| m::mic_test(f, -38.0, -21.0, m::MicState::Listening, 0.0))),
             ("m12-mic-rec.png", "Mic test, recording", Box::new(|f: &mut Canvas| m::mic_test(f, -30.0, -12.0, m::MicState::Recording, 1.4))),
             ("m10-flex-menu.png", "Menu on the Flex screen", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
-                r[0] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };
+                r[0] = Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") };
+                r[1] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
                 m::list(f, "S E T T I N G S", ACCENT, &r, 0)
             })),
         ];

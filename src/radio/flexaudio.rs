@@ -1,0 +1,217 @@
+//! The Flex's audio on the dial's speaker, in Flex TRX mode.
+//!
+//! The radio sends our streams as VITA-49 packets over UDP to
+//! [`flex::UDP_PORT`] (`client udpport`). `remote_audio_rx` with
+//! `compression=none` is packet class 0x03E3: a 28-byte header (stream id at
+//! 4, class code at 14), then 128 stereo frames of big-endian f32 at 24 kHz
+//! (checked against the 6600 from the Mac, 2026-11-25; AetherSDR's
+//! `PanadapterStream` reads the same). The panadapter (0x8003) and waterfall
+//! (0x8004) packets our GUI client also gets are dropped here.
+//!
+//! Transmit: while push-to-talk is held the mic's 16 kHz blocks
+//! ([`crate::mic::TXQ`]) are resampled to 24 kHz and sent to the radio's UDP
+//! port 4991 on our `dax_tx` stream, class 0x0123 ("reduced" DAX: 128 mono
+//! big-endian i16 per packet), header as AetherSDR builds it
+//! (`AudioEngine.cpp`: IF data with stream id, class id present, TSI 3,
+//! TSF 1, a 4-bit packet count, 7 header words).
+
+use core::sync::atomic::Ordering;
+
+use embassy_futures::select::{Either, select};
+use embassy_net::{
+    IpAddress, IpEndpoint, Ipv4Address, Stack,
+    udp::{PacketMetadata, UdpSocket},
+};
+use embassy_time::{Duration, Instant, with_timeout};
+
+use super::flex;
+use crate::audio;
+
+/// Buffers in PSRAM (main.rs places them).
+pub struct FlexMem {
+    pub rx: [u8; 16384],
+    pub tx: [u8; 2048],
+    pub pkt: [u8; 1600],
+}
+
+/// DEBUG: the dry transmit test below (off in normal use). On, the dial
+/// sends synthetic transmit packets to the Mac (<mac-ip>:9999) from
+/// 15 s after boot, never keying the radio, and logs how the sends go: the
+/// tool for the open uplink problem (HANDOVER, Flex TRX).
+const UPLINK_TEST: bool = false;
+/// DEBUG: the dry transmit's blocks are made here, not by the mic.
+const SYNTH: bool = true;
+const MIC_TOO: bool = true;
+/// DEBUG test D: wake the screen 10 times a second, as the mic did.
+const WAKE_UI: bool = false;
+static DRY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+const PCC_AUDIO: u16 = 0x03E3;
+const PCC_DAX_TX: u32 = 0x0123;
+/// The radio's VITA-49 port.
+const RADIO_UDP: u16 = 4991;
+/// Mono samples per transmit packet.
+const TX_SAMPLES: usize = 128;
+const RATE: u32 = 24_000;
+/// Speaker volume, percent: the slice's own audio level does the rest.
+const VOLUME: u32 = 85;
+
+/// DEBUG: the dry transmit test is running.
+pub fn dry() -> bool {
+    UPLINK_TEST && DRY.load(Ordering::Relaxed)
+}
+
+pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
+    let FlexMem { rx, tx, pkt } = mem;
+    let mut rm = [PacketMetadata::EMPTY; 16];
+    let mut tm = [PacketMetadata::EMPTY; 4];
+    let mut sock = UdpSocket::new(stack, &mut rm, &mut rx[..], &mut tm, &mut tx[..]);
+    if let Err(e) = sock.bind(flex::UDP_PORT) {
+        log::warn!("flex audio: bind: {e:?}");
+    }
+    let mut playing = false;
+    let mut last = Instant::now();
+    let (mut pkts, mut other, mut stat_at) = (0u32, 0u32, Instant::now());
+    // Transmit: the 16 -> 24 kHz resampler's last input sample, the packet
+    // being filled, and the 4-bit packet count.
+    let mut prev = 0i32;
+    let mut out = [0u8; 28 + TX_SAMPLES * 2];
+    let (mut fill, mut count, mut sent) = (0usize, 0u32, 0u32);
+    let (mut blocks, mut fails, mut slow, mut tx_at) = (0u32, 0u32, 0u32, Instant::now());
+    let burst_at = Instant::now();
+    let mut synth_at = Instant::now();
+    let mut ab = 0u32;
+    loop {
+        // The mic's blocks first: the radio's packets never stop (187 a
+        // second, silence too while we transmit), and served first they
+        // starved the transmit side (69 packets in 10 s, 2026-11-25).
+        // DEBUG (dry transmit, 2026-11-25): from 15 s after boot, the real
+        // transmit path with synthetic blocks to the Mac, the radio not
+        // keyed; MIC_TOO also runs the mic beside it.
+        if UPLINK_TEST && !DRY.load(Ordering::Relaxed) && burst_at.elapsed() >= Duration::from_secs(15) {
+            DRY.store(true, Ordering::Relaxed);
+            let _ = MIC_TOO;
+            log::info!("dry transmit on (synthetic {SYNTH}, mic {MIC_TOO})");
+        }
+        // DEBUG: fake blocks at the mic's pace (10 ms).
+        let source = async {
+            if UPLINK_TEST && SYNTH && DRY.load(Ordering::Relaxed) {
+                synth_at = synth_at.max(Instant::now() - Duration::from_millis(40)) + Duration::from_millis(10);
+                embassy_time::Timer::at(synth_at).await;
+                if WAKE_UI && (synth_at.as_millis() / 10) % 10 == 0 {
+                    super::CHANGED.signal(());
+                }
+                [1000i16; crate::mic::BLOCK]
+            } else {
+                crate::mic::TXQ.receive().await
+            }
+        };
+        let got = match select(
+            source,
+            with_timeout(Duration::from_millis(200), sock.recv_from(&mut pkt[..])),
+        )
+        .await
+        {
+            Either::Second(g) => g,
+            Either::First(block) => {
+                let (tx_id, ip) = (flex::TX_STREAM.load(Ordering::Relaxed), flex::RADIO_IP.load(Ordering::Relaxed));
+                let dry = UPLINK_TEST && DRY.load(Ordering::Relaxed);
+                if !dry && (!flex::KEYED.load(Ordering::Relaxed) || tx_id == 0 || ip == 0) {
+                    fill = 0;
+                    continue;
+                }
+                let to = if dry {
+                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(0, 0, 0, 0)), 9999)
+                } else {
+                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), RADIO_UDP)
+                };
+                // 2 in -> 3 out, linear: outputs at input positions
+                // k * 2/3, between the previous sample and this one.
+                for pair in block.chunks_exact(2) {
+                    let (a, b) = (pair[0] as i32, pair[1] as i32);
+                    let o = [prev, (prev + 2 * a) / 3, (2 * a + b) / 3];
+                    prev = b;
+                    for v in o {
+                        out[28 + fill * 2..30 + fill * 2].copy_from_slice(&(v as i16).to_be_bytes());
+                        fill += 1;
+                        if fill == TX_SAMPLES {
+                            fill = 0;
+                            let words = (out.len() / 4) as u32;
+                            let hdr = (1 << 28) | (1 << 27) | (3 << 22) | (1 << 20) | ((count & 0xF) << 16) | words;
+                            count = count.wrapping_add(1);
+                            out[0..4].copy_from_slice(&hdr.to_be_bytes());
+                            out[4..8].copy_from_slice(&tx_id.to_be_bytes());
+                            out[8..12].copy_from_slice(&0x001C_2Du32.to_be_bytes());
+                            out[12..16].copy_from_slice(&((0x534C << 16) | PCC_DAX_TX).to_be_bytes());
+                            out[16..28].fill(0);
+                            let t0 = Instant::now();
+                            match sock.send_to(&out, to).await {
+                                Ok(()) => sent += 1,
+                                Err(e) => {
+                                    fails += 1;
+                                    if fails == 1 {
+                                        log::warn!("flex audio: send: {e:?}");
+                                    }
+                                }
+                            }
+                            slow = slow.max(t0.elapsed().as_micros() as u32);
+                        }
+                    }
+                }
+                blocks += 1;
+                if tx_at.elapsed() >= Duration::from_secs(2) {
+                    let mic = crate::mic::TX.load(Ordering::Relaxed);
+                    log::info!("flex audio: tx {blocks} blocks, {sent} sent, slowest send {slow} us in 2 s; mic {mic}, in {} pkts", pkts + other);
+                    (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
+                    (pkts, other) = (0, 0);
+                    if dry {
+                        // A/B: the mic on for 10 s, off for 10 s.
+                        ab += 1;
+                        crate::mic::TX.store((ab / 5) % 2 == 1, Ordering::Relaxed);
+                    }
+                }
+                continue;
+            }
+        };
+        let id = flex::RX_STREAM.load(Ordering::Relaxed);
+        // Only while the dial shows the Flex, and the mic test isn't using
+        // the speaker.
+        let want = flex::TRX.load(Ordering::Relaxed)
+            && id != 0
+            && !super::uber_active()
+            && !crate::mic::TESTING.load(Ordering::Relaxed);
+        if let Ok(Ok((n, _))) = got
+            && n >= 28
+        {
+            let p = &pkt[..n];
+            let sid = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
+            let pcc = u16::from_be_bytes([p[14], p[15]]);
+            if want && pcc == PCC_AUDIO && sid == id {
+                if !playing {
+                    log::info!("flex audio: playing");
+                    audio::ext_start(RATE, VOLUME);
+                    playing = true;
+                }
+                last = Instant::now();
+                pkts += 1;
+                for f in p[28..].chunks_exact(8) {
+                    let l = f32::from_be_bytes([f[0], f[1], f[2], f[3]]);
+                    let r = f32::from_be_bytes([f[4], f[5], f[6], f[7]]);
+                    audio::ext_push(((l + r) * 16383.5).clamp(-32768.0, 32767.0) as i16);
+                }
+            } else {
+                other += 1;
+            }
+        }
+        if playing && (!want || last.elapsed() > Duration::from_secs(1)) {
+            log::info!("flex audio: stopped");
+            audio::ext_end();
+            playing = false;
+        }
+        if stat_at.elapsed() >= Duration::from_secs(10) {
+            if pkts + other + sent > 0 {
+                log::info!("flex audio: {pkts} audio packets, {other} others, {sent} sent in 10 s");
+            }
+            (pkts, other, sent, stat_at) = (0, 0, 0, Instant::now());
+        }
+    }
+}
