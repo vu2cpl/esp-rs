@@ -42,7 +42,7 @@ use crate::{
     ha::{self, HaLink, HaState},
     hw::{self, Buzz, EVENTS, Event, RING, RING_LEDS},
     meters, portal,
-    radio::{self, BANDS, CMDS, Cmd, Link, Mode, band_of},
+    radio::{self, BANDS, CMDS, Cmd, Link, band_of, uber::{self, UberCmd}},
     shared,
 };
 
@@ -262,7 +262,7 @@ impl Ui {
         };
         let page = PAGES.iter().position(|(p, _)| *p == self.page).unwrap_or(0) as u8;
         let band = band_of(st.freq_hz).map(|b| b as u8 + 1).unwrap_or(0);
-        let mode = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m)).map(|i| i as u8 + 1).unwrap_or(0);
+        let mode = st.mode.and_then(|m| radio::modes().iter().position(|x| *x == m)).map(|i| i as u8 + 1).unwrap_or(0);
         let link = match st.link {
             Link::Up => 0u8,
             Link::Connecting => 1,
@@ -349,7 +349,7 @@ impl Ui {
                 if st.freq_hz == 0 {
                     return;
                 }
-                let step = if STEPS[self.step_idx] == 0 {
+                let (step, count) = if STEPS[self.step_idx] == 0 {
                     // AUTO: up at once to the step the speed asks for, down
                     // one size a detent (one slow click mid-spin isn't a stop).
                     let ms = gap.as_millis();
@@ -359,7 +359,7 @@ impl Ui {
                     let now = rung(self.auto_hz);
                     let next = if want >= now { want } else { now - 1 };
                     self.auto_hz = if next == 0 { 10 } else { AUTO_LADDER[next - 1].1 };
-                    self.auto_hz
+                    (self.auto_hz, 1)
                 } else {
                     // A fixed step: spin faster, move further.
                     let mult = match gap.as_millis() {
@@ -367,8 +367,14 @@ impl Ui {
                         36..=70 => 4,
                         _ => 1,
                     };
-                    STEPS[self.step_idx] * mult
+                    (STEPS[self.step_idx], mult)
                 };
+                if radio::uber_active() {
+                    // UberSDR's page steps on its own grid; show what it reports.
+                    let _ = uber::CMDS.try_send(UberCmd::Tune { step_hz: step, dir: dir as i8, count: count as u8 });
+                    return;
+                }
+                let step = step * count;
                 let f = st.freq_hz;
                 let new = if dir > 0 { (f / step + 1) * step } else { f.div_ceil(step).saturating_sub(1) * step };
                 let new = new.clamp(30_000, 54_000_000);
@@ -376,6 +382,10 @@ impl Ui {
                 let _ = CMDS.try_send(Cmd::Tune(new));
             }
             Page::Volume => {
+                if radio::uber_active() {
+                    let _ = uber::CMDS.try_send(UberCmd::Volume(dir as i8));
+                    return;
+                }
                 let v = (st.volume as i32 + dir * 2).clamp(0, 100) as u8;
                 radio::update(|s| s.volume = v);
                 let _ = CMDS.try_send(Cmd::Volume(v));
@@ -387,15 +397,25 @@ impl Ui {
                         + if dir > 0 { 0 } else { 1 }
                 });
                 let next = (cur + dir).rem_euclid(BANDS.len() as i32) as usize;
+                if radio::uber_active() {
+                    // The page picks where on the band to land.
+                    let _ = uber::CMDS.try_send(UberCmd::Band(next));
+                    return;
+                }
                 let hz = st.band_memory[next];
                 radio::update(|s| s.local_freq(hz));
                 let _ = CMDS.try_send(Cmd::Tune(hz));
             }
             Page::Mode => {
-                let cur = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m)).unwrap_or(0) as i32;
-                let m = Mode::ALL[(cur + dir).rem_euclid(Mode::ALL.len() as i32) as usize];
-                radio::update(|s| s.mode = Some(m));
-                let _ = CMDS.try_send(Cmd::Mode(m));
+                let modes = radio::modes();
+                let cur = st.mode.and_then(|m| modes.iter().position(|x| *x == m)).unwrap_or(0) as i32;
+                let m = modes[(cur + dir).rem_euclid(modes.len() as i32) as usize];
+                radio::update_active(|s| s.mode = Some(m));
+                if radio::uber_active() {
+                    let _ = uber::CMDS.try_send(UberCmd::Mode(m));
+                } else {
+                    let _ = CMDS.try_send(Cmd::Mode(m));
+                }
             }
             Page::Ha => {
                 let mult = match gap.as_millis() {
@@ -432,6 +452,10 @@ impl Ui {
                 // Read HA now rather than at the end of the slow poll.
                 ha::WAKE.signal(());
             }
+        } else if (BAR_Y + BAR_H as i32..330).contains(&y) {
+            // The link line: switch between UberSDR and the radio (only
+            // while UberSDR's page is connected).
+            radio::toggle_uber();
         } else if self.page == Page::Ha && y < HA_Y1 {
             let a = self.hui.tap(&self.ha, x, y);
             self.send(a);
@@ -552,8 +576,9 @@ impl Ui {
                 carousel(fb, cur.map(|i| i as i32), BANDS.len() as i32, |i| BANDS[i as usize].name);
             }
             Page::Mode => {
-                let cur = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m));
-                carousel(fb, cur.map(|i| i as i32), Mode::ALL.len() as i32, |i| Mode::ALL[i as usize].flex_name());
+                let modes = radio::modes();
+                let cur = st.mode.and_then(|m| modes.iter().position(|x| *x == m));
+                carousel(fb, cur.map(|i| i as i32), modes.len() as i32, |i| modes[i as usize].flex_name());
             }
             Page::Ha => {}
         }
@@ -691,7 +716,7 @@ impl Ui {
                     }
                 }
                 Page::Mode => {
-                    if let Some(i) = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m)) {
+                    if let Some(i) = st.mode.and_then(|m| radio::modes().iter().position(|x| *x == m)) {
                         leds[i % RING_LEDS] = RGB8::new(170, 0, 255);
                     }
                 }

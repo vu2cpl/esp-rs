@@ -4,11 +4,17 @@
 //! - [`flex`]: the Flex 6000 SmartSDR API, TCP 4992, straight to the radio;
 //! - [`tci`]: AetherSDR's TCI WebSocket (default port 50001).
 //!
-//! The UI never talks to a link directly. It reads [`STATE`], writes
-//! commands into [`CMDS`], and redraws when [`CHANGED`] fires.
+//! The UI never talks to a link directly. It reads [`snapshot`], sends
+//! with [`send`], and redraws when [`CHANGED`] fires.
+//!
+//! [`uber`] (UberSDR's web page over USB) runs beside them with its own
+//! state, [`UBER`]; while [`USE_UBER`] is set the UI shows and drives it.
 
 pub mod flex;
 pub mod tci;
+pub mod uber;
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use core::cell::RefCell;
 
@@ -206,18 +212,53 @@ pub static STATE: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =
 pub static CMDS: Channel<CriticalSectionRawMutex, Cmd, 16> = Channel::new();
 pub static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
+/// UberSDR's receiver, as its page reports it.
+pub static UBER: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =
+    Mutex::new(RefCell::new(RadioState::new()));
+/// The UberSDR page is connected.
+pub static UBER_UP: AtomicBool = AtomicBool::new(false);
+/// The dial shows and controls UberSDR (else the Flex / TCI link).
+pub static USE_UBER: AtomicBool = AtomicBool::new(false);
+
+pub fn uber_active() -> bool {
+    USE_UBER.load(Ordering::Relaxed)
+}
+
+/// Switch between UberSDR and the radio link (only while the page is up).
+pub fn toggle_uber() {
+    let on = UBER_UP.load(Ordering::Relaxed) && !uber_active();
+    USE_UBER.store(on, Ordering::Relaxed);
+    CHANGED.signal(());
+}
+
 pub fn with_state<R>(f: impl FnOnce(&mut RadioState) -> R) -> R {
     STATE.lock(|s| f(&mut s.borrow_mut()))
 }
 
-/// Change the state and wake the UI.
+/// Change the radio link's state and wake the UI (the links call this).
 pub fn update(f: impl FnOnce(&mut RadioState)) {
     with_state(f);
     CHANGED.signal(());
 }
 
+pub fn update_uber(f: impl FnOnce(&mut RadioState)) {
+    UBER.lock(|s| f(&mut s.borrow_mut()));
+    CHANGED.signal(());
+}
+
+/// Change whichever state the UI shows (its own guesses, e.g. a new volume).
+pub fn update_active(f: impl FnOnce(&mut RadioState)) {
+    if uber_active() { update_uber(f) } else { update(f) }
+}
+
+/// What the UI shows: UberSDR's state while it is active, else the radio's.
 pub fn snapshot() -> RadioState {
-    with_state(|s| s.clone())
+    if uber_active() { UBER.lock(|s| s.borrow().clone()) } else { with_state(|s| s.clone()) }
+}
+
+/// The modes the MODE page offers on the active link.
+pub fn modes() -> &'static [Mode] {
+    if uber_active() { &uber::MODES } else { &Mode::ALL }
 }
 
 /// Space-separated `key=value` lookup that matches the whole key.

@@ -85,6 +85,16 @@ Embassy, `no_std`).
 
 Pick one on the settings page.
 
+**UberSDR (USB):** besides the radio link, the dial can drive the UberSDR v2
+web page over its USB cable. In Chrome or Edge (Safari has no Web Serial),
+open SDR Control -> Dial, choose USB, Connect, and pick the dial's port. The
+dial switches to UberSDR and shows what the page reports: TUNE steps it
+(AUTO step too), VOL 5 % a click, BAND uses UberSDR's band picker, MODE
+offers LSB/USB/CW/AM/SAM/FM. Tap the link line at the bottom to switch
+between UberSDR and the radio; 3 s after the page goes quiet the dial is
+back on the radio. The protocol is madpsy's (see Credits). While Chrome has
+the port open, nothing else can read the log or flash the dial.
+
 ## Setup
 
 1. **First power-on**, or **hold the screen for 5 seconds while the dial is
@@ -158,6 +168,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
+| `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
@@ -171,7 +182,9 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 
 The board pin map, ST77916 init table and haptic settings come from
 **madpsy**'s [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) firmware
-(GPL-3.0) for the same board. Pin checks against the schematic come from
+(GPL-3.0) for the same board, and so does the UberSDR controller protocol
+(his `docs/PROTOCOL.md`; the page side is `dial.js` in ka9q_ubersdr) that
+`src/radio/uber.rs` speaks. Pin checks against the schematic come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API
 approach follows this shack's own esp32-vukeyer, and the TCI verbs follow
 aethersdr-ulanzi-plugin. The TX screen reads **Vinod VU3ESV**'s LP-700

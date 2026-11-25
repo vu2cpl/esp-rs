@@ -217,6 +217,9 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ha_task(stack, st.clone()).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
+    // UberSDR's web page over the USB port (the log shares it, framed).
+    let usb = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(peripherals.USB_DEVICE).into_async();
+    spawner.spawn(uber_task(usb.split().0).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -308,6 +311,11 @@ async fn wifi_task(mut controller: WifiController<'static>) {
 #[embassy_executor::task]
 async fn lp700_task(stack: Stack<'static>) {
     knob_dial::meters::run_lp700(stack).await
+}
+
+#[embassy_executor::task]
+async fn uber_task(rx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx<'static, esp_hal::Async>) {
+    knob_dial::radio::uber::run(rx).await
 }
 
 #[embassy_executor::task]

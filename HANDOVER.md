@@ -248,6 +248,19 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   a drop logs the reason and RSSI. It does not roam while connected: if a
   far AP is kept after a move, a reboot picks again. The dial does not
   answer ping (don't use ping to judge its link; use the serial log).
+- **UberSDR over USB (2026-11-25, flashed, works):** `src/radio/uber.rs`
+  speaks madpsy's controller protocol over the USB-Serial/JTAG port: frames
+  `0 COBS(type,payload,crc16) 0` sent through esp-println's lock so log
+  lines can't split them; RX via esp-hal's async `UsbSerialJtagRx`. A
+  second `RadioState` (`radio::UBER`), `USE_UBER` picks what the UI shows
+  and drives; tuning is relative (step set with 64+i when it changes, then
+  detents), the page's STATE is shown as-is. Page HELLO -> dial switches
+  to UberSDR; 3 s silence -> back to the Flex; tap on the link line
+  toggles. Manoj tested in Chrome: "it works, tuning follows". **But he
+  wants madpsy's dial UI itself** (waterfall, SNR ring, six pages, menu):
+  decided 2026-11-25 to rebuild that UI in our firmware (not dual-boot).
+  Testing tip: `uber/fakepage.py` in scratch plays the page's side; it
+  needs the port free (Chrome closed on it).
 - **Page arrows inside the bezel (2026-11-25, flashed):** the top arrows
   sat ~189 px from the centre and the round glass cut them off. Now at
   x 90 / 270, 16 px below the title line, about 14 px inside the edge; the
@@ -403,9 +416,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA pages: Pills and TX screen are in. Next per plan: UberSDR over
-   Bluetooth; LP-700 / SPE addresses on the settings page. Next per plan: TX
-   screen (LP-700 + SPE meters), then UberSDR over Bluetooth. Idea: HA
+7. Next: madpsy's UberSDR Controller screen rebuilt in our firmware
+   (USB link done; Bluetooth later). Also: LP-700 / SPE addresses on the
+   settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
