@@ -229,6 +229,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   request is now ~3.2 KB: BODY and the socket tx buffer are 4608 bytes;
   core-0 stack 28.3 KB. After flashing, HA reads failed for about a
   minute (`Io("read")`), then worked: same as after earlier flashes.
+  The rotator compass (`input_number.rotator_target`) is "Heading" on
+  the dial (Manoj's choice); his Radio dashboard card label "Exact" was
+  changed to "Rotator heading" in HA at his request (only that label;
+  backup `/Volumes/HUB_NVME/claude-scratch/esp-rs/ha/radio_dashboard_backup_2026-11-25.json`).
 
 - **HA labels dropped; pages are Manoj's list in the template (2026-11-25,
   flashed):** labels kept going round in circles (each page needed another
