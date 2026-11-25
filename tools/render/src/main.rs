@@ -452,6 +452,8 @@ fn main() {
                 r[1] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };
                 m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
             })),
+            ("m11-mic.png", "Mic test, listening", Box::new(|f: &mut Canvas| m::mic_test(f, -38.0, -21.0, m::MicState::Listening, 0.0))),
+            ("m12-mic-rec.png", "Mic test, recording", Box::new(|f: &mut Canvas| m::mic_test(f, -30.0, -12.0, m::MicState::Recording, 1.4))),
             ("m10-flex-menu.png", "Menu on the Flex screen", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
                 r[0] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };

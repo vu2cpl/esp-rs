@@ -150,6 +150,9 @@ is remembered across restarts.
     transmitting counts as use.
   - **Sleep after** 15 min - 2 h or Never: deep sleep when idle and no
     UberSDR page is connected; the knob wakes it.
+  - **Mic test:** the board's microphone level, and **Record 3 s**, which
+    plays the recording back on the speaker (UberSDR audio pauses
+    meanwhile). The first step towards a Flex client with transmit.
   - **Restart** (back to the start-up choice).
 - Settings are saved to flash by core 0, and only while no page is on
   Bluetooth (a flash write stalls the radio ~0.1 s and broke the link).
@@ -232,7 +235,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
 | `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
-| `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S) |
+| `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
+| `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
@@ -256,7 +260,10 @@ The board pin map, ST77916 init table and haptic settings come from
 from the UberSDR v2 page (ka9q_ubersdr), decoded with
 [ruzstd](https://github.com/KillingSpark/zstd-rs). The UberSDR screen copies his dial's layout,
 colours and drawing, and the menu, its options and the start-up choice
-follow his `menu.cpp` and `screen_mode_select.cpp`. Receiver mode follows his
+follow his `menu.cpp` and `screen_mode_select.cpp`. The microphone set-up
+(mono, right slot, 16 kHz) comes from **MichalZaniewicz**'s
+[ESPHome voice-assistant config](https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va)
+for this board. Receiver mode follows his
 `sdr.cpp` and `local_radio.cpp` (spectrum session, modes, filters, zoom
 steps, bands, squelch); its config messages are inflated with
 [miniz_oxide](https://github.com/Frommi/miniz_oxide). Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,

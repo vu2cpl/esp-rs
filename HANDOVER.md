@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test (2026-11-25)
 
 ---
 
@@ -424,6 +424,28 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `radio::start(mode)`; no restart (added 2026-11-25, Manoj: "works").
     Page-gone in `uber.rs` leaves the state alone while in Receiver mode.
   - A few audio underruns seen right after start; watch for crackles.
+- **Mic test (2026-11-25, flashed, Manoj: "much better", full 3 s):** the
+  first step towards a small Flex client with TX (PTT + DAX TX from the
+  dial's mic). Menu row "Mic test": level meter, Record 3 s, play back.
+  `src/mic.rs`, view `uber_menu::mic_test`. What it took:
+  - **The DAC moved to I2S1**; the mic is on I2S0 (only I2S0 has the
+    PDM-to-PCM filter on the S3). Both can now run at once.
+  - Mic = **mono, right slot**, 16 kHz, 16-bit (ESPHome config for this
+    board). "Stereo" gave one 16 kHz stream read as pairs = noise.
+  - **Big constant offset** (~-27 dBFS) that the hardware high-pass leaves
+    in: software one-pole high-pass (~20 Hz), then x4 gain. Voice then
+    peaks ~-20 dBFS, quiet room ~-46 dBFS RMS.
+  - esp-hal's RX stream buffer is not a ring, and `read` sets
+    `rx_eof_num` to its 12-bit max (~8 KB): the stream stopped every
+    ~0.2 s for good. Fixed by writing `rx_eof_num` = 255 (one EOF per
+    512 B block, as ESP-IDF) after each `read`, polling every 5 ms, and
+    restarting if 100 ms pass without data (0 restarts now).
+  - Playback through `audio::clip_*`: keep <= 0.4 s queued, or the player's
+    catch-up (for network bursts, > 0.9 s) throws the clip away.
+  - Core 0 `.stack` 23.9 KB (the mic's 4 KB DMA buffer must be internal).
+  - Next (Manoj's ask): Flex client with TX: `xmit` PTT (hold-to-talk,
+    time-out, unkey on link loss), DAX TX VITA-49 stream from the mic,
+    Flex RX audio on the speaker; test into a dummy load, amp in STBY.
 - **madpsy's dial, audio (2026-11-25):** his firmware plays audio only in
   **Receiver** mode (chosen at start-up), not in Controller mode.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
@@ -593,7 +615,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
-8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
+8. Flex client with TX (after the mic test, 2026-11-25): PTT, DAX TX from
+   the mic, Flex RX audio. Check the VITA-49 DAX format against FlexLib,
+   and UDP across the VLANs (dial <lan>.x, radio <flex-ip>).
+9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 
 ## Conventions (see ~/.claude/CLAUDE.md)

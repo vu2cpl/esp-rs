@@ -10,7 +10,7 @@
 //!   side, the last one picked already highlighted.
 
 use crate::lvfont::{LvFont, M12, M14, M16, M40, Surface, hex565};
-use crate::uber_view::{ACCENT, BG, DIM, EDGE, PANEL, TEXT, rbox};
+use crate::uber_view::{ACCENT, ACCENT2, BAD, BG, DIM, EDGE, OK, PANEL, TEXT, rbox};
 
 /// One row of the list.
 #[derive(Clone, Copy, Debug)]
@@ -206,4 +206,66 @@ pub fn chooser<S: Surface + ?Sized>(fb: &mut S, name: &str, choices: &[Choice], 
         centre(fb, &M12, c.sub, cx, y + M40.line_height + 3 + M12.line_height + 3, DIM);
     }
     centre(fb, &M12, "Turn to choose  \u{2022}  tap to start", 180, 360 - 80 - M12.line_height, DIM);
+}
+
+/// The mic test's button: centre and size.
+pub const MIC_BTN: (i32, i32, i32) = (180, 228, 92);
+
+/// What the mic test is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicState {
+    /// The mic didn't start (the reason is logged).
+    Failed,
+    Listening,
+    Recording,
+    Playing,
+}
+
+/// The mic test: the level now (dBFS, RMS over 100 ms), the peak, and a
+/// record / play button.
+pub fn mic_test<S: Surface + ?Sized>(fb: &mut S, rms: f32, peak: f32, state: MicState, secs: f32) {
+    use core::fmt::Write as _;
+    fill(fb);
+    centre(fb, &M16, "Mic test", 180, 40, ACCENT2);
+    let mut t: heapless::String<24> = heapless::String::new();
+    if state == MicState::Failed {
+        let _ = t.push_str("no mic");
+    } else {
+        let _ = write!(t, "{:.0} dB", rms.max(-99.0));
+    }
+    centre(fb, &M40, &t, 180, 66, TEXT);
+    // Level bar, -80..0 dBFS; the peak a white tick, red at clipping.
+    let (x0, w, y, h) = (70, 220, 126, 14);
+    rbox(fb, x0, y, w, h, h / 2, PANEL, 255, Some(EDGE), 1);
+    let pos = |db: f32| ((db.clamp(-80.0, 0.0) + 80.0) / 80.0 * w as f32) as i32;
+    let lw = pos(rms);
+    if lw > h {
+        rbox(fb, x0, y, lw, h, h / 2, if peak > -3.0 { BAD } else { OK }, 255, None, 0);
+    }
+    let px = x0 + pos(peak).clamp(2, w - 3);
+    rbox(fb, px - 1, y - 3, 3, h + 6, 1, TEXT, 255, None, 0);
+    let mut c: heapless::String<40> = heapless::String::new();
+    let _ = write!(c, "peak {:.0} dB", peak.max(-99.0));
+    centre(fb, &M12, &c, 180, 150, DIM);
+    // Record / play.
+    let (bx, by, size) = MIC_BTN;
+    let busy = matches!(state, MicState::Recording | MicState::Playing);
+    let col = if state == MicState::Recording { BAD } else { ACCENT };
+    rbox(fb, bx - size / 2, by - size / 2, size, size, size / 2, col, if busy { 255 } else { 25 }, Some(col), 2);
+    let mut b: heapless::String<24> = heapless::String::new();
+    match state {
+        MicState::Recording => {
+            let _ = write!(b, "Recording\n{secs:.1} s");
+        }
+        MicState::Playing => {
+            let _ = b.push_str("Playing");
+        }
+        _ => {
+            let _ = b.push_str("Record\n3 s");
+        }
+    }
+    lines(fb, &M14, &b, bx, by, if busy { BG } else { TEXT });
+    let (bx, by, br) = BACK;
+    rbox(fb, bx - br, by - br, 2 * br, 2 * br, br, PANEL, 255, Some(EDGE), 2);
+    centre(fb, &M16, "\u{f00d}", bx, by - M16.line_height / 2, DIM);
 }

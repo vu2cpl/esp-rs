@@ -26,6 +26,8 @@ pub(super) enum Menu {
     List,
     /// A setting's sheet (index into [`ITEMS`]).
     Sheet(usize),
+    /// The mic test.
+    Mic,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -50,9 +52,10 @@ const SAVER: usize = 7;
 const SAVER_AFTER: usize = 8;
 const OFF_AFTER: usize = 9;
 const SLEEP: usize = 10;
-const RESTART: usize = 11;
-const CLOSE: usize = 12;
-const N_ITEMS: usize = 13;
+const MIC: usize = 11;
+const RESTART: usize = 12;
+const CLOSE: usize = 13;
+const N_ITEMS: usize = 14;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -66,6 +69,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f079}", "Saver after"),
     ("\u{f079}", "Off after"),
     ("\u{f019}", "Sleep after"),
+    ("\u{f095}", "Mic test"),
     ("\u{f021}", "Restart"),
     ("\u{f00d}", "Close"),
 ];
@@ -170,6 +174,7 @@ fn rows(s: &Prefs, at: u8) -> [Row<'static>; N_ITEMS] {
             value: match i {
                 CLOSE => None,
                 RESTART => Some("choose the mode"),
+                MIC => Some("level and playback"),
                 _ => current(i, s).map(|c| choices(i)[c]),
             },
         }
@@ -287,6 +292,7 @@ impl Ui {
     }
 
     pub(super) fn menu_close(&mut self) {
+        crate::mic::TESTING.store(false, core::sync::atomic::Ordering::Relaxed);
         self.commit();
         self.menu = Menu::Off;
         self.u_full = true;
@@ -294,7 +300,7 @@ impl Ui {
 
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
-            Menu::Off => return,
+            Menu::Off | Menu::Mic => return,
             Menu::List => {
                 let r = rows(&self.cfg(), where_now());
                 let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
@@ -341,6 +347,10 @@ impl Ui {
                         self.menu_close();
                         return;
                     }
+                    Some(MIC) => {
+                        crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
+                        self.menu = Menu::Mic;
+                    }
                     Some(i) => self.menu = Menu::Sheet(i),
                     // Above or below the list (the title, the empty band):
                     // back to the UberSDR screen.
@@ -349,6 +359,18 @@ impl Ui {
                         return;
                     }
                     None => return,
+                }
+            }
+            Menu::Mic => {
+                let (bx, by, br) = m::BACK;
+                let (cx, cy, size) = m::MIC_BTN;
+                if (x - bx).pow(2) + (y - by).pow(2) <= (br + 12).pow(2) || y > by + br {
+                    crate::mic::TESTING.store(false, core::sync::atomic::Ordering::Relaxed);
+                    self.menu = Menu::List;
+                } else if (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2 + 10).pow(2) {
+                    crate::mic::RECORD.signal(());
+                } else {
+                    return;
                 }
             }
             Menu::Sheet(item) => {
@@ -390,6 +412,10 @@ impl Ui {
             self.wf.line(&pts, l.center, l.span);
         }
         self.u_q.clear();
+        // The mic test's meter moves on its own (the mic task wakes the UI).
+        if self.menu == Menu::Mic {
+            self.m_dirty = true;
+        }
         if !self.m_dirty {
             return (0, 0);
         }
@@ -403,6 +429,19 @@ impl Ui {
                 m::list(fb, title, if at > 0 { ACCENT2 } else { ACCENT }, &rows(&s, at), self.m_scroll)
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
+            Menu::Mic => {
+                use core::sync::atomic::Ordering::Relaxed;
+                use crate::mic;
+                let st = match mic::STATE.load(Relaxed) {
+                    0 => m::MicState::Failed,
+                    2 => m::MicState::Recording,
+                    3 => m::MicState::Playing,
+                    _ => m::MicState::Listening,
+                };
+                let d = |a: &core::sync::atomic::AtomicI32| a.load(Relaxed) as f32 / 10.0;
+                let secs = mic::RECORDED.load(Relaxed) as f32 / mic::RATE as f32;
+                m::mic_test(fb, d(&mic::RMS), d(&mic::PEAK), st, secs);
+            }
             Menu::Sheet(i) => m::sheet(fb, ITEMS[i].1, ACCENT2, choices(i), current(i, &s)),
         }
         (0, 360)

@@ -170,6 +170,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The mic test's 3 s recording (96 KB), after the receiver's buffers.
+    let mic_mem: &'static mut knob_dial::mic::MicMem = {
+        use knob_dial::mic::MicMem;
+        let at = (recv_mem as *mut knob_dial::radio::receiver::RecvMem as usize
+            + core::mem::size_of::<knob_dial::radio::receiver::RecvMem>())
+        .next_multiple_of(core::mem::align_of::<MicMem>());
+        assert!(at + core::mem::size_of::<MicMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid MicMem.
+            let p = at as *mut MicMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -326,7 +341,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
     spawner.spawn(
         audio_play_task(
-            peripherals.I2S0,
+            peripherals.I2S1,
             peripherals.DMA_CH1,
             peripherals.GPIO3,
             peripherals.GPIO45,
@@ -335,6 +350,8 @@ async fn main(spawner: Spawner) -> ! {
         )
         .unwrap(),
     );
+    // The PDM microphone on I2S0 (only the mic test uses it so far).
+    spawner.spawn(mic_task(peripherals.I2S0, peripherals.DMA_CH2, peripherals.GPIO5, peripherals.GPIO4, mic_mem).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
     spawner.spawn(lag_task().unwrap());
     spawner.spawn(save_task().unwrap());
@@ -453,7 +470,7 @@ async fn audio_net_task(stack: Stack<'static>, mem: &'static mut knob_dial::audi
 
 #[embassy_executor::task]
 async fn audio_play_task(
-    i2s: esp_hal::peripherals::I2S0<'static>,
+    i2s: esp_hal::peripherals::I2S1<'static>,
     dma: esp_hal::peripherals::DMA_CH1<'static>,
     bck: esp_hal::peripherals::GPIO3<'static>,
     ws: esp_hal::peripherals::GPIO45<'static>,
@@ -461,6 +478,17 @@ async fn audio_play_task(
     mute: esp_hal::peripherals::GPIO46<'static>,
 ) {
     knob_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
+}
+
+#[embassy_executor::task]
+async fn mic_task(
+    i2s: esp_hal::peripherals::I2S0<'static>,
+    dma: esp_hal::peripherals::DMA_CH2<'static>,
+    clk: esp_hal::peripherals::GPIO5<'static>,
+    din: esp_hal::peripherals::GPIO4<'static>,
+    mem: &'static mut knob_dial::mic::MicMem,
+) {
+    knob_dial::mic::run(i2s, dma, clk, din, mem).await
 }
 
 /// How late core 0's tasks run: a 5 ms timer's worst lateness per 10 s.

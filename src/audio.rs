@@ -15,7 +15,8 @@
 //! - Frame: one zstd frame; inside, a little-endian header (magic 0x5043 full,
 //!   37 bytes for version >= 2, rate u32 at 20, channels u8 at 24; or magic
 //!   0x504D minimal, 13 bytes) and then big-endian i16 samples.
-//! - Output: the board's PCM5100A DAC on I2S0 (BCK GPIO3, WS GPIO45, DATA
+//! - Output: the board's PCM5100A DAC on I2S1 (I2S0 is the mic's: only it
+//!   has the PDM filter) (BCK GPIO3, WS GPIO45, DATA
 //!   GPIO42; GPIO46 low = mute), 48 kHz stereo with 32-bit slots (BCK = 64 fs
 //!   for the DAC's PLL, as madpsy's dial), linear interpolation up from the
 //!   stream's rate. A ~300 ms buffer rides over Wi-Fi gaps.
@@ -31,7 +32,7 @@ use esp_hal::{
     dma_tx_stream_buffer,
     gpio::{Level, Output, OutputConfig},
     i2s::master::{Channels, DataFormat, I2s, TdmConfig},
-    peripherals::{DMA_CH1, GPIO3, GPIO42, GPIO45, GPIO46, I2S0},
+    peripherals::{DMA_CH1, GPIO3, GPIO42, GPIO45, GPIO46, I2S1},
     time::Rate,
 };
 use heapless::String;
@@ -98,6 +99,34 @@ pub fn live() -> bool {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// The mic test is playing its recording (the ring is its, at its rate).
+static CLIP: AtomicBool = AtomicBool::new(false);
+
+pub fn clip_start(rate: u32) {
+    flush();
+    RATE.store(rate, Ordering::Relaxed);
+    CLIP.store(true, Ordering::Relaxed);
+}
+
+/// Queue one sample; false while 0.4 s is queued (more, and the player's
+/// catch-up for network bursts would throw the excess away).
+pub fn clip_push(s: i16) -> bool {
+    if level() >= RATE.load(Ordering::Relaxed) as usize * 2 / 5 {
+        return false;
+    }
+    push(s);
+    true
+}
+
+pub fn clip_left() -> usize {
+    level()
+}
+
+pub fn clip_end() {
+    CLIP.store(false, Ordering::Relaxed);
+    flush();
+}
+
 /// The server's audio gate (Receiver mode's squelch): None = open.
 pub fn set_squelch(db: Option<i32>) {
     let v = db.unwrap_or(-999);
@@ -142,7 +171,7 @@ const MODE_NAMES: [&str; 8] = ["lsb", "usb", "am", "sam", "nfm", "fm", "cwl", "c
 
 /// Play the ring on the DAC, forever.
 pub async fn play(
-    i2s0: I2S0<'static>,
+    i2s1: I2S1<'static>,
     dma: DMA_CH1<'static>,
     bck: GPIO3<'static>,
     ws: GPIO45<'static>,
@@ -154,7 +183,7 @@ pub async fn play(
         .with_sample_rate(Rate::from_hz(OUT_RATE))
         .with_data_format(DataFormat::Data32Channel32)
         .with_channels(Channels::STEREO);
-    let i2s = match I2s::new(i2s0, dma, cfg) {
+    let i2s = match I2s::new(i2s1, dma, cfg) {
         Ok(i) => i.into_async(),
         Err(e) => {
             log::warn!("audio: I2S: {e:?}");
@@ -173,7 +202,7 @@ pub async fn play(
         // (250 wake-ups a second) cost the Bluetooth link ~40 % of its
         // writes even with no audio (2026-11-25).
         mute.set_level(Level::Low);
-        while !LIVE.load(Ordering::Relaxed) {
+        while !LIVE.load(Ordering::Relaxed) && !CLIP.load(Ordering::Relaxed) {
             Timer::after(Duration::from_millis(50)).await;
         }
         let mut tr = match tx.write(buf) {
@@ -199,7 +228,7 @@ pub async fn play(
                 });
             }
             mute.set_level(if o.audible { Level::High } else { Level::Low });
-            if !LIVE.load(Ordering::Relaxed) && o.gain == 0 {
+            if !LIVE.load(Ordering::Relaxed) && !CLIP.load(Ordering::Relaxed) && o.gain == 0 {
                 quiet += 1;
                 if quiet > 6 {
                     break;
@@ -245,7 +274,8 @@ impl Out {
     fn fill(&mut self, b: &mut [u8]) {
         let rate = RATE.load(Ordering::Relaxed).clamp(8_000, 48_000);
         let ms = |m: u32| (rate * m / 1000) as usize;
-        let live = LIVE.load(Ordering::Relaxed);
+        let clip = CLIP.load(Ordering::Relaxed);
+        let live = LIVE.load(Ordering::Relaxed) || clip;
         let (target, ahead, jump) = (ms(300), ms(500), ms(900));
 
         if !live {
@@ -270,7 +300,9 @@ impl Out {
         if self.vol_at.elapsed() >= Duration::from_millis(50) {
             self.vol_at = Instant::now();
             let st = uber::state();
-            self.want = if st.muted { 0 } else { (st.volume.min(100) as i32).pow(2) * 32768 / 10_000 };
+            // The mic test plays at a fixed 70 %.
+            let vol = if clip { 70 } else if st.muted { 0 } else { st.volume.min(100) as i32 };
+            self.want = vol.pow(2) * 32768 / 10_000;
         }
         let want = if live { self.want } else { 0 };
         self.audible = live && !self.buffering;
@@ -345,7 +377,7 @@ type Tune = (u32, &'static str, i32, i32);
 
 fn wanted() -> Option<Tune> {
     // Only while the dial shows UberSDR: switched to the Flex, it's silent.
-    if !crate::radio::USE_UBER.load(Ordering::Relaxed) {
+    if !crate::radio::USE_UBER.load(Ordering::Relaxed) || crate::mic::TESTING.load(Ordering::Relaxed) {
         return None;
     }
     let s = uber::state();
