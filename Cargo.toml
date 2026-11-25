@@ -91,6 +91,8 @@ trouble-host      = { version = "0.7.0", default-features = false, features = [
   "log",
 ] }
 
+# zstd for UberSDR's pcm-zstd audio (no_std + alloc).
+ruzstd            = { version = "0.8.3", default-features = false }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]

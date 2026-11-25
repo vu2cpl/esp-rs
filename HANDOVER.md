@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker (2026-11-25)
 
 ---
 
@@ -348,6 +348,27 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   into 8-point pieces until the page is reloaded; then it looks jerky
   again. After flashing or a dial restart, reload the page before
   connecting.
+- **UberSDR audio on the dial (2026-11-25, flashed; Manoj: "excellent
+  audio"):** `src/audio.rs`. While the page is connected (USB or BLE) the
+  dial opens its own session to UberSDR at <ubersdr-host>:8080 (`SERVER`,
+  fixed for now): `POST /connection` with a fresh UUID, then
+  `/ws?...&format=pcm-zstd&version=3`, retuned with `{"type":"tune",...}`
+  as the page's state changes, `{"type":"ping"}` every 20 s. `pcm-zstd`
+  (the v2 page's lossless option) instead of Opus: 12 kHz mono i16 BE after
+  a 37-byte header, one zstd frame per 20 ms, ~27 kB/s; decoded with
+  `ruzstd` (no_std). Output: PCM5100A on I2S0 (BCK GPIO3, WS GPIO45, DATA
+  GPIO42, GPIO46 high = unmute; pins from madpsy's `board.cpp`), 48 kHz
+  stereo 32-bit slots, linear interpolation x4, 300 ms jitter buffer
+  (1.5 s ring in PSRAM, plays 1 % faster above 500 ms, jumps back above
+  900 ms). Volume and mute follow the page's (Manoj's choice); gain =
+  (volume/100)^2. Gotcha: **the server refuses a session ("Invalid
+  session") whose `/connection` had no User-Agent** (`websocket.go`
+  checks the UA mapping), so the dial sends `VU2CPL-Knob-Dial/0.1`. Core-0
+  `.stack` went 49.9 -> 34.5 KB (12 KB I2S DMA buffer in internal RAM).
+  Log: `audio: buffer N ms, N underruns in 10 s`. The dial takes one of
+  UberSDR's listener slots while it plays.
+- **madpsy's dial, audio (2026-11-25):** his firmware plays audio only in
+  **Receiver** mode (chosen at start-up), not in Controller mode.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
   pages) are indigo `P_INDIGO` 0x818cf8 (was green), Manoj's pick from
   rendered candidates.
@@ -502,13 +523,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 4. Smoothness: Manoj says "not perfect". Next options: tearing-free updates
    if the panel's TE pin is wired; double buffering so drawing overlaps the
    DMA send; rolling digits.
-5. Identify the socket at the back of the board; audio out (sidetone or
-   radio audio over TCI) if Manoj wants it.
+5. Audio: UberSDR audio done (2026-11-25). Still open: the UberSDR server
+   address on the settings page (fixed <ubersdr-host>:8080 in
+   `src/audio.rs`); Flex / TCI audio if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
    drag pan and squelch drag (touch-move events), his menu, band/mode
-   pickers; Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
+   pickers, and the options from his menu that Manoj listed: background,
+   background speed, centre readout, brightness, haptics, screen saver,
+   sleep, choose the mode at restart; Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.

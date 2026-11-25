@@ -100,7 +100,11 @@ screen: waterfall and spectrum, SNR ring, frequency, mode, band and step,
 in his layout and colours. The knob tunes. The cog switches back to the
 radio; on the radio's pages, tap the link line at the bottom ("UberSDR:
 <name>", violet dot) to switch back to UberSDR. The choice holds until you
-press Connect again. Dragging on the spectrum, his menu and the band/mode
+press Connect again. **Audio:** while the page is connected, the dial plays
+the receiver on its own speaker. It opens its own UberSDR session over Wi-Fi
+(server <ubersdr-host>:8080, fixed in `src/audio.rs` for now), follows the
+page's frequency, mode and filter, and uses the page's volume and mute (mute
+the computer if you want the sound only from the dial). Dragging on the spectrum, his menu and the band/mode
 pickers are not done yet. 3 s after the page
 goes quiet (USB) or disconnects (Bluetooth) the dial is back on the radio. The
 protocol is madpsy's (see Credits). While Chrome has the USB port open,
@@ -181,6 +185,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
+| `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
@@ -199,7 +204,10 @@ The board pin map, ST77916 init table and haptic settings come from
 **madpsy**'s [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) firmware
 (GPL-3.0) for the same board, and so does the UberSDR controller protocol
 (his `docs/PROTOCOL.md`; the page side is `dial.js` in ka9q_ubersdr) that
-`src/radio/uber.rs` speaks. The UberSDR screen copies his dial's layout,
+`src/radio/uber.rs` speaks. The dial's audio follows his `audio.cpp`
+(session, tune messages, DAC pins and 48 kHz I2S); the stream format comes
+from the UberSDR v2 page (ka9q_ubersdr), decoded with
+[ruzstd](https://github.com/KillingSpark/zstd-rs). The UberSDR screen copies his dial's layout,
 colours and drawing. Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
 Julieta Ulanovsky) with FontAwesome symbols (SIL OFL 1.1), as LVGL ships
 them. Pin checks against the schematic come from

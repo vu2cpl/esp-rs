@@ -130,6 +130,21 @@ async fn main(spawner: Spawner) -> ! {
         });
         mems.into_iter()
     };
+    // The audio ring and network buffers (~46 KB), after the settings workers.
+    let audio_mem: &'static mut knob_dial::audio::AudioMem = {
+        use dial_view::uber_view::{RIM_WORDS, SPEC_H, W, WF_ROWS};
+        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * (SPEC_H + WF_ROWS + 20) * 2;
+        let http_at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
+        let at = (http_at + HTTP_WORKERS * core::mem::size_of::<portal::HttpMem>())
+            .next_multiple_of(core::mem::align_of::<knob_dial::audio::AudioMem>());
+        assert!(at + core::mem::size_of::<knob_dial::audio::AudioMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid AudioMem.
+            let p = at as *mut knob_dial::audio::AudioMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
 
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
@@ -254,6 +269,19 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(uber_task(usb.split().0).unwrap());
     // The same page over Bluetooth LE (Wi-Fi and BLE share the radio: coex).
     spawner.spawn(ble_task(peripherals.BT).unwrap());
+    // UberSDR audio on the dial's speaker (PCM5100A on I2S0) while the page is connected.
+    spawner.spawn(audio_net_task(stack, audio_mem).unwrap());
+    spawner.spawn(
+        audio_play_task(
+            peripherals.I2S0,
+            peripherals.DMA_CH1,
+            peripherals.GPIO3,
+            peripherals.GPIO45,
+            peripherals.GPIO42,
+            peripherals.GPIO46,
+        )
+        .unwrap(),
+    );
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -355,6 +383,23 @@ async fn uber_task(rx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx<'static, e
 #[embassy_executor::task]
 async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
     knob_dial::radio::ble::run(bt).await
+}
+
+#[embassy_executor::task]
+async fn audio_net_task(stack: Stack<'static>, mem: &'static mut knob_dial::audio::AudioMem) {
+    knob_dial::audio::run(stack, mem).await
+}
+
+#[embassy_executor::task]
+async fn audio_play_task(
+    i2s: esp_hal::peripherals::I2S0<'static>,
+    dma: esp_hal::peripherals::DMA_CH1<'static>,
+    bck: esp_hal::peripherals::GPIO3<'static>,
+    ws: esp_hal::peripherals::GPIO45<'static>,
+    dout: esp_hal::peripherals::GPIO42<'static>,
+    mute: esp_hal::peripherals::GPIO46<'static>,
+) {
+    knob_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
 }
 
 #[embassy_executor::task]

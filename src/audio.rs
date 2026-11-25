@@ -1,0 +1,561 @@
+//! UberSDR audio on the dial's own speaker.
+//!
+//! While the UberSDR page is connected (USB or Bluetooth, [`crate::radio::uber`]),
+//! the dial opens its own audio session to the UberSDR server over Wi-Fi,
+//! tuned to the page's frequency, mode and filter, and follows the page's
+//! volume and mute.
+//!
+//! - Session: `POST /connection` with a fresh `user_session_id`, then the
+//!   WebSocket `/ws?frequency=..&mode=..&bandwidthLow=..&bandwidthHigh=..
+//!   &user_session_id=..&format=pcm-zstd&version=3`; retuned with
+//!   `{"type":"tune",...}` text messages, as madpsy's dial does (ubersdr_dial
+//!   `src/app/audio.cpp`). `pcm-zstd` (the v2 page's lossless option) instead
+//!   of Opus: no Opus decoder needed, ~27 kB/s at 12 kHz mono.
+//! - Frame: one zstd frame; inside, a little-endian header (magic 0x5043 full,
+//!   37 bytes for version >= 2, rate u32 at 20, channels u8 at 24; or magic
+//!   0x504D minimal, 13 bytes) and then big-endian i16 samples.
+//! - Output: the board's PCM5100A DAC on I2S0 (BCK GPIO3, WS GPIO45, DATA
+//!   GPIO42; GPIO46 low = mute), 48 kHz stereo with 32-bit slots (BCK = 64 fs
+//!   for the DAC's PLL, as madpsy's dial), linear interpolation up from the
+//!   stream's rate. A ~300 ms buffer rides over Wi-Fi gaps.
+
+use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+
+use embassy_futures::select::{Either, select};
+use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack, tcp::TcpSocket};
+use embassy_time::{Duration, Instant, Timer};
+use embedded_io_async::{Read, Write};
+use esp_hal::{
+    dma_tx_stream_buffer,
+    gpio::{Level, Output, OutputConfig},
+    i2s::master::{Channels, DataFormat, I2s, TdmConfig},
+    peripherals::{DMA_CH1, GPIO3, GPIO42, GPIO45, GPIO46, I2S0},
+    time::Rate,
+};
+use heapless::String;
+
+use crate::radio::uber;
+
+/// The UberSDR server (the shack's, on the LAN).
+pub const SERVER: ([u8; 4], u16) = ([0, 0, 0, 0], 8080);
+
+/// Sent with /connection and the WebSocket: the server refuses a session
+/// whose /connection carried no User-Agent ("Invalid session", websocket.go).
+const UA: &str = "VU2CPL-Knob-Dial/0.1";
+
+/// A server text message that is worth a log line.
+const ERR: &[u8] = b"\"type\":\"error\"";
+
+/// Output rate.
+const OUT_RATE: u32 = 48_000;
+/// Ring capacity, in input samples (1.5 s at 12 kHz).
+pub const RING: usize = 18_000;
+
+/// Buffers that live in PSRAM (main.rs places them): core 0's stack is
+/// what .bss leaves over.
+pub struct AudioMem {
+    pub ring: [i16; RING],
+    pub rx: [u8; 4096],
+    pub tx: [u8; 512],
+    pub frame: [u8; 2048],
+    pub pcm: [u8; 4096],
+}
+
+// ---------------------------------------------------------------- ring
+// One writer (the network task), one reader (the I2S task), both on core 0.
+static BUF: AtomicPtr<i16> = AtomicPtr::new(core::ptr::null_mut());
+static WR: AtomicUsize = AtomicUsize::new(0);
+static RD: AtomicUsize = AtomicUsize::new(0);
+/// The stream's sample rate (from the frame header).
+static RATE: AtomicU32 = AtomicU32::new(12_000);
+/// A session is streaming.
+static LIVE: AtomicBool = AtomicBool::new(false);
+
+fn level() -> usize {
+    WR.load(Ordering::Acquire).wrapping_sub(RD.load(Ordering::Acquire))
+}
+
+fn push(s: i16) {
+    let p = BUF.load(Ordering::Relaxed);
+    let w = WR.load(Ordering::Relaxed);
+    if p.is_null() || w.wrapping_sub(RD.load(Ordering::Acquire)) >= RING {
+        return; // full: drop (the reader trims backlogs anyway)
+    }
+    unsafe { p.add(w % RING).write(s) };
+    WR.store(w.wrapping_add(1), Ordering::Release);
+}
+
+fn pop() -> Option<i16> {
+    let p = BUF.load(Ordering::Relaxed);
+    let r = RD.load(Ordering::Relaxed);
+    if p.is_null() || WR.load(Ordering::Acquire) == r {
+        return None;
+    }
+    let s = unsafe { p.add(r % RING).read() };
+    RD.store(r.wrapping_add(1), Ordering::Release);
+    Some(s)
+}
+
+fn flush() {
+    RD.store(WR.load(Ordering::Acquire), Ordering::Release);
+}
+
+// ---------------------------------------------------------------- output
+
+/// The page's mode table (v2 `MODES`); `iq` has no audio here.
+const MODE_NAMES: [&str; 8] = ["lsb", "usb", "am", "sam", "nfm", "fm", "cwl", "cwu"];
+
+/// Play the ring on the DAC, forever.
+pub async fn play(
+    i2s0: I2S0<'static>,
+    dma: DMA_CH1<'static>,
+    bck: GPIO3<'static>,
+    ws: GPIO45<'static>,
+    dout: GPIO42<'static>,
+    mute: GPIO46<'static>,
+) -> ! {
+    let mut mute = Output::new(mute, Level::Low, OutputConfig::default());
+    let cfg = TdmConfig::new_tdm_philips()
+        .with_sample_rate(Rate::from_hz(OUT_RATE))
+        .with_data_format(DataFormat::Data32Channel32)
+        .with_channels(Channels::STEREO);
+    let i2s = match I2s::new(i2s0, dma, cfg) {
+        Ok(i) => i.into_async(),
+        Err(e) => {
+            log::warn!("audio: I2S: {e:?}");
+            loop {
+                Timer::after(Duration::from_secs(3600)).await;
+            }
+        }
+    };
+    let mut tx = i2s.i2s_tx.with_bclk(bck).with_ws(ws).with_dout(dout).build();
+    // 8 x 1536 B = 384 stereo frames = 32 ms queued in the DMA (internal RAM).
+    let mut buf = dma_tx_stream_buffer!(12288, 1536);
+    let mut o = Out::default();
+    loop {
+        let mut tr = match tx.write(buf) {
+            Ok(t) => t,
+            Err((e, t, b)) => {
+                log::warn!("audio: DMA start: {e:?}");
+                tx = t;
+                buf = b;
+                Timer::after(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        loop {
+            // Keep the DMA fed, silence when there is nothing to play.
+            loop {
+                if tr.available_bytes() < 8 {
+                    break;
+                }
+                tr.push_with(|b| {
+                    let n = b.len() / 8 * 8;
+                    o.fill(&mut b[..n]);
+                    n
+                });
+            }
+            mute.set_level(if o.audible { Level::High } else { Level::Low });
+            if tr.wait_for_available_async().await.is_err() {
+                // We were late and the DMA ran dry: start it again.
+                log::warn!("audio: DMA underrun, restarting");
+                break;
+            }
+        }
+        let (t, b) = tr.stop();
+        tx = t;
+        buf = b;
+    }
+}
+
+/// Resampler, jitter buffer and volume.
+struct Out {
+    /// Fraction between `prev` and `cur`, Q16.
+    phase: u32,
+    prev: i32,
+    cur: i32,
+    buffering: bool,
+    /// Gain Q15, ramped towards the page's volume.
+    gain: i32,
+    audible: bool,
+    underruns: u32,
+    at: Instant,
+}
+
+impl Default for Out {
+    fn default() -> Self {
+        Self { phase: 0, prev: 0, cur: 0, buffering: true, gain: 0, audible: false, underruns: 0, at: Instant::now() }
+    }
+}
+
+impl Out {
+    fn fill(&mut self, b: &mut [u8]) {
+        let rate = RATE.load(Ordering::Relaxed).clamp(8_000, 48_000);
+        let ms = |m: u32| (rate * m / 1000) as usize;
+        let live = LIVE.load(Ordering::Relaxed);
+        let (target, ahead, jump) = (ms(300), ms(500), ms(900));
+
+        if !live {
+            self.buffering = true;
+        }
+        let lvl = level();
+        if self.buffering && live && lvl >= target {
+            self.buffering = false;
+        }
+        if !self.buffering && lvl > jump {
+            // A long stall delivered a burst: back to the target at once.
+            for _ in 0..lvl - target {
+                let _ = pop();
+            }
+        }
+        let mut step = (rate as u64 * 65536 / OUT_RATE as u64) as u32;
+        if !self.buffering && lvl > ahead {
+            step += step / 100; // a little behind: play 1 % faster
+        }
+
+        let st = uber::state();
+        let want = if st.muted || !live { 0 } else { (st.volume.min(100) as i32).pow(2) * 32768 / 10_000 };
+        self.audible = live && !self.buffering;
+
+        for f in b.chunks_exact_mut(8) {
+            let mut s = 0i32;
+            if !self.buffering {
+                self.phase += step;
+                while self.phase >= 65536 {
+                    self.phase -= 65536;
+                    self.prev = self.cur;
+                    match pop() {
+                        Some(v) => self.cur = v as i32,
+                        None => {
+                            self.buffering = true;
+                            self.underruns += 1;
+                            self.cur = 0;
+                            break;
+                        }
+                    }
+                }
+                s = self.prev + (((self.cur - self.prev) * (self.phase as i32 >> 1)) >> 15);
+            }
+            self.gain += (want - self.gain) >> 9;
+            let v = ((s * self.gain) >> 15).clamp(-32768, 32767) << 16;
+            let le = v.to_le_bytes();
+            f[..4].copy_from_slice(&le);
+            f[4..].copy_from_slice(&le);
+        }
+
+        if self.at.elapsed() >= Duration::from_secs(10) {
+            self.at = Instant::now();
+            if live || self.underruns > 0 {
+                log::info!("audio: buffer {} ms, {} underruns in 10 s", lvl as u32 * 1000 / rate, self.underruns);
+            }
+            self.underruns = 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- network
+
+#[derive(Debug)]
+enum End {
+    Closed,
+    Refused,
+    Silent,
+    #[allow(dead_code)]
+    Connect(embassy_net::tcp::ConnectError),
+    PageGone,
+    #[allow(dead_code)]
+    Tcp(embassy_net::tcp::Error),
+}
+
+impl From<embassy_net::tcp::Error> for End {
+    fn from(e: embassy_net::tcp::Error) -> Self {
+        End::Tcp(e)
+    }
+}
+
+impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
+    fn from(e: embedded_io_async::ReadExactError<embassy_net::tcp::Error>) -> Self {
+        match e {
+            embedded_io_async::ReadExactError::UnexpectedEof => End::Closed,
+            embedded_io_async::ReadExactError::Other(e) => End::Tcp(e),
+        }
+    }
+}
+
+/// What the audio session should be tuned to: (Hz, mode, low, high).
+type Tune = (u32, &'static str, i32, i32);
+
+fn wanted() -> Option<Tune> {
+    let s = uber::state();
+    if !s.connected || !s.valid || s.freq == 0 {
+        return None;
+    }
+    let mode = *MODE_NAMES.get(s.mode as usize)?;
+    Some((s.freq, mode, s.bw_lo, s.bw_hi))
+}
+
+fn new_session_id() -> String<36> {
+    let rng = esp_hal::rng::Rng::new();
+    let mut b = [0u8; 16];
+    for c in b.chunks_mut(4) {
+        c.copy_from_slice(&rng.random().to_le_bytes());
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let mut s = String::new();
+    for (i, x) in b.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            let _ = s.push('-');
+        }
+        let _ = write!(s, "{x:02x}");
+    }
+    s
+}
+
+/// Keep an audio session going while the UberSDR page is connected.
+pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
+    BUF.store(mem.ring.as_mut_ptr(), Ordering::Release);
+    let AudioMem { rx, tx, frame, pcm, .. } = mem;
+    let ip = Ipv4Address::new(SERVER.0[0], SERVER.0[1], SERVER.0[2], SERVER.0[3]);
+    let mut dec = ruzstd::decoding::FrameDecoder::new();
+    let mut pause = 2u64;
+    loop {
+        while wanted().is_none() {
+            Timer::after(Duration::from_millis(300)).await;
+        }
+        stack.wait_config_up().await;
+        let sid = new_session_id();
+        let r = async {
+            register(stack, ip, &sid, rx, tx).await?;
+            let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
+            sock.set_timeout(Some(Duration::from_secs(10)));
+            sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), SERVER.1)).await.map_err(End::Connect)?;
+            let r = session(&mut sock, ip, &sid, &mut dec, frame, pcm).await;
+            sock.abort();
+            r
+        }
+        .await;
+        LIVE.store(false, Ordering::Relaxed);
+        match r {
+            Err(End::PageGone) => {
+                log::info!("audio: page gone, session closed");
+                pause = 2;
+            }
+            r => {
+                log::warn!("audio: session ended: {r:?}");
+                Timer::after(Duration::from_secs(pause)).await;
+                pause = (pause * 2).min(30);
+            }
+        }
+    }
+}
+
+/// `POST /connection`: registers the session id; the server says if we may listen.
+async fn register(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u8], tx: &mut [u8]) -> Result<(), End> {
+    let mut sock = TcpSocket::new(stack, rx, tx);
+    sock.set_timeout(Some(Duration::from_secs(10)));
+    sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), SERVER.1)).await.map_err(|_| End::Closed)?;
+    let mut body: String<80> = String::new();
+    let _ = write!(body, "{{\"user_session_id\":\"{sid}\"}}");
+    let mut req: String<256> = String::new();
+    let _ = write!(
+        req,
+        "POST /connection HTTP/1.1\r\nHost: {ip}:{}\r\nUser-Agent: {UA}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        SERVER.1,
+        body.len()
+    );
+    sock.write_all(req.as_bytes()).await?;
+    let mut got = [0u8; 768];
+    let mut n = 0;
+    while n < got.len() {
+        match sock.read(&mut got[n..]).await {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    sock.close();
+    let text = core::str::from_utf8(&got[..n]).unwrap_or("");
+    if text.starts_with("HTTP/1.1 200") && text.contains("\"allowed\":true") {
+        Ok(())
+    } else {
+        log::warn!("audio: /connection: {}", text.get(..120.min(text.len())).unwrap_or("?"));
+        Err(End::Refused)
+    }
+}
+
+async fn session(
+    sock: &mut TcpSocket<'_>,
+    ip: Ipv4Address,
+    sid: &str,
+    dec: &mut ruzstd::decoding::FrameDecoder,
+    frame: &mut [u8],
+    pcm: &mut [u8],
+) -> Result<(), End> {
+    let Some(mut tuned) = wanted() else { return Err(End::PageGone) };
+    let mut req: String<400> = String::new();
+    let _ = write!(
+        req,
+        "GET /ws?frequency={}&mode={}&bandwidthLow={}&bandwidthHigh={}&user_session_id={sid}&format=pcm-zstd&version=3 HTTP/1.1\r\n\
+         Host: {ip}:{}\r\nUser-Agent: {UA}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLXZ1MmNwbA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        tuned.0, tuned.1, tuned.2, tuned.3, SERVER.1
+    );
+    sock.write_all(req.as_bytes()).await?;
+    let mut head: heapless::Vec<u8, 512> = heapless::Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        sock.read_exact(&mut b).await?;
+        if head.push(b[0]).is_err() {
+            return Err(End::Refused);
+        }
+    }
+    if !head.starts_with(b"HTTP/1.1 101") {
+        log::warn!("audio: upgrade refused: {:?}", core::str::from_utf8(&head).unwrap_or("?"));
+        return Err(End::Refused);
+    }
+    log::info!("audio: streaming {} Hz {}", tuned.0, tuned.1);
+    flush();
+    LIVE.store(true, Ordering::Relaxed);
+
+    let started = Instant::now();
+    let mut last_audio = Instant::now();
+    let mut last_tune = Instant::now();
+    let mut last_ping = Instant::now();
+    let (mut frames, mut bad, mut stat_at) = (0u32, 0u32, Instant::now());
+    loop {
+        let mut first = [0u8; 1];
+        match select(sock.read(&mut first), Timer::after(Duration::from_millis(100))).await {
+            Either::First(r) => {
+                if r? == 0 {
+                    log::warn!("audio: server closed the socket after {} ms, {frames} frames", started.elapsed().as_millis());
+                    return Err(End::Closed);
+                }
+                let mut h = [0u8; 1];
+                sock.read_exact(&mut h).await?;
+                let opcode = first[0] & 0x0f;
+                let mut len = (h[0] & 0x7f) as usize;
+                if len == 126 {
+                    let mut l = [0u8; 2];
+                    sock.read_exact(&mut l).await?;
+                    len = u16::from_be_bytes(l) as usize;
+                } else if len == 127 {
+                    let mut l = [0u8; 8];
+                    sock.read_exact(&mut l).await?;
+                    len = u64::from_be_bytes(l) as usize;
+                }
+                // Read it all; keep what fits.
+                let keep = len.min(frame.len());
+                sock.read_exact(&mut frame[..keep]).await?;
+                let mut left = len - keep;
+                while left > 0 {
+                    let mut skip = [0u8; 64];
+                    let n = left.min(skip.len());
+                    sock.read_exact(&mut skip[..n]).await?;
+                    left -= n;
+                }
+                match opcode {
+                    0x2 if keep == len => {
+                        if on_audio(dec, &frame[..len], pcm) {
+                            frames += 1;
+                            last_audio = Instant::now();
+                        } else {
+                            bad += 1;
+                        }
+                    }
+                    0x8 => {
+                        log::warn!(
+                            "audio: close frame after {} ms, {frames} frames: {:?}",
+                            started.elapsed().as_millis(),
+                            core::str::from_utf8(&frame[2.min(keep)..keep]).unwrap_or("?")
+                        );
+                        return Err(End::Closed);
+                    }
+                    // Status and pong messages are routine; errors are worth a line.
+                    0x1 if frame[..keep].windows(ERR.len()).any(|w| w == ERR) => {
+                        log::warn!("audio: {:?}", core::str::from_utf8(&frame[..keep.min(160)]).unwrap_or("?"))
+                    }
+                    0x9 => send(sock, 0xA, &frame[..keep.min(125)]).await?,
+                    _ => {}
+                }
+            }
+            Either::Second(()) => {}
+        }
+
+        let Some(want) = wanted() else {
+            let _ = send(sock, 0x8, &[]).await;
+            return Err(End::PageGone);
+        };
+        if want != tuned && last_tune.elapsed() >= Duration::from_millis(100) {
+            let mut m: String<160> = String::new();
+            let _ = write!(
+                m,
+                "{{\"type\":\"tune\",\"frequency\":{},\"mode\":\"{}\",\"bandwidthLow\":{},\"bandwidthHigh\":{}}}",
+                want.0, want.1, want.2, want.3
+            );
+            send(sock, 0x1, m.as_bytes()).await?;
+            tuned = want;
+            last_tune = Instant::now();
+        }
+        if last_ping.elapsed() >= Duration::from_secs(20) {
+            send(sock, 0x1, b"{\"type\":\"ping\"}").await?;
+            last_ping = Instant::now();
+        }
+        if last_audio.elapsed() >= Duration::from_secs(3) {
+            return Err(End::Silent);
+        }
+        if stat_at.elapsed() >= Duration::from_secs(10) {
+            if bad > 0 {
+                log::warn!("audio: {frames} frames, {bad} bad in 10 s");
+            }
+            frames = 0;
+            bad = 0;
+            stat_at = Instant::now();
+        }
+    }
+}
+
+/// Decode one frame into the ring. False if it wasn't audio we understand.
+fn on_audio(dec: &mut ruzstd::decoding::FrameDecoder, z: &[u8], pcm: &mut [u8]) -> bool {
+    let n = match dec.decode_all(z, pcm) {
+        Ok(n) => n,
+        Err(_) => return false,
+    };
+    let p = &pcm[..n];
+    if p.len() < 13 {
+        return false;
+    }
+    let (hl, ch) = match u16::from_le_bytes([p[0], p[1]]) {
+        20547 => {
+            let hl = if p[2] >= 2 { 37 } else { 29 };
+            if p.len() < hl {
+                return false;
+            }
+            let rate = u32::from_le_bytes([p[20], p[21], p[22], p[23]]);
+            if rate != 0 {
+                RATE.store(rate, Ordering::Relaxed);
+            }
+            (hl, p[24].max(1) as usize)
+        }
+        20557 => (13, 1),
+        _ => return false,
+    };
+    for s in p[hl..].chunks_exact(2 * ch) {
+        push(i16::from_be_bytes([s[0], s[1]]));
+    }
+    true
+}
+
+/// Send one masked frame (clients must mask; payloads here are short).
+async fn send(sock: &mut TcpSocket<'_>, opcode: u8, data: &[u8]) -> Result<(), End> {
+    let mask = (Instant::now().as_ticks() as u32).wrapping_mul(2_654_435_761).to_le_bytes();
+    let mut out: heapless::Vec<u8, 200> = heapless::Vec::new();
+    let n = data.len().min(125);
+    let _ = out.push(0x80 | opcode);
+    let _ = out.push(0x80 | n as u8);
+    let _ = out.extend_from_slice(&mask);
+    for (i, b) in data[..n].iter().enumerate() {
+        let _ = out.push(b ^ mask[i % 4]);
+    }
+    sock.write_all(&out).await?;
+    Ok(())
+}
