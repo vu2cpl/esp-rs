@@ -64,7 +64,8 @@ pub async fn http_task(stack: Stack<'static>, captive: bool) -> ! {
 
 async fn handle(sock: &mut TcpSocket<'_>, captive: bool) -> Result<(), embassy_net::tcp::Error> {
     // Read the request: headers, then Content-Length bytes of body.
-    let mut buf = [0u8; 1536];
+    // Room for Safari's headers plus the HA token and entity list.
+    let mut buf = [0u8; 3072];
     let mut n = 0;
     let mut body_at = None;
     loop {
@@ -154,7 +155,7 @@ fn content_length(head: &str) -> usize {
 }
 
 /// HTML-escape into `out`.
-fn esc(out: &mut String<4096>, v: &str) {
+fn esc<const N: usize>(out: &mut String<N>, v: &str) {
     for c in v.chars() {
         let ok = match c {
             '&' => out.push_str("&amp;").is_ok(),
@@ -169,8 +170,8 @@ fn esc(out: &mut String<4096>, v: &str) {
     }
 }
 
-fn form(st: &Settings) -> String<4096> {
-    let mut p: String<4096> = String::new();
+fn form(st: &Settings) -> String<FORM_MAX> {
+    let mut p: String<FORM_MAX> = String::new();
     let _ = p.push_str(FORM_HEAD);
     let _ = p.push_str("<label>Wi-Fi network<input name=ssid value=\"");
     esc(&mut p, &st.ssid);
@@ -205,11 +206,27 @@ fn form(st: &Settings) -> String<4096> {
         if st.haptic { " checked" } else { "" },
         if st.led_ring { " checked" } else { "" }
     );
+    // Home Assistant: the HA page on the dial.
+    let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
+    esc(&mut p, &st.ha_host);
+    let _ = write!(p, "\" placeholder=\"<ha-host>\"></label><label>HA port<input name=ha_port inputmode=numeric value=\"{}\"></label>", st.ha_port);
+    let _ = p.push_str("<label>Long-lived access token <small>(HA: your profile, Security tab, Long-lived access tokens, Create token)</small><input name=ha_token type=password autocomplete=off placeholder=\"");
+    let _ = p.push_str(if st.ha_token.is_empty() { "" } else { "(unchanged)" });
+    let _ = write!(p, "\"></label><label>Entities <small>(one per line, up to {}: <code>switch.monitor</code> or <code>switch.monitor=Monitor</code> for a short name)</small><textarea name=ha_entities rows=8 spellcheck=false autocapitalize=off placeholder=\"switch.monitor=Monitor&#10;script.antenna_toggle=Antenna&#10;light.foyer_light\">", settings::HA_MAX);
+    for (i, item) in st.ha_entities.split(',').filter(|e| !e.is_empty()).enumerate() {
+        if i > 0 {
+            let _ = p.push('\n');
+        }
+        esc(&mut p, item);
+    }
+    let _ = p.push_str("</textarea></label></fieldset>");
     let _ = p.push_str(FORM_TAIL);
     p
 }
 
-const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
+const FORM_MAX: usize = 6144;
+
+const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]),textarea{display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}textarea{font:14px ui-monospace,Menlo,monospace}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
 const FORM_TAIL: &str = "<button type=submit>Save and restart</button></form></body></html>";
 const SAVED: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><body style=\"font:16px system-ui;background:#0d1117;color:#e6edf3;padding:16px\"><h1>Saved</h1><p>The dial is restarting and will join your Wi-Fi. Its address shows on its screen.</p>";
 const SAVE_FAILED: &str = "<!doctype html><meta charset=utf-8><body style=\"font:16px system-ui;padding:16px\"><h1>Could not save</h1><p>Writing the settings to flash failed. Check the serial log.</p>";

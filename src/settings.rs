@@ -12,7 +12,8 @@ use heapless::String;
 /// Must match the `dialcfg` offset in partitions.csv.
 pub const SETTINGS_OFFSET: u32 = 0x80_0000;
 const MAGIC: &str = "KD1\n";
-const MAX: usize = 1024;
+/// Room for the Wi-Fi password, the HA token (~190 chars) and the entity list.
+const MAX: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
@@ -39,6 +40,14 @@ pub struct Settings {
     pub tci_port: u16,
     pub haptic: bool,
     pub led_ring: bool,
+    /// Home Assistant (the HA page). Empty host = page off.
+    pub ha_host: String<40>,
+    pub ha_port: u16,
+    /// Long-lived access token (HA profile -> Security). Never shown back on
+    /// the settings page.
+    pub ha_token: String<256>,
+    /// Comma-separated `entity_id` or `entity_id=Label`, up to [`HA_MAX`].
+    pub ha_entities: String<640>,
     /// Set by a 5 s hold on the screen: the next boot starts the setup
     /// hotspot (and clears this flag), keeping everything else.
     pub force_setup: bool,
@@ -56,6 +65,10 @@ impl Default for Settings {
             tci_port: 50001,
             haptic: true,
             led_ring: true,
+            ha_host: String::new(),
+            ha_port: 8123,
+            ha_token: String::new(),
+            ha_entities: String::new(),
             force_setup: false,
         }
     }
@@ -91,6 +104,10 @@ impl Settings {
                 "tci_port" => st.tci_port = v.parse().unwrap_or(50001),
                 "haptic" => st.haptic = v != "0",
                 "led_ring" => st.led_ring = v != "0",
+                "ha_host" => st.ha_host = s(v),
+                "ha_port" => st.ha_port = v.parse().unwrap_or(8123),
+                "ha_token" => st.ha_token = s(v),
+                "ha_entities" => st.ha_entities = s(v),
                 "force_setup" => st.force_setup = v == "1",
                 _ => {}
             }
@@ -103,7 +120,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nforce_setup={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nha_entities={}\nforce_setup={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -113,6 +130,10 @@ impl Settings {
             self.tci_port,
             self.haptic as u8,
             self.led_ring as u8,
+            self.ha_host,
+            self.ha_port,
+            self.ha_token,
+            self.ha_entities,
             self.force_setup as u8,
         );
         out
@@ -188,6 +209,11 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "flex_host" => st.flex_host = url_decode(v),
             "tci_host" => st.tci_host = url_decode(v),
             "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
+            "ha_host" => st.ha_host = url_decode(v),
+            "ha_port" => st.ha_port = url_decode::<8>(v).parse().unwrap_or(8123),
+            // Like the Wi-Fi password: empty keeps the stored token.
+            "ha_token" if !v.is_empty() => st.ha_token = url_decode(v),
+            "ha_entities" => st.ha_entities = clean_entities(&url_decode::<1024>(&lines_to_commas(v))),
             _ => {}
         }
     }
@@ -196,6 +222,61 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
     st.haptic = kv_form(body, "haptic");
     st.led_ring = kv_form(body, "led_ring");
     st
+}
+
+/// Most entities the HA page lists (one LED each on the 13-LED ring).
+pub const HA_MAX: usize = 12;
+
+/// The textarea sends one entity per line: turn the encoded line breaks into
+/// commas before decoding (the decoder drops newlines).
+fn lines_to_commas(v: &str) -> String<2048> {
+    let mut out: String<2048> = String::new();
+    let mut rest = v;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("%0D%0A").or_else(|| rest.strip_prefix("%0A")).or_else(|| rest.strip_prefix("%0D")) {
+            let _ = out.push_str("%2C");
+            rest = r;
+        } else {
+            let mut cs = rest.chars();
+            if let Some(c) = cs.next() {
+                let _ = out.push(c);
+            }
+            rest = cs.as_str();
+        }
+    }
+    out
+}
+
+/// Keep only well-formed `domain.object_id[=Label]` items, at most HA_MAX.
+pub fn clean_entities(v: &str) -> String<640> {
+    let mut out: String<640> = String::new();
+    let mut n = 0;
+    for item in v.split(',') {
+        let item = item.trim();
+        let (id, label) = match item.split_once('=') {
+            Some((i, l)) => (i.trim(), l.trim()),
+            None => (item, ""),
+        };
+        let id_ok = id.len() <= 64
+            && id.split_once('.').is_some_and(|(d, o)| !d.is_empty() && !o.is_empty())
+            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.');
+        if !id_ok || n == HA_MAX {
+            continue;
+        }
+        let mut one: String<100> = String::new();
+        let _ = one.push_str(id);
+        if !label.is_empty() {
+            let _ = one.push('=');
+            for c in label.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).take(24) {
+                let _ = one.push(c);
+            }
+        }
+        if (!out.is_empty() && out.push(',').is_err()) || out.push_str(&one).is_err() {
+            break;
+        }
+        n += 1;
+    }
+    out
 }
 
 fn kv_form(body: &str, key: &str) -> bool {

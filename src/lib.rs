@@ -2,6 +2,7 @@
 
 pub mod battery;
 pub mod display;
+pub mod ha;
 pub mod hw;
 pub mod portal;
 pub mod radio;

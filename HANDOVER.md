@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-24 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page built, not yet flashed (2026-11-25)
 
 ---
 
@@ -104,6 +104,24 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `read-flash` leaves it in the bootloader (page unreachable) until
   `espflash reset`. Don't poke it over USB while Manoj is testing.
 
+- **HA page (2026-11-25, built, not flashed):** fifth page-bar button
+  **HA**. The bar is now five 48 px buttons, pitch 52, x 52..308 (was four
+  60 px buttons), the same on every page. `src/ha.rs` polls
+  `GET /api/states/<id>` per entity (works with a non-admin token;
+  `/api/template` needs admin) every 3 s while the page is shown, 30 s
+  otherwise, and calls `POST /api/services/<domain>/toggle|turn_on|press`
+  on a tap in y 100..255. Toggle shows the new state at once, then reads
+  it back after 400 ms. Settings: `ha_host`, `ha_port` (8123), `ha_token`
+  (blank on the form keeps the stored one), `ha_entities` (comma-separated
+  `id[=Label]`, max 12, cleaned on save). Settings text grew to 2 KB, the
+  form to 6 KB, the HTTP request buffer to 3 KB. JSON / entity-list / HTTP
+  framing helpers were tested on the Mac against real HA responses
+  (switch.monitor, script.antenna_toggle, a Hue group, a MiB sensor).
+  HA is `<ha-host>:8123` (another VLAN); the Mac on Trusted reaches it, so
+  the dial on Trusted should too. On the HA page the scale, pills and
+  frequency give way to the entity list; the page bar, link line and
+  battery/IP line stay put.
+
 ## Bring-up checklist (do in order, on hardware)
 
 1. Flash with `./flash.sh` (BOOT-button download mode the first time).
@@ -124,6 +142,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 8. Knob direction: GPIO1 = clockwise per sources. Swap if reversed.
 9. Haptic tick and LED ring (GPIO0, 13 LEDs, GRB).
 10. TCI link against AetherSDR with its TCI server enabled.
+11. HA page: with the address, token and a few entities saved, the title
+    reads "Home Assistant" (not "token refused" / "not reachable"), names
+    and states fill in, the knob scrolls, a tap toggles the real device
+    and the ring follows. Check the five page-bar buttons are easy to hit.
 
 ## Decisions
 
@@ -159,7 +181,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
+7. HA page: flash and run checklist item 11. Ideas: knob sets light
+   brightness after a long press; HA WebSocket push instead of polling.
+8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 
 ## Conventions (see ~/.claude/CLAUDE.md)

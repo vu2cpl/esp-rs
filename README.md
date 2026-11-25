@@ -7,18 +7,24 @@ Embassy, `no_std`).
 
 > **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
 > tuning and the LED ring work. Touch pages and the TCI link are not yet
-> confirmed.
+> confirmed. The **HA page** (2026-11-25) builds and its parsing is checked
+> against the shack's HA, but it is not yet flashed.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
 
 - **Knob** tunes the active slice. Spin faster for bigger steps.
-- **Touch page bar** (TUNE · VOL · BAND · MODE) picks what the knob does:
+- **Touch page bar** (TUNE · VOL · BAND · MODE · HA) picks what the knob does:
   - **TUNE:** frequency. Tap the frequency to change the step (10 Hz, 100 Hz,
     1 kHz, 10 kHz).
   - **VOL:** slice AF level.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
+  - **HA:** up to 12 Home Assistant entities you choose. The knob scrolls
+    through them. Tap the middle of the screen to toggle a light or switch,
+    run a script or scene, or press a button. Sensors show their value. The
+    LED ring has one LED per entity: amber when on, and the selected one
+    brighter.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -52,7 +58,14 @@ Pick one on the settings page.
    `<iot-wifi>`, which is firewalled away from the radio), choose the link, fill
    in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the
    AetherSDR computer's IP, and click **Save and restart**.
-4. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
+4. **Home Assistant (optional):** in HA, click your name (bottom left), open
+   the **Security** tab, and under **Long-lived access tokens** click
+   **Create token**. On the dial's settings page, fill in **HA address**
+   (`<ha-host>`), paste the token, and list the entities one per line
+   (`switch.monitor` or `switch.monitor=Monitor` for a short name). A
+   dedicated non-admin HA user for the dial is enough: the dial reads
+   `/api/states/<id>` and calls services only.
+5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
 
@@ -98,6 +111,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
+| `src/ha.rs` | Home Assistant REST link for the HA page |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
 | `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |

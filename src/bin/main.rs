@@ -41,7 +41,7 @@ use esp_radio::wifi::{
 use esp_storage::FlashStorage;
 use knob_dial::{
     display::{DMA_CHUNK, FB_BYTES, Frame, Panel},
-    battery, hw, portal, radio,
+    battery, ha, hw, portal, radio,
     settings::{Backend, Settings},
     shared, ui,
 };
@@ -149,7 +149,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut controller = WifiController::new(peripherals.WIFI, Default::default()).expect("wifi init");
     let rng = esp_hal::rng::Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    let resources = mk_static!(StackResources<12>, StackResources::new());
+    let resources = mk_static!(StackResources<14>, StackResources::new());
 
     if setup {
         info!("setup mode: AP {}", portal::AP_SSID);
@@ -196,6 +196,7 @@ async fn main(spawner: Spawner) -> ! {
         Backend::Flex => spawner.spawn(flex_task(stack, st.clone()).unwrap()),
         Backend::Tci => spawner.spawn(tci_task(stack, st.clone()).unwrap()),
     }
+    spawner.spawn(ha_task(stack, st.clone()).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -329,6 +330,11 @@ async fn flex_task(stack: Stack<'static>, st: Settings) {
 #[embassy_executor::task]
 async fn tci_task(stack: Stack<'static>, st: Settings) {
     radio::tci::run(stack, st).await
+}
+
+#[embassy_executor::task]
+async fn ha_task(stack: Stack<'static>, st: Settings) {
+    ha::run(stack, st).await
 }
 
 #[embassy_executor::task]

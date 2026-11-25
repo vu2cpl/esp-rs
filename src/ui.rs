@@ -3,8 +3,12 @@
 //! Layout (360x360 round, design "A" with the "B" colours): a VFO scale of
 //! ticks round the top of the rim that glides as you tune, band and mode
 //! pills, the big frequency, the page's own control, then a fixed page bar
-//! (TUNE VOL BAND MODE) and the link status. The page bar never moves or
+//! (TUNE VOL BAND MODE HA) and the link status. The page bar never moves or
 //! resizes between pages (shack UI rule).
+//!
+//! The HA page swaps the scale, pills and frequency for a list of Home
+//! Assistant entities (knob scrolls, tap toggles); the page bar and the
+//! status lines below it stay where they are.
 //!
 //! Animation: the scale follows `disp_hz`, which eases towards the radio's
 //! frequency each frame, so a detent slides the scale and a band change spins
@@ -29,6 +33,7 @@ use u8g2_fonts::{
 
 use crate::{
     display::{Frame, Panel},
+    ha::{self, HaLink, Kind},
     hw::{self, Buzz, EVENTS, Event, RING, RING_LEDS},
     portal,
     radio::{self, BANDS, CMDS, Cmd, Link, Mode, band_of},
@@ -67,17 +72,24 @@ enum Page {
     Volume,
     Band,
     Mode,
+    Ha,
 }
 
-const PAGES: [(Page, &str); 4] = [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Band, "BAND"), (Page::Mode, "MODE")];
+const PAGES: [(Page, &str); 5] =
+    [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
 const STEPS: [u32; 4] = [10, 100, 1_000, 10_000];
 
 // Page bar geometry: fixed for every page.
 const BAR_Y: i32 = 268;
 const BAR_H: u32 = 32;
-const BTN_W: u32 = 60;
+// Five 48 px buttons, 4 px apart, centred: x 52..308 (the round screen is
+// 268 px wide at the bar's bottom edge).
+const BTN_W: u32 = 48;
 const BTN_X0: i32 = 52;
-const BTN_PITCH: i32 = 64;
+const BTN_PITCH: i32 = 52;
+// HA page: a tap in this band acts on the selected entity.
+const HA_Y0: i32 = 100;
+const HA_Y1: i32 = 255;
 // Frequency touch target (tap = next step size).
 const FREQ_Y0: i32 = 110;
 const FREQ_Y1: i32 = 205;
@@ -99,11 +111,13 @@ pub struct Ui {
     last_detent: Instant,
     /// Frequency the scale shows, x16 for sub-Hz easing. Glides to the radio's.
     disp_x16: i64,
+    /// Selected entity on the HA page.
+    ha_sel: usize,
 }
 
 impl Ui {
     pub fn new(led_ring: bool) -> Self {
-        Self { page: Page::Tune, step_idx: 1, led_ring, last_detent: Instant::from_ticks(0), disp_x16: 0 }
+        Self { page: Page::Tune, step_idx: 1, led_ring, last_detent: Instant::from_ticks(0), disp_x16: 0, ha_sel: 0 }
     }
 
     pub async fn run(mut self, mut panel: Panel, mut fb: Frame) -> ! {
@@ -142,7 +156,7 @@ impl Ui {
             // Tuning only changes the top of the screen: redraw and send just
             // that unless something below it changed (or the dot pulses).
             let key = self.bottom_key();
-            let full = key != bottom_key || connecting;
+            let full = key != bottom_key || connecting || self.page == Page::Ha;
             bottom_key = key;
             let a = Instant::now();
             self.draw(&mut fb, !full);
@@ -187,6 +201,15 @@ impl Ui {
         mix(&[page, self.step_idx as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
+        if self.page == Page::Ha {
+            let h = ha::snapshot();
+            mix(&[self.ha_sel as u8, h.link as u8]);
+            for e in &h.entities {
+                mix(e.name.as_bytes());
+                mix(e.state.as_bytes());
+                mix(e.unit.as_bytes());
+            }
+        }
         h
     }
 
@@ -287,6 +310,12 @@ impl Ui {
                 radio::update(|s| s.mode = Some(m));
                 let _ = CMDS.try_send(Cmd::Mode(m));
             }
+            Page::Ha => {
+                let n = ha::snapshot().entities.len() as i32;
+                if n > 0 {
+                    self.ha_sel = (self.ha_sel as i32 + dir).rem_euclid(n) as usize;
+                }
+            }
         }
     }
 
@@ -298,6 +327,19 @@ impl Ui {
                     self.page = *p;
                 }
             }
+            ha::VISIBLE.store(self.page == Page::Ha, core::sync::atomic::Ordering::Relaxed);
+            if self.page == Page::Ha {
+                // Read HA now rather than at the end of the slow poll.
+                ha::WAKE.signal(());
+            }
+        } else if self.page == Page::Ha && (HA_Y0..HA_Y1).contains(&y) {
+            let h = ha::snapshot();
+            if let Some(e) = h.entities.get(self.ha_sel)
+                && e.kind != Kind::ReadOnly
+                && h.link == HaLink::Up
+            {
+                let _ = ha::CMDS.try_send(self.ha_sel as u8);
+            }
         } else if (FREQ_Y0..FREQ_Y1).contains(&y) && self.page == Page::Tune {
             self.step_idx = (self.step_idx + 1) % STEPS.len();
         }
@@ -307,10 +349,16 @@ impl Ui {
     /// (scale, pills, frequency), for frames where nothing below changed.
     fn draw(&self, fb: &mut Frame, top_only: bool) {
         let st = radio::snapshot();
-        if top_only {
+        if top_only && self.page != Page::Ha {
             let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, SCALE_ROWS as u32)), BG);
         } else {
             let _ = fb.clear(BG);
+        }
+
+        if self.page == Page::Ha {
+            self.draw_ha(fb);
+            self.draw_bottom(fb, &st);
+            return;
         }
 
         self.draw_scale(fb, &st);
@@ -368,8 +416,13 @@ impl Ui {
                 let cur = st.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m));
                 carousel(fb, cur.map(|i| i as i32), Mode::ALL.len() as i32, |i| Mode::ALL[i as usize].flex_name());
             }
+            Page::Ha => {}
         }
+        self.draw_bottom(fb, &st);
+    }
 
+    /// Page bar, link status and battery/IP line: identical on every page.
+    fn draw_bottom(&self, fb: &mut Frame, st: &radio::RadioState) {
         // Page bar: same slots, same size, on every page.
         for (i, (p, name)) in PAGES.iter().enumerate() {
             let x0 = BTN_X0 + i as i32 * BTN_PITCH;
@@ -421,6 +474,74 @@ impl Ui {
             battery_icon(fb, x, 330, b);
         }
         text_at(fb, &F_TINY, &line, x + icon_w, 338, DIM, HorizontalAlignment::Left);
+    }
+
+    /// The HA page: the selected entity big, its neighbours dim above and
+    /// below, and what a tap will do.
+    fn draw_ha(&self, fb: &mut Frame) {
+        let h = ha::snapshot();
+        let n = h.entities.len();
+        // Title line, or what is wrong with the link.
+        let (title, col): (&str, Rgb565) = match h.link {
+            HaLink::Off => ("Home Assistant", MUTED),
+            HaLink::Connecting => ("HA: connecting", WARN),
+            HaLink::Up => ("Home Assistant", MUTED),
+            HaLink::BadToken => ("HA: token refused", BAD),
+            HaLink::Down => ("HA: not reachable", BAD),
+        };
+        text(fb, &F_SMALL, title, 180, 62, col);
+
+        if h.link == HaLink::Off || n == 0 {
+            let what = if h.link == HaLink::Off { "Set HA address and token" } else { "Add entities" };
+            text(fb, &F_MID, what, 180, 150, FG);
+            text(fb, &F_SMALL, "on the dial's web page:", 180, 180, DIM);
+            let mut url: String<32> = String::new();
+            let _ = write!(url, "http://{}/", shared::ip().as_str());
+            text(fb, &F_MID, &url, 180, 210, ACCENT);
+            return;
+        }
+        let sel = self.ha_sel.min(n - 1);
+        let mut pos: String<8> = String::new();
+        let _ = write!(pos, "{} / {}", sel + 1, n);
+        text(fb, &F_TINY, &pos, 180, 82, DIM);
+
+        if n > 1 {
+            let prev = &h.entities[(sel + n - 1) % n];
+            text(fb, &F_SMALL, &fit(&F_SMALL, &prev.name, 230), 180, 114, DIM);
+        }
+        if n > 2 {
+            let next = &h.entities[(sel + 1) % n];
+            text(fb, &F_SMALL, &fit(&F_SMALL, &next.name, 230), 180, 250, DIM);
+        }
+
+        let e = &h.entities[sel];
+        text(fb, &F_PAGE, &fit(&F_PAGE, &e.name, 280), 180, 156, FG);
+
+        if e.state.is_empty() {
+            text(fb, &F_MID, "...", 180, 206, DIM);
+        } else if e.state == "not found" {
+            text(fb, &F_SMALL, "not in HA: check the id", 180, 204, WARN);
+        } else if e.state == "unavailable" {
+            text(fb, &F_SMALL, "unavailable", 180, 204, WARN);
+        } else {
+            match e.kind {
+                Kind::Toggle => {
+                    let on = e.is_on();
+                    let (bg, fg) = if on { (ACCENT, ACCENT_ON) } else { (BTN, BTN_TXT) };
+                    big_pill(fb, if on { "ON" } else { "OFF" }, bg, fg);
+                }
+                Kind::Run => big_pill(fb, "RUN", BLUE_BG, BLUE),
+                Kind::Press => big_pill(fb, "PRESS", BLUE_BG, BLUE),
+                Kind::ReadOnly => {
+                    let mut v: String<28> = String::new();
+                    let _ = write!(v, "{}", e.state.as_str());
+                    if !e.unit.is_empty() {
+                        let _ = write!(v, " {}", e.unit.as_str());
+                    }
+                    text(fb, &F_MID, &fit(&F_MID, &v, 260), 180, 206, ACCENT);
+                }
+            }
+        }
     }
 
     /// Rim ticks for the frequencies either side of `disp_hz`. The major
@@ -484,7 +605,23 @@ impl Ui {
         // full and the idle track at about 10 %.
         let track = RGB8::new(10, 14, 28);
         let mut leds = [track; RING_LEDS];
-        if st.link != Link::Up {
+        if self.page == Page::Ha {
+            // One LED per entity: lit when on, the selected one brighter.
+            let h = ha::snapshot();
+            if matches!(h.link, HaLink::BadToken | HaLink::Down) {
+                leds = [RGB8::new(60, 0, 0); RING_LEDS];
+            } else {
+                for (i, e) in h.entities.iter().enumerate().take(RING_LEDS) {
+                    let sel = i == self.ha_sel;
+                    leds[i] = match (e.is_on(), sel) {
+                        (true, true) => RGB8::new(255, 170, 40),
+                        (true, false) => RGB8::new(120, 70, 0),
+                        (false, true) => RGB8::new(60, 90, 200),
+                        (false, false) => RGB8::new(20, 24, 40),
+                    };
+                }
+            }
+        } else if st.link != Link::Up {
             leds = [RGB8::new(60, 0, 0); RING_LEDS];
         } else {
             match self.page {
@@ -511,6 +648,7 @@ impl Ui {
                         leds[i % RING_LEDS] = RGB8::new(170, 0, 255);
                     }
                 }
+                Page::Ha => {}
             }
         }
         RING.signal(leds);
@@ -546,6 +684,40 @@ fn pill(fb: &mut Frame, x: i32, y: i32, w: u32, s: &str, bg: Rgb565, fg: Rgb565)
         .into_styled(PrimitiveStyle::with_fill(bg))
         .draw(fb);
     text(fb, &F_PILL, s, x + w as i32 / 2, y + 18, fg);
+}
+
+/// The HA page's state button, centred under the entity name.
+fn big_pill(fb: &mut Frame, s: &str, bg: Rgb565, fg: Rgb565) {
+    let _ = RoundedRectangle::with_equal_corners(Rectangle::new(Point::new(125, 180), Size::new(110, 36)), Size::new(18, 18))
+        .into_styled(PrimitiveStyle::with_fill(bg))
+        .draw(fb);
+    text(fb, &F_PILL, s, 180, 204, fg);
+}
+
+fn width(font: &FontRenderer, s: &str) -> i32 {
+    font.get_rendered_dimensions(s, Point::zero(), VerticalPosition::Baseline)
+        .ok()
+        .and_then(|d| d.bounding_box)
+        .map(|b| b.size.width as i32)
+        .unwrap_or(0)
+}
+
+/// `s` cut down (with "..") until it is at most `max` px wide.
+fn fit(font: &FontRenderer, s: &str, max: i32) -> String<36> {
+    let mut out: String<36> = String::new();
+    let _ = out.push_str(&s[..s.len().min(32)]);
+    if width(font, &out) <= max {
+        return out;
+    }
+    while !out.is_empty() {
+        out.pop();
+        let mut t: String<36> = out.clone();
+        let _ = t.push_str("..");
+        if width(font, &t) <= max {
+            return t;
+        }
+    }
+    out
 }
 
 /// Current item big in the middle, its neighbours dim either side.
