@@ -108,3 +108,45 @@ pub fn mix(a: Rgb565, b: Rgb565, t: u32) -> Rgb565 {
     let f = |x: u8, y: u8| ((x as u32 * (255 - t) + y as u32 * t) / 255) as u8;
     Rgb565::new(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
+
+const fn hex(v: u32) -> Rgb565 {
+    Rgb565::new(((v >> 19) & 0x1f) as u8, ((v >> 10) & 0x3f) as u8, ((v >> 3) & 0x1f) as u8)
+}
+
+// "Pills" palette (UberSDR-dial style, chosen by Manoj 2026-11-25): colour
+// says what a thing is; off = outline + faint tint, on = solid, dark text.
+pub const P_DARK: Rgb565 = hex(0x05070d);
+pub const P_EDGE: Rgb565 = hex(0x1c2740);
+pub const P_PANEL: Rgb565 = hex(0x0d1322);
+pub const P_TXT: Rgb565 = hex(0xe6ebf5);
+pub const P_DIM: Rgb565 = hex(0x7a8599);
+pub const P_CYAN: Rgb565 = hex(0x22d3ee);
+pub const P_VIOLET: Rgb565 = hex(0xa78bfa);
+pub const P_GREEN: Rgb565 = hex(0x34d399);
+pub const P_AMBER: Rgb565 = hex(0xfbbf24);
+pub const P_RED: Rgb565 = hex(0xf87171);
+pub const P_BLUE: Rgb565 = hex(0x60a5fa);
+/// Lights, BYPASS, the HA page: sky blue (Manoj picked it 2026-11-25 over
+/// yellow, pink and orange, which looked dirty on the panel).
+pub const P_SKY: Rgb565 = hex(0x38bdf8);
+
+/// `c` faded into the background (pct 0..100).
+pub fn tint(c: Rgb565, pct: u32) -> Rgb565 {
+    mix(P_DARK, c, pct * 255 / 100)
+}
+
+/// A pill: solid `c` with dark text when `on`, else a faint tint of `c`
+/// with a `c` outline and `c` text.
+pub fn pill_box<D: Target>(fb: &mut D, x: i32, y: i32, w: u32, h: u32, c: Rgb565, on: bool) -> Rgb565 {
+    let r = h / 2;
+    if on {
+        rbox(fb, x, y, w, h, r, c);
+        P_DARK
+    } else {
+        // Off: plain dark fill, colour only in the outline (a tinted fill
+        // looked dirty on the panel).
+        rbox(fb, x, y, w, h, r, P_PANEL);
+        rbox_line(fb, x, y, w, h, r, c, 2);
+        c
+    }
+}

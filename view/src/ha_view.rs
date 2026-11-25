@@ -2,9 +2,14 @@
 //! lightning screen and the yes/no prompt. Also the bottom bar every page
 //! shares.
 //!
+//! "Pills" look (Manoj's pick, 2026-11-25, after madpsy's UberSDR dial):
+//! coloured pill rows, solid = on, outline = off; the knob's row has a white
+//! ring; an arc on the right rim shows where the list is scrolled.
+//!
 //! Layout on the 360 px round screen (shared parts never move):
-//! - page switcher pill   y 28..56   (all HA views)
-//! - content              y 62..262
+//! - page header: name, arrows, dots  y 18..70 (all HA views; a tap here
+//!   turns the page, left / right half)
+//! - content              y 76..262
 //! - page bar             y 268..300 (all pages)
 //! - link line, battery   y 306..340
 
@@ -26,15 +31,17 @@ use crate::{
 
 /// Rows the list shows at once.
 pub const ROWS: usize = 4;
-const ROW_Y0: i32 = 66;
-const ROW_H: i32 = 46;
+pub const ROW_Y0: i32 = 78;
+pub const ROW_H: i32 = 46;
+const ROW_PILL: u32 = 40;
 const ROW_X0: i32 = 40;
 const ROW_W: u32 = 280;
 
-pub const PILL_Y: i32 = 28;
-pub const PILL_H: u32 = 28;
-const PILL_X: i32 = 92;
-const PILL_W: u32 = 176;
+/// The header band; taps above PILL_Y + PILL_H turn the page. Tall, with a
+/// gap before the first row: touches near the top of the glass land a bit
+/// low (Manoj hit the top row 9/10 when aiming at the right arrow).
+pub const PILL_Y: i32 = 0;
+pub const PILL_H: u32 = 70;
 
 /// The HA screen's own state (what is selected, opened, asked).
 #[derive(Clone, Debug, Default)]
@@ -143,25 +150,26 @@ pub fn draw<D: Target>(fb: &mut D, h: &HaState, ui: &HaUi) {
     // Link trouble: say what is wrong and how to fix it.
     let trouble: Option<(&str, Rgb565, [&str; 2])> = match h.link {
         HaLink::Off => Some(("Home Assistant", MUTED, ["Set HA address", "and token on"])),
-        HaLink::Connecting if h.pages.is_empty() => Some(("Connecting", WARN, ["Reaching", "Home Assistant"])),
+        HaLink::Connecting if h.pages.is_empty() => Some(("Connecting", P_SKY, ["Reaching", "Home Assistant"])),
         HaLink::BadToken => Some(("Token refused", BAD, ["Check the HA", "token on"])),
         HaLink::NotAdmin => Some(("Not admin", BAD, ["Use an HA admin", "user's token on"])),
         HaLink::Down if h.pages.is_empty() => Some(("HA not reachable", BAD, ["Can't reach", "Home Assistant"])),
-        _ if h.pages.is_empty() => Some(("No pages", MUTED, ["In HA, label entities", "\"Dial: 1 <page>\""])),
+        _ if h.pages.is_empty() => Some(("No pages", MUTED, ["No entities came", "back from HA"])),
         _ => None,
     };
     if let Some((title, col, lines)) = trouble {
-        top_pill(fb, title, None, col, false);
+        header(fb, title, None, col, false);
         text(fb, &F_MID, lines[0], 180, 140, FG);
         text(fb, &F_MID, lines[1], 180, 166, FG);
-        let foot = if h.link == HaLink::Up { "each label is one page" } else { "the dial's web page" };
+        let foot = if h.link == HaLink::Up { "see src/ha_pages.j2" } else { "the dial's web page" };
         text(fb, &F_SMALL, foot, 180, 198, DIM);
         return;
     }
 
     let stale = h.link == HaLink::Down;
     if let Some(o) = &ui.open {
-        top_pill(fb, "back", None, FG, true);
+        let name = h.find(&o.id).map(|e| e.name.as_str()).unwrap_or("back");
+        header(fb, name, None, P_TXT, true);
         if let Some(e) = h.find(&o.id) {
             if e.is_compass() {
                 draw_compass(fb, e, heading_of(h, page), o);
@@ -171,9 +179,7 @@ pub fn draw<D: Target>(fb: &mut D, h: &HaState, ui: &HaUi) {
         }
     } else {
         let name = h.pages.get(page).map(|p| p.name.as_str()).unwrap_or("");
-        let mut pos: String<8> = String::new();
-        let _ = write!(pos, "{}/{}", page + 1, h.pages.len());
-        top_pill(fb, name, Some(&pos), if stale { WARN } else { FG }, false);
+        header(fb, name, Some((page, h.pages.len())), if stale { P_DIM } else { P_TXT }, false);
         if h.is_lightning(page) {
             draw_lightning(fb, &lightning(h, page), ui.sel);
         } else {
@@ -185,31 +191,43 @@ pub fn draw<D: Target>(fb: &mut D, h: &HaState, ui: &HaUi) {
     }
 }
 
-/// `< name 1/5 >`, or `< back` inside an opened entity. Same place always.
-fn top_pill<D: Target>(fb: &mut D, name: &str, pos: Option<&str>, col: Rgb565, back: bool) {
-    rbox(fb, PILL_X, PILL_Y, PILL_W, PILL_H, 14, CARD);
-    let cy = PILL_Y + PILL_H as i32 / 2;
-    chevron(fb, PILL_X + 16, cy, -1, MUTED);
+/// Page header: name big in capitals between two arrows, page dots under
+/// it; inside an opened entity, a back arrow and the entity's name. Same
+/// place on every HA view.
+fn header<D: Target>(fb: &mut D, name: &str, pos: Option<(usize, usize)>, col: Rgb565, back: bool) {
+    let cy = 40;
     if back {
-        text(fb, &F_PILL, name, 180, cy + 5, col);
+        // Kept inside the light's brightness arc.
+        chevron_big(fb, 106, cy + 6, -1, P_DIM);
+        let n = fit(&F_PAGE, name, 120);
+        text(fb, &F_PAGE, &n, 186, cy + 13, col);
         return;
     }
-    chevron(fb, PILL_X + PILL_W as i32 - 16, cy, 1, MUTED);
-    let name = fit(&F_PILL, name, PILL_W as i32 - 50 - pos.map(|p| width(&F_TINY, p) + 6).unwrap_or(0));
-    let wn = width(&F_PILL, &name);
-    let wp = pos.map(|p| width(&F_TINY, p) + 6).unwrap_or(0);
-    let x0 = 180 - (wn + wp) / 2;
-    text_at(fb, &F_PILL, &name, x0, cy + 5, col, H::Left);
-    if let Some(p) = pos {
-        text_at(fb, &F_TINY, p, x0 + wn + 6, cy + 4, DIM, H::Left);
+    chevron_big(fb, 72, cy, -1, P_DIM);
+    chevron_big(fb, 288, cy, 1, P_DIM);
+    let mut up: String<52> = String::new();
+    for c in name.chars().take(48) {
+        let _ = up.push(c.to_ascii_uppercase());
+    }
+    // One title size on every HA view (Manoj: same size, a bit bigger
+    // than the old 12 pt, smaller than 24 pt).
+    let up = fit(&F_PAGE, &up, 186);
+    text(fb, &F_PAGE, &up, 180, cy + 7, col);
+    if let Some((cur, n)) = pos {
+        let gap = 14;
+        let x0 = 180 - gap * (n as i32 - 1) / 2;
+        for i in 0..n {
+            let (c, d) = if i == cur { (P_TXT, 8) } else { (P_EDGE, 6) };
+            let _ = Circle::with_center(Point::new(x0 + i as i32 * gap, cy + 23), d).into_styled(PrimitiveStyle::with_fill(c)).draw(fb);
+        }
     }
 }
 
-/// A small `<` (dir -1) or `>` (dir 1).
-fn chevron<D: Target>(fb: &mut D, x: i32, y: i32, dir: i32, c: Rgb565) {
-    let s = PrimitiveStyle::with_stroke(c, 2);
-    let _ = Line::new(Point::new(x - 3 * dir, y - 6), Point::new(x + 3 * dir, y)).into_styled(s).draw(fb);
-    let _ = Line::new(Point::new(x + 3 * dir, y), Point::new(x - 3 * dir, y + 6)).into_styled(s).draw(fb);
+/// A big `<` or `>` for the header.
+fn chevron_big<D: Target>(fb: &mut D, x: i32, y: i32, dir: i32, c: Rgb565) {
+    let s = PrimitiveStyle::with_stroke(c, 4);
+    let _ = Line::new(Point::new(x - 5 * dir, y - 10), Point::new(x + 5 * dir, y)).into_styled(s).draw(fb);
+    let _ = Line::new(Point::new(x + 5 * dir, y), Point::new(x - 5 * dir, y + 10)).into_styled(s).draw(fb);
 }
 
 /// Text with a drawn degree ring after it (the fonts have no '°'),
@@ -221,13 +239,6 @@ fn deg_text<D: Target>(fb: &mut D, font: &u8g2_fonts::FontRenderer, s: &str, x: 
     let _ = Circle::with_center(Point::new(x - r, top + r), (2 * r) as u32)
         .into_styled(PrimitiveStyle::with_stroke(c, if r > 3 { 2 } else { 1 }))
         .draw(fb);
-}
-
-/// State chip at the right end of a row.
-fn chip<D: Target>(fb: &mut D, right: i32, cy: i32, s: &str, bg: Rgb565, fg: Rgb565) {
-    let w = (width(&F_SMALL, s) + 18).max(44) as u32;
-    rbox(fb, right - w as i32, cy - 11, w, 22, 11, bg);
-    text(fb, &F_SMALL, s, right - w as i32 / 2, cy + 4, fg);
 }
 
 fn draw_list<D: Target>(fb: &mut D, h: &HaState, page: usize, sel: usize) {
@@ -244,55 +255,53 @@ fn draw_list<D: Target>(fb: &mut D, h: &HaState, page: usize, sel: usize) {
         let y = ROW_Y0 + (slot - first) as i32 * ROW_H;
         draw_row(fb, e, y, slot == sel);
     }
-    // Scroll marks on the right: one dot per row, the shown ones brighter.
+    // Scroll arc on the right rim: the track, and the part on screen.
     if n > ROWS {
-        let gap = 10i32.min(150 / n as i32);
-        let y0 = 160 - gap * (n as i32 - 1) / 2;
-        for i in 0..n {
-            let c = if i == sel {
-                ACCENT
-            } else if (first..first + ROWS).contains(&i) {
-                MUTED
-            } else {
-                FAINT
-            };
-            let _ = Circle::with_center(Point::new(336, y0 + i as i32 * gap), 5).into_styled(PrimitiveStyle::with_fill(c)).draw(fb);
-        }
+        // Spans the rows' height (y 78..256 on the rim).
+        const A0: f32 = -36.0;
+        const SWEEP: f32 = 62.0;
+        let tl = Point::new(6, 6);
+        let _ = Arc::new(tl, 348, A0.deg(), SWEEP.deg()).into_styled(PrimitiveStyle::with_stroke(P_EDGE, 6)).draw(fb);
+        let a = A0 + SWEEP * first as f32 / n as f32;
+        let sw = SWEEP * ROWS as f32 / n as f32;
+        let _ = Arc::new(tl, 348, a.deg(), sw.deg()).into_styled(PrimitiveStyle::with_stroke(P_DIM, 6)).draw(fb);
+    }
+}
+
+/// Each entity's colour by what it is.
+fn colour(e: &Entity) -> Rgb565 {
+    if e.unavailable() && e.kind != Kind::Run && e.kind != Kind::Press {
+        return P_DIM;
+    }
+    match (Icon::of(e), e.kind) {
+        (Icon::Bulb, _) => P_SKY,
+        (Icon::Scene | Icon::Play, _) | (_, Kind::Run | Kind::Press) => P_VIOLET,
+        (Icon::Compass, _) => P_CYAN,
+        (_, Kind::Toggle) => P_GREEN,
+        _ => P_BLUE,
     }
 }
 
 fn draw_row<D: Target>(fb: &mut D, e: &Entity, y: i32, sel: bool) {
-    let cy = y + (ROW_H - 4) / 2;
+    let (x, w, hh) = (ROW_X0, ROW_W, ROW_PILL);
+    let cy = y + hh as i32 / 2;
+    let c = colour(e);
+    let on = e.is_on() && (e.kind == Kind::Toggle || e.domain() == "binary_sensor");
+    let fg = pill_box(fb, x, y, w, hh, c, on);
     if sel {
-        rbox(fb, ROW_X0, y, ROW_W, (ROW_H - 4) as u32, 21, CARD);
-        rbox_line(fb, ROW_X0, y, ROW_W, (ROW_H - 4) as u32, 21, ACCENT, 2);
+        rbox_line(fb, x - 4, y - 4, w + 8, hh + 8, (hh + 8) / 2, P_TXT, 2);
     }
-    let on = e.is_on();
-    let icon = Icon::of(e);
-    let (disc, ic) = if e.unavailable() && e.kind != Kind::Run {
-        (BTN, DIM)
-    } else {
-        match (icon, e.kind) {
-            (Icon::Bulb, _) if on => (WARN_BG, AMBER),
-            (_, Kind::Toggle) if on => (ACCENT_BG, ACCENT),
-            (_, Kind::Toggle) => (BTN, DIM),
-            (Icon::Scene | Icon::Play, _) => (BLUE_BG, BLUE),
-            (Icon::Compass, _) => (ACCENT_BG, ACCENT),
-            (Icon::Bolt, _) => (WARN_BG, AMBER),
-            (Icon::Dot, _) if on => (WARN_BG, WARN),
-            _ => (BLUE_BG, BLUE),
-        }
-    };
-    let ix = ROW_X0 + 22;
-    let _ = Circle::with_center(Point::new(ix, cy), 32).into_styled(PrimitiveStyle::with_fill(disc)).draw(fb);
-    icons::draw(fb, icon, ix, cy, ic);
+    icons::draw(fb, Icon::of(e), x + 24, cy, fg);
+    // Text is white (values) or grey (OFF, units) unless the pill is solid:
+    // coloured text looked dirty on the panel (Manoj, 2026-11-25).
+    let (fg, quiet) = if on { (P_DARK, P_DARK) } else { (P_TXT, P_DIM) };
 
-    let right = ROW_X0 + ROW_W as i32 - 10;
-    // The value or chip first, so the name gets what is left.
+    let right = x + w as i32 - 18;
+    let base = cy + 6;
     let mut v: String<24> = String::new();
     let used = if e.unavailable() && e.kind != Kind::Run && e.kind != Kind::Press {
-        chip(fb, right, cy, "N/A", BTN, DIM);
-        56
+        text_at(fb, &F_PILL, "N/A", right, base, quiet, H::Right);
+        width(&F_PILL, "N/A")
     } else {
         match e.kind {
             Kind::Toggle => {
@@ -301,30 +310,23 @@ fn draw_row<D: Target>(fb: &mut D, e: &Entity, y: i32, sel: bool) {
                     (true, None) => drop(v.push_str("ON")),
                     (false, _) => drop(v.push_str("OFF")),
                 }
-                let (bg, fg) = match (on, icon) {
-                    (true, Icon::Bulb) => (AMBER, BG),
-                    (true, _) => (ACCENT, ACCENT_ON),
-                    _ => (BTN, BTN_TXT),
-                };
-                chip(fb, right, cy, &v, bg, fg);
-                (width(&F_SMALL, &v) + 18).max(44) + 8
+                text_at(fb, &F_PILL, &v, right, base, if on { fg } else { quiet }, H::Right);
+                width(&F_PILL, &v)
             }
-            Kind::Run => {
-                chip(fb, right, cy, "RUN", BLUE_BG, BLUE);
-                56
-            }
-            Kind::Press => {
-                chip(fb, right, cy, "PRESS", BLUE_BG, BLUE);
-                64
+            Kind::Run | Kind::Press => {
+                let s = if e.kind == Kind::Run { "RUN" } else { "PRESS" };
+                text_at(fb, &F_PILL, s, right, base, fg, H::Right);
+                width(&F_PILL, s)
             }
             Kind::Number => {
                 let _ = write!(v, "{}", e.value().unwrap_or(0));
                 if e.deg {
-                    deg_text(fb, &F_MIDB, &v, right, cy + 6, ACCENT, 3, 14);
+                    deg_text(fb, &F_MIDB, &v, right, base, fg, 3, 14);
+                    width(&F_MIDB, &v) + 8
                 } else {
-                    text_at(fb, &F_MIDB, &v, right, cy + 6, ACCENT, H::Right);
+                    text_at(fb, &F_MIDB, &v, right, base, fg, H::Right);
+                    width(&F_MIDB, &v)
                 }
-                width(&F_MIDB, &v) + 16
             }
             Kind::ReadOnly => {
                 if e.domain() == "binary_sensor" {
@@ -332,25 +334,25 @@ fn draw_row<D: Target>(fb: &mut D, e: &Entity, y: i32, sel: bool) {
                 } else {
                     let _ = v.push_str(&e.state);
                 }
-                let col = if sel { FG } else { TEXT2 };
                 let mut wu = 0;
-                if !e.unit.is_empty() {
-                    text_at(fb, &F_SMALL, &e.unit, right, cy + 6, MUTED, H::Right);
-                    wu = width(&F_SMALL, &e.unit) + 4;
+                if !e.unit.is_empty() && !e.deg {
+                    text_at(fb, &F_SMALL, &e.unit, right, base, quiet, H::Right);
+                    wu = width(&F_SMALL, &e.unit) + 5;
                 }
-                let v = fit(&F_MIDB, &v, 110);
+                let v = fit(&F_MIDB, &v, 100);
                 if e.deg {
-                    deg_text(fb, &F_MIDB, &v, right, cy + 6, col, 3, 14);
+                    deg_text(fb, &F_MIDB, &v, right, base, fg, 3, 14);
+                    wu += 8;
                 } else {
-                    text_at(fb, &F_MIDB, &v, right - wu, cy + 6, col, H::Right);
+                    text_at(fb, &F_MIDB, &v, right - wu, base, fg, H::Right);
                 }
-                wu + width(&F_MIDB, &v) + 14
+                wu + width(&F_MIDB, &v)
             }
         }
     };
-    let nx = ix + 24;
-    let name = fit(&F_MID, &e.name, right - used - nx);
-    text_at(fb, &F_MID, &name, nx, cy + 6, if sel { FG } else { TEXT2 }, H::Left);
+    let nx = x + 46;
+    let name = fit(&F_MID, &e.name, right - used - 12 - nx);
+    text_at(fb, &F_MID, &name, nx, base, if on { P_DARK } else { P_TXT }, H::Left);
 }
 
 /// Opened dimmable light: brightness arc round the rim, percent big.
@@ -364,20 +366,19 @@ fn draw_light<D: Target>(fb: &mut D, e: &Entity, o: &Open) {
     let _ = Arc::new(tl, d, START.deg(), SWEEP.deg()).into_styled(PrimitiveStyle::with_stroke(TRACK, 12)).draw(fb);
     if pct > 0 {
         let sw = SWEEP * pct as f32 / 100.0;
-        let _ = Arc::new(tl, d, START.deg(), sw.deg()).into_styled(PrimitiveStyle::with_stroke(AMBER, 12)).draw(fb);
+        let _ = Arc::new(tl, d, START.deg(), sw.deg()).into_styled(PrimitiveStyle::with_stroke(P_SKY, 12)).draw(fb);
         let a = (START + sw).to_radians();
         let r = d as f32 / 2.0;
         let p = Point::new(180 + (r * libm::cosf(a)) as i32, 180 + (r * libm::sinf(a)) as i32);
         let _ = Circle::with_center(p, 22).into_styled(PrimitiveStyle::with_fill(FG)).draw(fb);
-        let _ = Circle::with_center(p, 12).into_styled(PrimitiveStyle::with_fill(AMBER)).draw(fb);
+        let _ = Circle::with_center(p, 12).into_styled(PrimitiveStyle::with_fill(P_SKY)).draw(fb);
     }
 
     // Bulb glow behind the name.
     let _ = Circle::with_center(Point::new(180, 86), 30)
-        .into_styled(PrimitiveStyle::with_fill(if on { WARN_BG } else { BTN }))
+        .into_styled(PrimitiveStyle::with_fill(if on { P_PANEL } else { BTN }))
         .draw(fb);
-    icons::draw(fb, Icon::Bulb, 180, 86, if on { AMBER } else { DIM });
-    text(fb, &F_MIDB, &fit(&F_MIDB, &e.name, 220), 180, 128, FG);
+    icons::draw(fb, Icon::Bulb, 180, 86, if on { P_SKY } else { DIM });
 
     if pct > 0 {
         let mut v: String<6> = String::new();
@@ -388,7 +389,7 @@ fn draw_light<D: Target>(fb: &mut D, e: &Entity, o: &Open) {
     } else {
         text(fb, &F_HUGE, "OFF", 180, 180, DIM);
     }
-    let (bg, fg, s) = if pct > 0 { (AMBER, BG, "ON") } else { (BTN, BTN_TXT, "OFF") };
+    let (bg, fg, s) = if pct > 0 { (P_SKY, BG, "ON") } else { (BTN, BTN_TXT, "OFF") };
     rbox(fb, 130, 200, 100, 32, 16, bg);
     text(fb, &F_PILL, s, 180, 221, fg);
     text(fb, &F_TINY, "turn to dim, tap on / off", 180, 252, DIM);
@@ -424,8 +425,8 @@ fn draw_compass<D: Target>(fb: &mut D, e: &Entity, heading: Option<&Entity>, o: 
     let target = e.value().unwrap_or(0);
     let want = if o.dirty { o.value } else { target };
     // Target: amber line with a dot on the rim.
-    let _ = Line::new(at(want as f32, 56.0), at(want as f32, R - 2.0)).into_styled(PrimitiveStyle::with_stroke(AMBER, 3)).draw(fb);
-    let _ = Circle::with_center(at(want as f32, R + 1.0), 12).into_styled(PrimitiveStyle::with_fill(AMBER)).draw(fb);
+    let _ = Line::new(at(want as f32, 56.0), at(want as f32, R - 2.0)).into_styled(PrimitiveStyle::with_stroke(P_SKY, 3)).draw(fb);
+    let _ = Circle::with_center(at(want as f32, R + 1.0), 12).into_styled(PrimitiveStyle::with_fill(P_SKY)).draw(fb);
     // Heading: teal wedge.
     if let Some(hd) = hd {
         let _ = Triangle::new(at(hd, R - 4.0), at(hd - 9.0, 58.0), at(hd + 9.0, 58.0))
@@ -450,7 +451,7 @@ fn draw_compass<D: Target>(fb: &mut D, e: &Entity, heading: Option<&Entity>, o: 
     let mut b: String<12> = String::new();
     let (bg, fg) = if o.dirty {
         let _ = write!(b, "GO {}", want);
-        (AMBER, BG)
+        (P_SKY, BG)
     } else if moving {
         let _ = b.push_str("STOP");
         (BAD, FG)
@@ -466,7 +467,7 @@ fn draw_compass<D: Target>(fb: &mut D, e: &Entity, heading: Option<&Entity>, o: 
 fn storm_col(s: &str) -> Rgb565 {
     match s {
         "cold" | "clear" => ACCENT,
-        "warm" | "near" => WARN,
+        "warm" | "near" => P_SKY,
         "hot" | "storm" => BAD,
         _ => MUTED,
     }
@@ -474,27 +475,30 @@ fn storm_col(s: &str) -> Rgb565 {
 
 /// Lightning page: storm state, last strike, and the ANT / BYPASS buttons.
 fn draw_lightning<D: Target>(fb: &mut D, l: &Lightning, sel: usize) {
-    let storm = l.storm.map(|e| e.state.as_str()).unwrap_or("--");
-    let col = storm_col(storm);
-    let mut up: String<12> = String::new();
-    for c in storm.chars() {
-        let _ = up.push(c.to_ascii_uppercase());
+    // Storm and last strike only when those sensors are on the page;
+    // otherwise the protection timers, a little bigger.
+    if let Some(st) = l.storm {
+        let storm = st.state.as_str();
+        let col = storm_col(storm);
+        let mut up: String<12> = String::new();
+        for c in storm.chars() {
+            let _ = up.push(c.to_ascii_uppercase());
+        }
+        icons::draw(fb, Icon::Bolt, 112, 100, col);
+        text_at(fb, &F_TINY, "STORM", 132, 88, DIM, H::Left);
+        text_at(fb, &F_HUGE, &up, 130, 114, col, H::Left);
     }
-    icons::draw(fb, Icon::Bolt, 112, 92, col);
-    text_at(fb, &F_TINY, "STORM", 132, 80, DIM, H::Left);
-    text_at(fb, &F_HUGE, &up, 130, 106, col, H::Left);
-
-    // Last strike and the protection settings, two quiet lines.
     let mut a: String<40> = String::new();
-    let dist = l.dist.map(|e| e.state.as_str()).filter(|s| !s.is_empty() && *s != "-" && *s != "unknown");
-    let _ = write!(a, "last strike {}", dist.unwrap_or("--"));
-    if dist.is_some() {
-        let _ = a.push_str(" km");
+    if let Some(d) = l.dist {
+        let dist = Some(d.state.as_str()).filter(|s| !s.is_empty() && *s != "-" && *s != "unknown");
+        let _ = write!(a, "last strike {}", dist.unwrap_or("--"));
+        if dist.is_some() {
+            let _ = a.push_str(" km");
+        }
+        if let Some(t) = l.time.filter(|e| !e.unavailable()) {
+            let _ = write!(a, "  at {}", t.state.as_str());
+        }
     }
-    if let Some(t) = l.time.filter(|e| !e.unavailable()) {
-        let _ = write!(a, "  at {}", t.state.as_str());
-    }
-    text(fb, &F_SMALL, &a, 180, 134, TEXT2);
     let mut b: String<40> = String::new();
     if let Some(t) = l.threshold {
         let _ = write!(b, "cut at {} km", t.state.as_str());
@@ -502,7 +506,14 @@ fn draw_lightning<D: Target>(fb: &mut D, l: &Lightning, sel: usize) {
     if let Some(r) = l.reconnect {
         let _ = write!(b, "{}back after {} min", if b.is_empty() { "" } else { "   " }, r.state.as_str());
     }
-    text(fb, &F_TINY, &b, 180, 152, DIM);
+    if l.storm.is_some() || !a.is_empty() {
+        text(fb, &F_SMALL, &a, 180, 138, TEXT2);
+        text(fb, &F_TINY, &b, 180, 155, DIM);
+    } else {
+        text(fb, &F_MID, &b, 180, 126, P_TXT);
+        let hold = l.hold.is_some_and(|e| e.is_on());
+        text(fb, &F_SMALL, if hold { "manual hold ON" } else { "manual hold off" }, 180, 150, if hold { P_TXT } else { P_DIM });
+    }
 
     // Two big buttons.
     let ant_on = l.ant.is_some_and(|e| e.is_on());
@@ -511,40 +522,47 @@ fn draw_lightning<D: Target>(fb: &mut D, l: &Lightning, sel: usize) {
     if byp_on && let Some(r) = l.remaining {
         let _ = write!(rem, "{} min left", r.state.as_str());
     }
-    let (abg, afg, ast) = match l.ant {
-        None => (BTN, DIM, "--"),
-        Some(e) if e.unavailable() => (BTN, DIM, "N/A"),
-        _ if ant_on => (ACCENT, ACCENT_ON, "ON"),
-        _ => (BAD_BG, BAD, "OFF"),
+    let (ac, aon, ast) = match l.ant {
+        None => (P_DIM, false, "--"),
+        Some(e) if e.unavailable() => (P_DIM, false, "N/A"),
+        _ if ant_on => (P_GREEN, true, "ON"),
+        _ => (P_RED, false, "OFF"),
     };
-    let (bbg, bfg, bst) = if byp_on { (WARN, BG, if rem.is_empty() { "ON" } else { rem.as_str() }) } else { (BTN, BTN_TXT, "OFF") };
-    big_button(fb, 50, 168, "ANT", ast, abg, afg, sel == 0);
-    big_button(fb, 186, 168, "BYPASS", bst, bbg, bfg, sel == 1);
-    if l.hold.is_some_and(|e| e.is_on()) {
-        text(fb, &F_TINY, "manual hold", 180, 256, WARN);
+    let bst = if byp_on { if rem.is_empty() { "ON" } else { rem.as_str() } } else { "OFF" };
+    big_button(fb, 50, 168, "ANT", ast, ac, aon, sel == 0);
+    big_button(fb, 186, 168, "BYPASS", bst, P_SKY, byp_on, sel == 1);
+    if l.storm.is_some() && l.hold.is_some_and(|e| e.is_on()) {
+        text(fb, &F_TINY, "manual hold", 180, 256, P_SKY);
     }
 }
 
-fn big_button<D: Target>(fb: &mut D, x: i32, y: i32, title: &str, state: &str, bg: Rgb565, fg: Rgb565, sel: bool) {
+fn big_button<D: Target>(fb: &mut D, x: i32, y: i32, title: &str, state: &str, c: Rgb565, on: bool, sel: bool) {
     let (w, h) = (124u32, 70u32);
-    rbox(fb, x, y, w, h, 18, bg);
+    let (fg, sub) = if on {
+        rbox(fb, x, y, w, h, 22, c);
+        (P_DARK, P_DARK)
+    } else {
+        rbox(fb, x, y, w, h, 22, P_PANEL);
+        rbox_line(fb, x, y, w, h, 22, c, 2);
+        (P_TXT, P_DIM)
+    };
     if sel {
-        rbox_line(fb, x - 4, y - 4, w + 8, h + 8, 22, FG, 2);
+        rbox_line(fb, x - 5, y - 5, w + 10, h + 10, 27, P_TXT, 2);
     }
     let cx = x + w as i32 / 2;
     text(fb, &F_PAGE, title, cx, y + 34, fg);
-    text(fb, &F_SMALL, &fit(&F_SMALL, state, w as i32 - 12), cx, y + 56, fg);
+    text(fb, &F_SMALL, &fit(&F_SMALL, state, w as i32 - 12), cx, y + 56, sub);
 }
 
 /// Yes / no card over the screen. NO is the default; it closes as NO.
 fn draw_prompt<D: Target>(fb: &mut D, p: &Prompt) {
     let (x, y, w, h) = (36, 84, 288u32, 164u32);
     // Hide what is under it (rows would show above and below the card).
-    let _ = Rectangle::new(Point::new(0, PILL_Y + PILL_H as i32 + 2), Size::new(360, (BAR_Y - 4 - PILL_Y - PILL_H as i32) as u32))
+    let _ = Rectangle::new(Point::new(0, 74), Size::new(360, (BAR_Y - 4 - 74) as u32))
         .into_styled(PrimitiveStyle::with_fill(BG))
         .draw(fb);
     rbox(fb, x, y, w, h, 24, CARD);
-    rbox_line(fb, x, y, w, h, 24, WARN, 2);
+    rbox_line(fb, x, y, w, h, 24, P_DIM, 2);
     text(fb, &F_MID, &fit(&F_MID, &p.title, w as i32 - 40), 180, y + 38, TEXT2);
     text(fb, &F_PAGE, &fit(&F_PAGE, &p.question, w as i32 - 40), 180, y + 70, FG);
     let by = y + 96;
@@ -552,7 +570,8 @@ fn draw_prompt<D: Target>(fb: &mut D, p: &Prompt) {
     let nx = 180 - 8 - bw as i32;
     let yx = 188;
     let (nbg, nfg) = if p.yes { (BTN, BTN_TXT) } else { (FG, BG) };
-    let (ybg, yfg) = if p.yes { (WARN, BG) } else { (BTN, BTN_TXT) };
+    // Whichever answer is picked shows white (no yellow).
+    let (ybg, yfg) = if p.yes { (FG, BG) } else { (BTN, BTN_TXT) };
     rbox(fb, nx, by, bw, bh, 22, nbg);
     rbox(fb, yx, by, bw, bh, 22, ybg);
     text(fb, &F_PAGE, "NO", nx + bw as i32 / 2, by + 30, nfg);
@@ -567,6 +586,8 @@ pub const BTN_W: u32 = 48;
 pub const BTN_X0: i32 = 52;
 pub const BTN_PITCH: i32 = 52;
 pub const PAGE_NAMES: [&str; 5] = ["TUNE", "VOL", "BAND", "MODE", "HA"];
+/// Each page's colour in the page bar.
+pub const PAGE_COLOURS: [Rgb565; 5] = [P_CYAN, P_GREEN, P_VIOLET, P_BLUE, P_SKY];
 
 /// Battery for the bottom line.
 #[derive(Clone, Copy, Debug)]
@@ -579,9 +600,16 @@ pub struct Bat {
 pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str) {
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let x0 = BTN_X0 + i as i32 * BTN_PITCH;
-        let sel = i == page;
-        rbox(fb, x0, BAR_Y, BTN_W, BAR_H, 8, if sel { ACCENT } else { BTN });
-        text(fb, &F_SMALL, name, x0 + BTN_W as i32 / 2, BAR_Y + 21, if sel { ACCENT_ON } else { BTN_TXT });
+        let c = PAGE_COLOURS[i];
+        let fg = if i == page {
+            rbox(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, c);
+            P_DARK
+        } else {
+            rbox(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, P_PANEL);
+            rbox_line(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, tint(c, 70), 2);
+            P_TXT
+        };
+        text(fb, &F_SMALL, name, x0 + BTN_W as i32 / 2, BAR_Y + 21, fg);
     }
 
     let w = width(&F_SMALL, label).max(1);
@@ -613,7 +641,7 @@ pub fn battery_icon<D: Target>(fb: &mut D, x: i32, y: i32, b: Bat) {
     } else if b.percent < 15 {
         BAD
     } else if b.percent < 30 {
-        WARN
+        P_SKY
     } else {
         MUTED
     };

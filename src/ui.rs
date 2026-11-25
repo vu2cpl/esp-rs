@@ -508,7 +508,7 @@ impl Ui {
         let page = PAGES.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
         let (dot, label): (Rgb565, &str) = match st.link {
             Link::Up => (ACCENT, if st.label.is_empty() { "Connected" } else { &st.label }),
-            Link::Connecting => (pulse(WARN), if st.label.is_empty() { "Connecting" } else { &st.label }),
+            Link::Connecting => (pulse(P_SKY), if st.label.is_empty() { "Connecting" } else { &st.label }),
             Link::NoWifi => (BAD, "No Wi-Fi"),
         };
         let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });

@@ -113,7 +113,7 @@ fn main() {
                 prompt: Some(Prompt {
                     id: id("switch.radio_power"),
                     ask: Ask::Tap,
-                    title: "4 Relay Board Tasmota".try_into().unwrap(),
+                    title: "Flex Radio".try_into().unwrap(),
                     question: "turn OFF?".try_into().unwrap(),
                     yes: false,
                 }),
@@ -174,7 +174,7 @@ fn main() {
                 prompt: Some(Prompt {
                     id: id("script.antenna_toggle"),
                     ask: Ask::Tap,
-                    title: "Power Strip 1 Antenna".try_into().unwrap(),
+                    title: "Antenna".try_into().unwrap(),
                     question: "turn OFF?".try_into().unwrap(),
                     yes: true,
                 }),

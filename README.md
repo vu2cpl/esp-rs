@@ -31,9 +31,15 @@ Embassy, `no_std`).
     3 Readings, 4 Lights, 5 Home. The pages and their entity IDs are
     listed in `src/ha_pages.j2` (edit there; the number isn't shown).
     Each item shows the name Manoj's own HA dashboard cards give it
-    (`13.8V`, `Flex Radio`...), or HA's name when no card names it. The pill at the top (`< Shack 1/5 >`) changes page: tap its
-    left or right half (or tap **HA** again). Four rows show at a time;
-    the knob moves the highlight and a tap acts on the row you touch:
+    (`13.8V`, `Flex Radio`...), or HA's name when no card names it.
+    The look is "Pills" (after madpsy's UberSDR dial): each item is a
+    coloured pill, solid when on, outlined when off (switches green,
+    lights / BYPASS sky blue, readings blue, rotator cyan); text is white,
+    OFF grey. The page name sits at the top between two arrows, with a dot
+    per page: tap the top band's left or right half to change page (or tap
+    **HA** again). Four rows show at a time; an arc on the right rim shows
+    where the list is scrolled; the knob moves a white ring between rows
+    and a tap acts on the row you touch:
     - lights, input booleans, fans: one tap toggles;
     - switches, scripts, scenes, buttons, covers: a **NO / YES** card asks
       first (NO is the default; the knob picks; it closes as NO after 5 s);

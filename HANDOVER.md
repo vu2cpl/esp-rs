@@ -218,6 +218,20 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **Pills layout on the HA pages (2026-11-25, flashed):** Manoj's chosen
+  concept, built in `view/src/ha_view.rs`: coloured pill rows (solid = on,
+  dark fill + coloured outline = off), white ring on the knob's row, grey
+  scroll arc on the right rim, page name 18 pt bold white between big
+  arrows with page dots. The page bar (all pages, same place) is coloured
+  pills. Touch: the whole top band (y < 70) turns the page and y 70..78 is
+  dead space; before, aiming at the right arrow hit the top row 9/10.
+  Colours after his review: no yellow, pink or orange text or fills ("looks
+  dirty"); lights / BYPASS / HA page / rotator target are sky blue
+  `P_SKY` 0x38bdf8 (he chose it over teal); switches green, readings blue,
+  rotator cyan, ANT off red; text white, OFF grey. Palette in
+  `view/src/theme.rs` (`P_*`, `pill_box`). Lightning page shows only what is
+  on it (no storm sensors now: timers + manual hold). Judge on the board.
+
 - **Names from his dashboards (2026-11-25, flashed):** Manoj: "why not
   take names from the current dashboard?". `names` in `src/ha_pages.j2`
   holds the card name his own dashboards give each item (Radio: 16A Master,

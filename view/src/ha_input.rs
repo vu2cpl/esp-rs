@@ -6,7 +6,7 @@
 use heapless::String;
 
 use crate::{
-    ha_view::{Ask, HaUi, Open, PILL_H, PILL_Y, Prompt, ROWS, heading_of, lightning, rows},
+    ha_view::{Ask, HaUi, Open, PILL_H, PILL_Y, Prompt, ROW_H, ROW_Y0, ROWS, heading_of, lightning, rows},
     model::{Entity, HaLink, HaState, Kind},
 };
 
@@ -24,8 +24,6 @@ pub enum Action {
 }
 
 // Must match ha_view's layout.
-const ROW_Y0: i32 = 66;
-const ROW_H: i32 = 46;
 const PROMPT_BTN_Y: i32 = 84 + 96;
 
 fn first_row(n: usize, sel: usize) -> usize {
@@ -92,7 +90,7 @@ impl HaUi {
             });
         }
         // The page switcher pill (and the band around it).
-        if y < PILL_Y + PILL_H as i32 + 4 {
+        if y < PILL_Y + PILL_H as i32 {
             if self.open.take().is_none() {
                 self.turn_page(h, if x < 180 { -1 } else { 1 });
             }
@@ -144,7 +142,9 @@ impl HaUi {
         }
 
         let r = rows(h, page);
-        if r.is_empty() {
+        // The gap under the header is dead space (a near miss of the arrows
+        // must not act on a row).
+        if r.is_empty() || y < ROW_Y0 {
             return None;
         }
         // The row under the finger, else the highlighted one.
