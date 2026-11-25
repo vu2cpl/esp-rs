@@ -26,6 +26,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `/dev/cu.usbmodem13301`, USB 303a). Boot log: PSRAM 8 MB octal OK, setup
   mode AP up. Manoj confirmed the setup screen is readable, right way up,
   correct colours. Checklist items 1-3 done; 4 onwards not yet tested.
+- **Second dial (2026-11-25):** a second JC3636K718C, MAC
+  **44:bd:8d:6e:40:74**, runs **madpsy's UberSDR Dial v1.10.4** (his
+  published images from `docs/flash/`, full erase first, written with
+  `espflash write-bin` at 0x0 / 0x8000 / 0xe000 / 0x10000; PlatformIO's
+  bundled esptool is too old for the S3). Manoj confirmed the UberSDR
+  screen. It takes the same `/dev/cu.usbmodem13301` name when it is the
+  only dial plugged in: **check the MAC before every flash**; this repo's
+  firmware goes only on …40:1c. It needed BOOT-pin download mode and a
+  replug before it showed up on USB.
 - `/dev/cu.usbmodem13101` (USB 2192:0010) is held by AetherSDR: a different
   device. Never flash it; check the MAC above with `espflash board-info`
   before flashing.
