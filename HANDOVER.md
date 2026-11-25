@@ -234,6 +234,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   tasks (socket buffers 1 KB rx / 128 B tx). Open: server addresses are
   constants (add to the settings page); SPE `warnings` codes are shown
   raw; LED ring does nothing special during TX.
+  A 1 kW transmission was missed once (HA reads failed at the same time:
+  likely a Wi-Fi drop): feed timeout is now 10 s (was 30 s), reconnect
+  pause 1..10 s (was 2..30 s), and each connect is logged.
 
 - **Pills layout on the HA pages (2026-11-25, flashed):** Manoj's chosen
   concept, built in `view/src/ha_view.rs`: coloured pill rows (solid = on,

@@ -191,7 +191,7 @@ impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
 /// reconnect with a growing pause. `set_up` marks the link up / down.
 async fn feed(stack: Stack<'static>, name: &str, at: ([u8; 4], u16), on_text: fn(&str), set_up: fn(bool)) -> ! {
     let ip = Ipv4Address::new(at.0[0], at.0[1], at.0[2], at.0[3]);
-    let mut pause = 2u64;
+    let mut pause = 1u64;
     loop {
         stack.wait_config_up().await;
         // Small: frames are read as they arrive (the SPE screen frames are
@@ -199,20 +199,23 @@ async fn feed(stack: Stack<'static>, name: &str, at: ([u8; 4], u16), on_text: fn
         let mut rx = [0u8; 1024];
         let mut tx = [0u8; 128];
         let mut sock = TcpSocket::new(stack, &mut rx, &mut tx);
-        // Heartbeats come every few seconds on both servers.
-        sock.set_timeout(Some(Duration::from_secs(30)));
+        // Heartbeats come every 2-4 s on both servers: 10 s of silence means
+        // the link is dead (e.g. after a Wi-Fi drop). With 30 s, plus the
+        // reconnect pause, a whole 1 kW transmission went unseen (2026-11-25).
+        sock.set_timeout(Some(Duration::from_secs(10)));
         match sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), at.1)).await {
             Ok(()) => {
+                log::info!("{name}: connected");
                 let r = session(&mut sock, ip, at.1, on_text, set_up).await;
                 log::warn!("{name}: feed ended: {r:?}");
-                pause = 2;
+                pause = 1;
             }
             Err(e) => log::warn!("{name}: connect {ip}:{} failed: {e:?}", at.1),
         }
         sock.abort();
         set_up(false);
         Timer::after(Duration::from_secs(pause)).await;
-        pause = (pause * 2).min(30);
+        pause = (pause * 2).min(10);
     }
 }
 
