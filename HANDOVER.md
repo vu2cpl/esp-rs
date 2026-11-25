@@ -218,6 +218,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **Only numbered Dial: labels are read (2026-11-25, flashed):** the old
+  `Dial: Lights` / `Dial: Shack` / `Dial: Status` labels put items Manoj had
+  not chosen on the dial (Upstairs, Foyer Light, Mbr 1, Monitor, FlexRadio,
+  LP-700 SWR...). `src/ha_pages.j2` now skips any `Dial:` label not starting
+  with a digit; HA itself unchanged. The dial now has only 1 Shack and
+  2 Lightning until labels for 3 Readings, 4 Lights, 5 Home (and the two
+  toggle scripts on Lightning) are added, which needs his OK.
+  `tools/render/src/sample.txt` is now exactly his list with HA's live names.
+
 - **AUTO tuning step (2026-11-25, flashed):** Manoj asked for the UberSDR
   dial's speed-dependent step. UberSDR multiplies its step x2 / x4 below
   70 / 35 ms between clicks and resets after 400 ms still
