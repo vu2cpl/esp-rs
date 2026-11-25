@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels (2026-11-25)
 
 ---
 
@@ -138,6 +138,37 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   and HA ran `script.antenna_toggle` (the antenna outlet went off, as he
   meant). Screen look and ring not yet reported by Manoj.
 
+- **HA pages from HA labels (2026-11-25, flashed; waiting on an admin token):**
+  Manoj chose: several HA pages, a confirm tap for risky entities only, the
+  knob for rotator heading and light brightness, and entities picked **in
+  HA**. So the dial's entity list (`ha_entities`) is gone. Every HA label
+  named `Dial: <page>` is a page; the dial POSTs `src/ha_pages.j2` to
+  `/api/template` once per poll and gets `P|page` / `E|id|name|state|unit|extra`
+  lines back (about 1 KB for 3 pages). Up to 6 pages, 24 entities, sorted by
+  name; "Shack ..." prefixes and "(...)" tails are dropped. Tap **HA** again
+  for the next page. Lights / input_booleans / fans / media players toggle on
+  one tap; switches, scripts, scenes, buttons, covers need a second tap
+  within 3 s ("TAP AGAIN", ring LED red). An `input_number`: tap, knob sets
+  it (fast spins x4 / x10, wraps when the range is 360), tap sends
+  `input_number.set_value` and, for `<x>_target` with a `script.<x>_go`,
+  `script.turn_on` with `variables.heading` (the rotator GO script takes
+  `heading`). A dimmable light (supported_color_modes beyond `onoff`):
+  long press, knob sends `light.turn_on brightness_pct` (latest only, via a
+  Signal), tap or 10 s idle ends. UI core stack raised to 24 KB (the HA
+  snapshot is ~4 KB).
+  **Labels created in HA by Claude on Manoj's OK** (WebSocket
+  `config/label_registry/create` + `config/entity_registry/update`, with the
+  shack token): **Dial: Lights** (foyer_light, porch, living, upstairs,
+  bedroom_1, bedroom; the last three dim), **Dial: Shack** (ant / bypass
+  toggle scripts, switch.monitor, input_number.rotator_target,
+  sensor.rotator_heading, script.rotator_stop), **Dial: Status** (the
+  8 sensors from the old list).
+  **Template needs an admin token.** Manoj's dial token is a non-admin
+  user's: HA answers 401 before reading the body and resets the
+  connection, and smoltcp loses the 401 (a read error at 0 ms). The dial
+  then checks `GET /api/` and shows "HA: token not admin". The Mac reads
+  the same request fine with the admin shack token.
+
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
   (`OtherCoreRunning`), so saving from the LAN settings page showed "Could
@@ -165,10 +196,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 8. Knob direction: GPIO1 = clockwise per sources. Swap if reversed.
 9. Haptic tick and LED ring (GPIO0, 13 LEDs, GRB).
 10. TCI link against AetherSDR with its TCI server enabled.
-11. HA page: with the address, token and a few entities saved, the title
-    reads "Home Assistant" (not "token refused" / "not reachable"), names
-    and states fill in, the knob scrolls, a tap toggles the real device
-    and the ring follows. Check the five page-bar buttons are easy to hit.
+11. HA pages: with an admin token saved, the title shows the label's page
+    name ("Lights  1/3"), tap HA again for the next page, names and states
+    fill in, the knob scrolls, a light toggles on one tap, a switch or
+    script needs TAP AGAIN, the rotator target turns the rotator, a long
+    press dims a dimmable light, and the ring follows. Check the five
+    page-bar buttons are easy to hit.
 
 ## Decisions
 
@@ -204,9 +237,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA page: polling and taps confirmed; Manoj still to report how the
-   page and ring look (checklist item 11). Ideas: knob sets light
-   brightness after a long press; HA WebSocket push instead of polling.
+7. HA pages: label-driven pages flashed; needs an admin token on the
+   dial, then checklist item 11 on the board. Manoj still to report how the
+   pages and ring look. Idea: HA WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 

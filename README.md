@@ -7,8 +7,8 @@ Embassy, `no_std`).
 
 > **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
 > tuning and the LED ring work. Touch pages and the TCI link are not yet
-> confirmed. The **HA page** (2026-11-25) works on the board: it reads the
-> shack's HA and a tap runs the entity.
+> confirmed. The **HA pages** (2026-11-25) read their entities from HA labels,
+> with a confirm tap for risky entities, rotator heading and light dimming.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
@@ -20,11 +20,23 @@ Embassy, `no_std`).
   - **VOL:** slice AF level.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
-  - **HA:** up to 12 Home Assistant entities you choose. The knob scrolls
-    through them. Tap the middle of the screen to toggle a light or switch,
-    run a script or scene, or press a button. Sensors show their value. The
-    LED ring has one LED per entity: amber when on, and the selected one
-    brighter.
+  - **HA:** Home Assistant entities, picked in HA with labels. Each HA
+    label named `Dial: <page>` (e.g. `Dial: Shack`) is one page; tap **HA**
+    again for the next page. The knob scrolls through the page's entities.
+    Tap the middle of the screen to act:
+    - lights, input booleans, fans: one tap toggles;
+    - switches, scripts, scenes, buttons, covers: the first tap shows
+      **TAP AGAIN**, and a second tap within 3 s acts;
+    - an `input_number` (the rotator target): a tap lets the knob set the
+      value and a second tap sends it. For `input_number.<x>_target` the
+      dial also runs `script.<x>_go` with `heading` set, so the rotator turns;
+    - a dimmable light: a long press lets the knob dim it (sent as you turn);
+      tap when done;
+    - sensors show their value.
+
+    The LED ring has one LED per entity: amber when on, the selected one
+    brighter, red while a tap waits for its confirm. While the knob edits a
+    value, the ring shows the brightness or the heading.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -58,13 +70,18 @@ Pick one on the settings page.
    `<iot-wifi>`, which is firewalled away from the radio), choose the link, fill
    in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the
    AetherSDR computer's IP, and click **Save and restart**.
-4. **Home Assistant (optional):** in HA, click your name (bottom left), open
-   the **Security** tab, and under **Long-lived access tokens** click
-   **Create token**. On the dial's settings page, fill in **HA address**
-   (`<ha-host>`), paste the token, and list the entities one per line
-   (`switch.monitor` or `switch.monitor=Monitor` for a short name). A
-   dedicated non-admin HA user for the dial is enough: the dial reads
-   `/api/states/<id>` and calls services only.
+4. **Home Assistant (optional):** log in to HA as an **admin** user, click
+   your name (bottom left), open the **Security** tab, and under
+   **Long-lived access tokens** click **Create token**. On the dial's settings
+   page, fill in **HA address** (`<ha-host>`) and paste the token. The
+   token must belong to an admin, because the dial reads the labels through
+   HA's template API, which HA keeps for admins (a non-admin token shows
+   "HA: token not admin"). Then, in HA, go to **Settings → Areas, labels &
+   zones → Labels → Create label**, name it `Dial: <page>`, and add the
+   label to entities (an entity's settings, or select several in
+   **Settings → Devices & services → Entities** and use **Add label**). Up
+   to 6 pages and 24 entities, in alphabetical order. The dial drops a
+   leading "Shack" and a trailing "(...)" from names.
 5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
@@ -111,7 +128,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
-| `src/ha.rs` | Home Assistant REST link for the HA page |
+| `src/ha.rs` | Home Assistant REST link for the HA pages |
+| `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities from `Dial:` labels |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
 | `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |

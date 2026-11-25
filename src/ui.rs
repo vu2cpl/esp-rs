@@ -6,9 +6,13 @@
 //! (TUNE VOL BAND MODE HA) and the link status. The page bar never moves or
 //! resizes between pages (shack UI rule).
 //!
-//! The HA page swaps the scale, pills and frequency for a list of Home
-//! Assistant entities (knob scrolls, tap toggles); the page bar and the
-//! status lines below it stay where they are.
+//! The HA pages swap the scale, pills and frequency for Home Assistant
+//! entities, one page per `Dial: ...` label in HA (tap HA again for the next
+//! page). The knob scrolls; a tap toggles lights at once, while switches,
+//! scripts and buttons need a second tap within 3 s. A tap on an
+//! input_number (the rotator target) lets the knob set it and a second tap
+//! sends it; a long press on a dimmable light lets the knob dim it. The page
+//! bar and the status lines below it stay where they are.
 //!
 //! Animation: the scale follows `disp_hz`, which eases towards the radio's
 //! frequency each frame, so a detent slides the scale and a band change spins
@@ -111,13 +115,65 @@ pub struct Ui {
     last_detent: Instant,
     /// Frequency the scale shows, x16 for sub-Hz easing. Glides to the radio's.
     disp_x16: i64,
-    /// Selected entity on the HA page.
+    /// HA: which page (a `Dial: ...` label in HA) and which entity on it.
+    ha_page: usize,
     ha_sel: usize,
+    /// A risky entity tapped once: a second tap on it within ARM_FOR acts.
+    armed: Option<(String<64>, Instant)>,
+    /// The knob is setting a light's brightness or an input_number.
+    edit: Option<Edit>,
 }
+
+struct Edit {
+    id: String<64>,
+    /// Brightness in percent, or the input_number's value.
+    value: i32,
+    dim: bool,
+    /// Last touch of the knob; the edit ends after EDIT_IDLE.
+    at: Instant,
+}
+
+/// A confirm tap must come this soon after the first.
+const ARM_FOR: Duration = Duration::from_secs(3);
+/// An edit with the knob left alone this long ends (a number unsent).
+const EDIT_IDLE: Duration = Duration::from_secs(10);
 
 impl Ui {
     pub fn new(led_ring: bool) -> Self {
-        Self { page: Page::Tune, step_idx: 1, led_ring, last_detent: Instant::from_ticks(0), disp_x16: 0, ha_sel: 0 }
+        Self {
+            page: Page::Tune,
+            step_idx: 1,
+            led_ring,
+            last_detent: Instant::from_ticks(0),
+            disp_x16: 0,
+            ha_page: 0,
+            ha_sel: 0,
+            armed: None,
+            edit: None,
+        }
+    }
+
+    /// When an armed tap or an edit runs out (the screen must redraw then).
+    fn wake_at(&self) -> Instant {
+        let far = Instant::now() + Duration::from_secs(3600);
+        let a = self.armed.as_ref().map(|(_, t)| *t + ARM_FOR).unwrap_or(far);
+        let e = self.edit.as_ref().map(|e| e.at + EDIT_IDLE).unwrap_or(far);
+        a.min(e).min(far)
+    }
+
+    fn expire(&mut self) {
+        let now = Instant::now();
+        if self.armed.as_ref().is_some_and(|(_, t)| now >= *t + ARM_FOR) {
+            self.armed = None;
+        }
+        if self.edit.as_ref().is_some_and(|e| now >= e.at + EDIT_IDLE) {
+            self.edit = None;
+        }
+    }
+
+    /// The HA page index, kept inside the pages HA has now.
+    fn ha_cur(&self, h: &ha::HaState) -> usize {
+        self.ha_page.min(h.pages.len().saturating_sub(1))
     }
 
     pub async fn run(mut self, mut panel: Panel, mut fb: Frame) -> ! {
@@ -139,7 +195,7 @@ impl Ui {
                     _ => {}
                 }
             } else {
-                match select3(EVENTS.receive(), radio::CHANGED.wait(), Timer::after(Duration::from_secs(3600))).await {
+                match select3(EVENTS.receive(), radio::CHANGED.wait(), Timer::at(self.wake_at())).await {
                     Either3::First(ev) => self.on_event(ev),
                     _ => {}
                 }
@@ -151,6 +207,7 @@ impl Ui {
             while let Ok(ev) = EVENTS.try_receive() {
                 self.on_event(ev);
             }
+            self.expire();
             last = Instant::now();
             self.glide();
             // Tuning only changes the top of the screen: redraw and send just
@@ -203,7 +260,9 @@ impl Ui {
         mix(shared::ip().as_bytes());
         if self.page == Page::Ha {
             let h = ha::snapshot();
-            mix(&[self.ha_sel as u8, h.link as u8]);
+            let ed = self.edit.as_ref().map(|e| e.value).unwrap_or(-1);
+            mix(&[self.ha_page as u8, self.ha_sel as u8, h.link as u8, self.armed.is_some() as u8]);
+            mix(&ed.to_le_bytes());
             for e in &h.entities {
                 mix(e.name.as_bytes());
                 mix(e.state.as_bytes());
@@ -254,7 +313,12 @@ impl Ui {
                 hw::HAPTIC.signal(Buzz::Click);
                 self.tap(x as i32, y as i32);
             }
-            Event::LongPress { .. } => {}
+            Event::LongPress { y, .. } => {
+                if self.page == Page::Ha && (HA_Y0..HA_Y1).contains(&(y as i32)) {
+                    hw::HAPTIC.signal(Buzz::Click);
+                    self.ha_long();
+                }
+            }
             Event::Hold5s => {
                 hw::HAPTIC.signal(Buzz::Click);
                 let mut st = shared::settings();
@@ -311,11 +375,87 @@ impl Ui {
                 let _ = CMDS.try_send(Cmd::Mode(m));
             }
             Page::Ha => {
-                let n = ha::snapshot().entities.len() as i32;
+                let mult = match gap.as_millis() {
+                    0..=35 => 10,
+                    36..=70 => 4,
+                    _ => 1,
+                };
+                let h = ha::snapshot();
+                if let Some(ed) = self.edit.as_mut() {
+                    ed.at = Instant::now();
+                    if ed.dim {
+                        ed.value = (ed.value + dir * 5 * mult.min(4)).clamp(0, 100);
+                        ha::DIM.signal((ed.id.clone(), ed.value as u8));
+                    } else if let Some(n) = h.entities.iter().find(|e| e.id == ed.id).and_then(|e| e.num) {
+                        let v = ed.value + dir * n.step * mult;
+                        let span = n.max - n.min + n.step;
+                        // A heading (0..359) wraps round; other numbers stop at the ends.
+                        ed.value = if span == 360 { n.min + (v - n.min).rem_euclid(span) } else { v.clamp(n.min, n.max) };
+                    }
+                    return;
+                }
+                self.armed = None;
+                let n = h.page(self.ha_cur(&h)).len() as i32;
                 if n > 0 {
                     self.ha_sel = (self.ha_sel as i32 + dir).rem_euclid(n) as usize;
                 }
             }
+        }
+    }
+
+    /// A tap on the HA entity: act, arm a confirm, or start/end an edit.
+    fn ha_tap(&mut self) {
+        let h = ha::snapshot();
+        if h.link != HaLink::Up {
+            return;
+        }
+        if let Some(ed) = self.edit.take() {
+            if !ed.dim {
+                let _ = ha::CMDS.try_send(ha::Cmd { id: ed.id, op: ha::Op::Set(ed.value) });
+            }
+            return;
+        }
+        let Some(e) = h.page(self.ha_cur(&h)).get(self.ha_sel) else { return };
+        let tap = || ha::CMDS.try_send(ha::Cmd { id: e.id.clone(), op: ha::Op::Tap });
+        match e.kind {
+            Kind::ReadOnly => {}
+            Kind::Number => {
+                if let Some(n) = e.num {
+                    let value = e.value().unwrap_or(n.min).clamp(n.min, n.max);
+                    self.edit = Some(Edit { id: e.id.clone(), value, dim: false, at: Instant::now() });
+                }
+            }
+            _ if e.confirm => {
+                let now = Instant::now();
+                if self.armed.as_ref().is_some_and(|(id, t)| *id == e.id && now < *t + ARM_FOR) {
+                    self.armed = None;
+                    let _ = tap();
+                } else {
+                    self.armed = Some((e.id.clone(), now));
+                }
+            }
+            _ => {
+                let _ = tap();
+            }
+        }
+    }
+
+    /// A long press on a dimmable light: the knob sets its brightness. A
+    /// long press while editing ends the edit (a number unsent).
+    fn ha_long(&mut self) {
+        if self.edit.take().is_some() {
+            return;
+        }
+        let h = ha::snapshot();
+        if h.link != HaLink::Up {
+            return;
+        }
+        if let Some(e) = h.page(self.ha_cur(&h)).get(self.ha_sel)
+            && let Some(l) = e.level
+        {
+            let pct = if e.is_on() { (l as i32 * 100 + 127) / 255 } else { 0 };
+            self.armed = None;
+            self.edit = Some(Edit { id: e.id.clone(), value: pct, dim: true, at: Instant::now() });
         }
     }
 
@@ -324,7 +464,15 @@ impl Ui {
             for (i, (p, _)) in PAGES.iter().enumerate() {
                 let x0 = BTN_X0 + i as i32 * BTN_PITCH;
                 if (x0..x0 + BTN_W as i32).contains(&x) {
+                    if *p == Page::Ha && self.page == Page::Ha {
+                        // HA again: the next HA page.
+                        let h = ha::snapshot();
+                        self.ha_page = (self.ha_cur(&h) + 1) % h.pages.len().max(1);
+                        self.ha_sel = 0;
+                    }
                     self.page = *p;
+                    self.armed = None;
+                    self.edit = None;
                 }
             }
             ha::VISIBLE.store(self.page == Page::Ha, core::sync::atomic::Ordering::Relaxed);
@@ -333,13 +481,7 @@ impl Ui {
                 ha::WAKE.signal(());
             }
         } else if self.page == Page::Ha && (HA_Y0..HA_Y1).contains(&y) {
-            let h = ha::snapshot();
-            if let Some(e) = h.entities.get(self.ha_sel)
-                && e.kind != Kind::ReadOnly
-                && h.link == HaLink::Up
-            {
-                let _ = ha::CMDS.try_send(self.ha_sel as u8);
-            }
+            self.ha_tap();
         } else if (FREQ_Y0..FREQ_Y1).contains(&y) && self.page == Page::Tune {
             self.step_idx = (self.step_idx + 1) % STEPS.len();
         }
@@ -480,24 +622,54 @@ impl Ui {
     /// below, and what a tap will do.
     fn draw_ha(&self, fb: &mut Frame) {
         let h = ha::snapshot();
-        let n = h.entities.len();
-        // Title line, or what is wrong with the link.
-        let (title, col): (&str, Rgb565) = match h.link {
-            HaLink::Off => ("Home Assistant", MUTED),
-            HaLink::Connecting => ("HA: connecting", WARN),
-            HaLink::Up => ("Home Assistant", MUTED),
-            HaLink::BadToken => ("HA: token refused", BAD),
-            HaLink::Down => ("HA: not reachable", BAD),
+        let pg = self.ha_cur(&h);
+        let ents = h.page(pg);
+        let n = ents.len();
+        // Title: the page name and where it is among the pages, or what is
+        // wrong with the link.
+        let mut title: String<32> = String::new();
+        let col = match h.link {
+            HaLink::Up | HaLink::Off => {
+                match h.pages.get(pg) {
+                    Some(p) if h.pages.len() > 1 => drop(write!(title, "{}  {}/{}", p.name, pg + 1, h.pages.len())),
+                    Some(p) => drop(title.push_str(&p.name)),
+                    None => drop(title.push_str("Home Assistant")),
+                }
+                ACCENT
+            }
+            other => {
+                let (t, c) = match other {
+                    HaLink::Connecting => ("HA: connecting", WARN),
+                    HaLink::BadToken => ("HA: token refused", BAD),
+                    HaLink::NotAdmin => ("HA: token not admin", BAD),
+                    _ => ("HA: not reachable", BAD),
+                };
+                let _ = title.push_str(t);
+                c
+            }
         };
-        text(fb, &F_SMALL, title, 180, 62, col);
+        text(fb, &F_SMALL, &title, 180, 62, col);
 
-        if h.link == HaLink::Off || n == 0 {
-            let what = if h.link == HaLink::Off { "Set HA address and token" } else { "Add entities" };
-            text(fb, &F_MID, what, 180, 150, FG);
-            text(fb, &F_SMALL, "on the dial's web page:", 180, 180, DIM);
-            let mut url: String<32> = String::new();
-            let _ = write!(url, "http://{}/", shared::ip().as_str());
-            text(fb, &F_MID, &url, 180, 210, ACCENT);
+        let help: Option<[&str; 2]> = match h.link {
+            HaLink::Off => Some(["Set HA address", "and token on"]),
+            HaLink::NotAdmin => Some(["Use an HA admin", "user's token on"]),
+            _ if n == 0 && h.link == HaLink::Up => Some(["In HA, label entities", "\"Dial: <page>\""]),
+            _ => None,
+        };
+        if let Some([a, b]) = help {
+            text(fb, &F_MID, a, 180, 140, FG);
+            text(fb, &F_MID, b, 180, 166, FG);
+            if h.link == HaLink::Up {
+                text(fb, &F_SMALL, "each label is one page", 180, 200, DIM);
+            } else {
+                let mut url: String<32> = String::new();
+                let _ = write!(url, "http://{}/", shared::ip().as_str());
+                text(fb, &F_MID, &url, 180, 204, ACCENT);
+            }
+            return;
+        }
+        if n == 0 {
+            text(fb, &F_MID, "...", 180, 156, DIM);
             return;
         }
         let sel = self.ha_sel.min(n - 1);
@@ -506,34 +678,61 @@ impl Ui {
         text(fb, &F_TINY, &pos, 180, 82, DIM);
 
         if n > 1 {
-            let prev = &h.entities[(sel + n - 1) % n];
+            let prev = &ents[(sel + n - 1) % n];
             text(fb, &F_SMALL, &fit(&F_SMALL, &prev.name, 230), 180, 114, DIM);
         }
         if n > 2 {
-            let next = &h.entities[(sel + 1) % n];
-            text(fb, &F_SMALL, &fit(&F_SMALL, &next.name, 230), 180, 250, DIM);
+            let next = &ents[(sel + 1) % n];
+            text(fb, &F_SMALL, &fit(&F_SMALL, &next.name, 230), 180, 254, DIM);
         }
 
-        let e = &h.entities[sel];
+        let e = &ents[sel];
         text(fb, &F_PAGE, &fit(&F_PAGE, &e.name, 280), 180, 156, FG);
 
-        if e.state.is_empty() {
+        let editing = self.edit.as_ref().filter(|ed| ed.id == e.id);
+        let armed = self.armed.as_ref().is_some_and(|(id, _)| *id == e.id);
+        let mut v: String<28> = String::new();
+        if let Some(ed) = editing {
+            // The knob owns this entity: amber pill with the new value.
+            let hint = if ed.dim {
+                let _ = write!(v, "{}%", ed.value);
+                "turn to dim, tap when done"
+            } else {
+                let _ = write!(v, "{}", ed.value);
+                if e.num.is_some_and(|n| n.go) { "turn, then tap to go" } else { "turn, then tap to set" }
+            };
+            big_pill(fb, &v, WARN, BG);
+            text(fb, &F_TINY, hint, 180, 234, WARN);
+        } else if e.state.is_empty() {
             text(fb, &F_MID, "...", 180, 206, DIM);
-        } else if e.state == "not found" {
-            text(fb, &F_SMALL, "not in HA: check the id", 180, 204, WARN);
-        } else if e.state == "unavailable" {
+        } else if e.unavailable() {
             text(fb, &F_SMALL, "unavailable", 180, 204, WARN);
+        } else if armed {
+            big_pill(fb, "TAP AGAIN", WARN, BG);
+            text(fb, &F_TINY, "to confirm", 180, 234, WARN);
         } else {
             match e.kind {
                 Kind::Toggle => {
                     let on = e.is_on();
                     let (bg, fg) = if on { (ACCENT, ACCENT_ON) } else { (BTN, BTN_TXT) };
-                    big_pill(fb, if on { "ON" } else { "OFF" }, bg, fg);
+                    match (on, e.level) {
+                        (true, Some(l)) => drop(write!(v, "ON {}%", (l as u32 * 100 + 127) / 255)),
+                        (true, None) => drop(v.push_str("ON")),
+                        (false, _) => drop(v.push_str("OFF")),
+                    }
+                    big_pill(fb, &v, bg, fg);
+                    if e.level.is_some() {
+                        text(fb, &F_TINY, "hold to dim", 180, 234, DIM);
+                    }
                 }
                 Kind::Run => big_pill(fb, "RUN", BLUE_BG, BLUE),
                 Kind::Press => big_pill(fb, "PRESS", BLUE_BG, BLUE),
+                Kind::Number => {
+                    let _ = write!(v, "{}", e.value().unwrap_or(0));
+                    big_pill(fb, &v, BLUE_BG, BLUE);
+                    text(fb, &F_TINY, "tap to change", 180, 234, DIM);
+                }
                 Kind::ReadOnly => {
-                    let mut v: String<28> = String::new();
                     let _ = write!(v, "{}", e.state.as_str());
                     if !e.unit.is_empty() {
                         let _ = write!(v, " {}", e.unit.as_str());
@@ -606,18 +805,36 @@ impl Ui {
         let track = RGB8::new(10, 14, 28);
         let mut leds = [track; RING_LEDS];
         if self.page == Page::Ha {
-            // One LED per entity: lit when on, the selected one brighter.
             let h = ha::snapshot();
-            if matches!(h.link, HaLink::BadToken | HaLink::Down) {
+            if matches!(h.link, HaLink::BadToken | HaLink::NotAdmin | HaLink::Down) {
                 leds = [RGB8::new(60, 0, 0); RING_LEDS];
+            } else if let Some(ed) = &self.edit {
+                if ed.dim {
+                    // Brightness as a warm bar round the ring.
+                    let n = (ed.value as usize * RING_LEDS).div_ceil(100);
+                    for l in leds.iter_mut().take(n) {
+                        *l = RGB8::new(255, 150, 50);
+                    }
+                } else if let Some(n) = h.entities.iter().find(|e| e.id == ed.id).and_then(|e| e.num) {
+                    // The value as one dot (a heading points its way round).
+                    let span = (n.max - n.min + n.step).max(1);
+                    let i = ((ed.value - n.min) * RING_LEDS as i32 / span).clamp(0, RING_LEDS as i32 - 1);
+                    leds[i as usize] = RGB8::new(255, 150, 0);
+                }
             } else {
-                for (i, e) in h.entities.iter().enumerate().take(RING_LEDS) {
+                // One LED per entity: lit when on, the selected one brighter,
+                // red while a confirm tap is pending.
+                for (i, e) in h.page(self.ha_cur(&h)).iter().enumerate().take(RING_LEDS) {
                     let sel = i == self.ha_sel;
-                    leds[i] = match (e.is_on(), sel) {
-                        (true, true) => RGB8::new(255, 170, 40),
-                        (true, false) => RGB8::new(120, 70, 0),
-                        (false, true) => RGB8::new(60, 90, 200),
-                        (false, false) => RGB8::new(20, 24, 40),
+                    leds[i] = if sel && self.armed.is_some() {
+                        RGB8::new(255, 40, 0)
+                    } else {
+                        match (e.is_on(), sel) {
+                            (true, true) => RGB8::new(255, 170, 40),
+                            (true, false) => RGB8::new(120, 70, 0),
+                            (false, true) => RGB8::new(60, 90, 200),
+                            (false, false) => RGB8::new(20, 24, 40),
+                        }
                     };
                 }
             }

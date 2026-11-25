@@ -209,7 +209,8 @@ async fn main(spawner: Spawner) -> ! {
     // drawing and blocking SPI, which on this core delayed the knob, Wi-Fi
     // and the radio link (the dial felt sluggish and dropped detents).
     let led_ring = st.led_ring;
-    let app_stack = mk_static!(CoreStack<16384>, CoreStack::new());
+    // 24 KB: the UI copies the HA state (~4 KB) a few times per frame.
+    let app_stack = mk_static!(CoreStack<24576>, CoreStack::new());
     esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
         let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
         exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring).unwrap()));
