@@ -7,7 +7,7 @@ Embassy, `no_std`).
 
 > **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
 > tuning and the LED ring work. Touch pages and the TCI link are not yet
-> confirmed. The **HA pages** (2026-11-25) read their entities from HA labels:
+> confirmed. The **HA pages** (2026-11-25) show Manoj's own list of HA entities:
 > list pages, yes/no prompts, a light dimmer, a rotator compass and a
 > lightning screen.
 > See HANDOVER.md for the bring-up checklist.
@@ -27,10 +27,9 @@ Embassy, `no_std`).
   - **VOL:** slice AF level.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
-  - **HA:** Home Assistant entities, picked in HA with labels. Each HA
-    label named `Dial: <page>` is one page; start the name with a number to
-    set the order (`Dial: 1 Shack`, `Dial: 2 Lightning`; the number isn't
-    shown). The pill at the top (`< Shack 1/5 >`) changes page: tap its
+  - **HA:** Home Assistant entities in five pages: 1 Shack, 2 Lightning,
+    3 Readings, 4 Lights, 5 Home. The pages and their entity IDs are
+    listed in `src/ha_pages.j2` (edit there; the number isn't shown). The pill at the top (`< Shack 1/5 >`) changes page: tap its
     left or right half (or tap **HA** again). Four rows show at a time;
     the knob moves the highlight and a tap acts on the row you touch:
     - lights, input booleans, fans: one tap toggles;
@@ -86,13 +85,11 @@ Pick one on the settings page.
    your name (bottom left), open the **Security** tab, and under
    **Long-lived access tokens** click **Create token**. On the dial's settings
    page, fill in **HA address** (`<ha-host>`) and paste the token. The
-   token must belong to an admin, because the dial reads the labels through
-   HA's template API, which HA keeps for admins (a non-admin token shows
-   "HA: token not admin"). Then, in HA, go to **Settings → Areas, labels &
-   zones → Labels → Create label**, name it `Dial: <page>`, and add the
-   label to entities (an entity's settings, or select several in
-   **Settings → Devices & services → Entities** and use **Add label**). Up
-   to 6 pages and 40 entities, pages in label order, entities by name. The
+   token must belong to an admin, because the dial reads its entities
+   through HA's template API, which HA keeps for admins (a non-admin token
+   shows "HA: token not admin"). Nothing needs setting up in HA: the pages
+   and entities are listed in `src/ha_pages.j2` (up to 6 pages and 40
+   entities, in the order written). The
    dial shows each entity's HA name exactly as HA has it (cut with ".." if
    it doesn't fit); it never shortens or rewords names.
 5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
@@ -144,7 +141,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
-| `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities from `Dial:` labels |
+| `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
 | `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |

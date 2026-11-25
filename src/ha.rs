@@ -1,9 +1,9 @@
 //! Home Assistant link for the HA pages: reads the pages and their entities
-//! from HA labels and acts on them over HA's REST API.
+//! and acts on them over HA's REST API.
 //!
-//! - Pages: every HA label named `Dial: <page>` is one page, holding the
-//!   entities that carry the label. Pages and entities come in alphabetical
-//!   order. The operator edits them in HA; nothing is listed on the dial.
+//! - Pages: Manoj's own list of pages and entity IDs, in his order, written
+//!   in src/ha_pages.j2 (HA labels are not used: 2026-11-25). HA supplies
+//!   each entity's name and state; names are shown exactly as HA has them.
 //! - State: one `POST /api/template` renders [`TEMPLATE`] (src/ha_pages.j2),
 //!   which returns every page and entity as `|`-separated lines (about 1 KB).
 //!   Template rendering needs an **admin** user's token: a 401 there with a
@@ -277,7 +277,7 @@ impl Ha<'_> {
     /// fits in `buf`).
     async fn request<'b>(&self, method: &str, path: &str, body: &str, buf: &'b mut [u8]) -> Result<&'b str, Fail> {
         let mut rx = [0u8; 2048];
-        let mut tx = [0u8; 1536];
+        let mut tx = [0u8; 3072]; // the template request is ~2.2 KB
         let mut sock = TcpSocket::new(self.stack, &mut rx, &mut tx);
         sock.set_timeout(Some(Duration::from_secs(5)));
         let r = async {

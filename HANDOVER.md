@@ -218,6 +218,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **HA labels dropped; pages are Manoj's list in the template (2026-11-25,
+  flashed):** labels kept going round in circles (each page needed another
+  HA change and his OK). `src/ha_pages.j2` now holds his five pages and
+  entity IDs in his order; HA only supplies names and states. The `Dial:`
+  labels in HA (old and new) are no longer used; they can be deleted in HA
+  whenever he likes, the dial doesn't care.
+  The request is now ~2.2 KB: the socket's send buffer went 1536 -> 3072
+  bytes (with 1536 every poll failed with `Connect` / `Io("write")`). Core-0
+  stack left: 31.4 KB.
+
 - **Only numbered Dial: labels are read (2026-11-25, flashed):** the old
   `Dial: Lights` / `Dial: Shack` / `Dial: Status` labels put items Manoj had
   not chosen on the dial (Upstairs, Foyer Light, Mbr 1, Monitor, FlexRadio,
