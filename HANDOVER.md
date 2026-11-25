@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25)
 
 ---
 
@@ -176,6 +176,48 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   again to step to Shack / Status. Confirm taps, rotator and dimming not
   yet reported.
 
+- **HA screens redesigned (2026-11-25, flashed; Manoj: "works"):** Manoj
+  found the one-entity view plain and hard to use, and couldn't specify a
+  design in words, so screens are now reviewed as PNGs first. New crate
+  **`view/`** (`dial-view`, no_std): `model.rs` (HA types + `parse`, moved
+  from ha.rs), `theme.rs` (colours, fonts, text helpers, moved from ui.rs),
+  `icons.rs` (bulb/power/play/scene/gauge/compass/bolt drawn with
+  primitives), `ha_view.rs` (drawing, plus the bottom bar every page
+  shares), `ha_input.rs` (knob/tap rules returning an `Action`). New tool
+  **`tools/render/`** draws the same code into 360x360 PNGs on the Mac from
+  `tools/render/src/sample.txt` (its README has the command; run from
+  outside the repo so the Xtensa config doesn't apply). Screens:
+  - top pill `< Shack 1/5 >`, same place on all HA views; tap left/right
+    half for previous/next page; `< back` inside an opened item;
+  - list: 4 rows, icon disc, name, state chip; knob moves, tap acts on
+    the row under the finger; scroll dots on the right;
+  - yes/no prompt for switches, scripts, scenes, buttons (NO default, knob
+    picks, closes as NO after 5 s); replaces "TAP AGAIN";
+  - dimmable light: a tap opens it (brightness arc round the rim, big %),
+    the knob dims at once, a tap is on/off;
+  - rotator (`input_number.*_target` in degrees with a `_go` script): a tap
+    opens a 16-point compass, teal wedge = `sensor.*heading*`, amber =
+    target; knob sets, centre tap = GO; while turning the centre is STOP
+    (`script.<x>_stop`, new `ha::Op::Stop`);
+  - a page named "Lightning" is drawn as its own screen: storm state,
+    last strike, threshold / reconnect, big ANT (state = first switch on
+    the page, action = script with "ant") and BYPASS (binary_sensor
+    `*bypass`, script with "byp") buttons, each behind the prompt;
+  - long press backs out. Page names may start with a number for order
+    (`Dial: 1 Shack`); the number is hidden. Template now also sends
+    timestamps as local HH:MM, drops " Socket" from names, and a STOP flag.
+  Memory: ENT_MAX 40 (was 24). Template body and the 6 KB reply buffer are
+  `ConstStaticCell`s; the UI's own copy of the HA state lives in **PSRAM**
+  after the framebuffer (main.rs), and the UI core stack is back to 16 KB.
+  Why: with the copy in DRAM and a 24 KB UI stack, `.bss` left core 0 only
+  8 KB of stack and the board hung at boot (first a stack-guard panic while
+  spawning the HA task, then a silent hang mid log line). Core 0 now has
+  33.6 KB again (`xtensa-esp32s3-elf-size -A` → `.stack`).
+  **Not done yet:** the HA label/name changes for the new pages (`Dial: 1
+  Shack` … `Dial: 5 Home`, dashboard names such as 13.8V, LZ1AQ, Flex
+  Radio) were blocked by the permission check; Manoj to approve or do them
+  in HA. Until then the dial shows the old Lights / Shack / Status labels.
+
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
   (`OtherCoreRunning`), so saving from the LAN settings page showed "Could
@@ -203,12 +245,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 8. Knob direction: GPIO1 = clockwise per sources. Swap if reversed.
 9. Haptic tick and LED ring (GPIO0, 13 LEDs, GRB).
 10. TCI link against AetherSDR with its TCI server enabled.
-11. HA pages: with an admin token saved, the title shows the label's page
-    name ("Lights  1/3"), tap HA again for the next page, names and states
-    fill in, the knob scrolls, a light toggles on one tap, a switch or
-    script needs TAP AGAIN, the rotator target turns the rotator, a long
-    press dims a dimmable light, and the ring follows. Check the five
-    page-bar buttons are easy to hit.
+11. HA pages: with an admin token saved, the top pill shows the page
+    ("Lights 1/3"); tapping its halves (or HA again) changes page; the knob
+    moves the highlight; a plain light toggles on one tap; a switch or
+    script asks NO/YES; a dimmable light opens and the knob dims it; the
+    rotator opens the compass and GO / STOP work; the Lightning page's ANT
+    and BYPASS ask first. Manoj reported "works" on 2026-11-25 (old labels).
 
 ## Decisions
 
@@ -244,9 +286,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA pages: label-driven pages work with Manoj's admin token (Lights
-   page toggles confirmed); rest of checklist item 11 still to check. Manoj still to report how the
-   pages and ring look. Idea: HA WebSocket push instead of polling.
+7. HA pages: redesigned screens flashed and working. Still to do: the new
+   labels and dashboard names in HA (needs Manoj's OK); then check the
+   Lightning page and compass with the real labels. Next per plan: TX
+   screen (LP-700 + SPE meters), then UberSDR over Bluetooth. Idea: HA
+   WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 

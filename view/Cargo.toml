@@ -1,0 +1,11 @@
+[package]
+edition = "2024"
+name    = "dial-view"
+version = "0.1.0"
+description = "Knob Dial screens without hardware: HA model, colours, fonts and drawing. Used by the firmware and by tools/render on the Mac."
+
+[dependencies]
+embedded-graphics = "0.8.2"
+heapless          = "0.9.4"
+libm              = "0.2"
+u8g2-fonts        = { version = "0.9.1", features = ["embedded_graphics_textstyle"] }

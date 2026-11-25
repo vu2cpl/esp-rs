@@ -72,6 +72,7 @@ embassy-futures   = "0.1.2"
 heapless          = "0.9.4"
 embedded-graphics = "0.8.2"
 u8g2-fonts        = { version = "0.9.1", features = ["embedded_graphics_textstyle"] }
+dial-view         = { path = "view" }
 esp-hal-smartled  = { version = "0.18.0", features = ["esp32s3"] }
 smart-leds        = "0.4.0"
 esp-storage       = { version = "0.10.0", features = ["esp32s3"] }

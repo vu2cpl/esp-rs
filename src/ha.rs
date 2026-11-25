@@ -15,7 +15,7 @@
 //! connection: HA is on the LAN (<ha-host>:8123).
 //!
 //! Like [`crate::radio`], the UI never talks to the link: it reads
-//! [`snapshot`], sends [`Cmd`]s into [`CMDS`] (brightness through [`DIM`],
+//! [`read_into`], sends [`Cmd`]s into [`CMDS`] (brightness through [`DIM`],
 //! which keeps only the latest), and redraws on `radio::CHANGED`.
 
 use core::{
@@ -33,119 +33,16 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Timer, with_timeout};
 use embedded_io_async::Write;
-use heapless::{String, Vec};
+use heapless::String;
+use static_cell::ConstStaticCell;
 
 use crate::{radio, settings::Settings};
 
-/// Most pages (`Dial: ...` labels) and entities over all pages.
-pub const PAGES_MAX: usize = 6;
-pub const ENT_MAX: usize = 24;
+pub use dial_view::model::{Entity, HaLink, HaState, Kind, parse};
+use dial_view::model::kind_of;
 
 /// The template the dial asks HA to render (see the module docs).
 const TEMPLATE: &str = include_str!("ha_pages.j2");
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum HaLink {
-    /// No HA address on the settings page.
-    Off,
-    Connecting,
-    Up,
-    /// HA answered 401: the token is wrong or was revoked.
-    BadToken,
-    /// The token works but its user is not an admin (template refused).
-    NotAdmin,
-    /// Can't reach HA (or it didn't answer).
-    Down,
-}
-
-/// What the dial does with an entity, from its domain.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    /// on/off: tap toggles.
-    Toggle,
-    /// scene / script: tap runs it.
-    Run,
-    /// button: tap presses it.
-    Press,
-    /// input_number: tap to edit, the knob sets the value, tap sends it.
-    Number,
-    /// sensors and anything else: shown, not touched.
-    ReadOnly,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Num {
-    pub min: i32,
-    pub max: i32,
-    pub step: i32,
-    /// A `script.<x>_go` exists for this `input_number.<x>_target`: sending
-    /// the value also runs it (the rotator's GO).
-    pub go: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct Entity {
-    pub id: String<64>,
-    /// HA's name, without a "Shack " prefix and a "(...)" tail.
-    pub name: String<32>,
-    /// HA's state ("on", "off", "21.5", "unavailable"...).
-    pub state: String<16>,
-    pub unit: String<8>,
-    pub kind: Kind,
-    /// A tap must be confirmed with a second tap (everything that acts except
-    /// lights, input_booleans, fans and media players).
-    pub confirm: bool,
-    /// Dimmable lights: HA's brightness, 0..=255 (0 while off).
-    pub level: Option<u8>,
-    pub num: Option<Num>,
-}
-
-impl Entity {
-    pub fn is_on(&self) -> bool {
-        matches!(self.state.as_str(), "on" | "open" | "playing" | "home" | "unlocked")
-    }
-
-    pub fn unavailable(&self) -> bool {
-        matches!(self.state.as_str(), "unavailable" | "unknown" | "")
-    }
-
-    /// The state as a whole number ("315.0" -> 315).
-    pub fn value(&self) -> Option<i32> {
-        self.state.parse::<f32>().ok().map(|v| libm::roundf(v) as i32)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct HaPage {
-    pub name: String<16>,
-    /// The page's entities are `entities[start..start + len]`.
-    pub start: u8,
-    pub len: u8,
-}
-
-#[derive(Clone, Debug)]
-pub struct HaState {
-    pub link: HaLink,
-    pub pages: Vec<HaPage, PAGES_MAX>,
-    pub entities: Vec<Entity, ENT_MAX>,
-}
-
-impl HaState {
-    const fn new() -> Self {
-        Self { link: HaLink::Off, pages: Vec::new(), entities: Vec::new() }
-    }
-
-    pub fn page(&self, p: usize) -> &[Entity] {
-        match self.pages.get(p) {
-            Some(pg) => {
-                let a = (pg.start as usize).min(self.entities.len());
-                let b = (a + pg.len as usize).min(self.entities.len());
-                &self.entities[a..b]
-            }
-            None => &[],
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -153,6 +50,8 @@ pub enum Op {
     Tap,
     /// input_number: set this value (and run its GO script).
     Set(i32),
+    /// input_number with a STOP script: run it (the rotator's STOP).
+    Stop,
 }
 
 #[derive(Clone, Debug)]
@@ -171,8 +70,17 @@ pub static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The UI sets this while an HA page is on screen (faster polling).
 pub static VISIBLE: AtomicBool = AtomicBool::new(false);
 
-pub fn snapshot() -> HaState {
-    STATE.lock(|s| s.borrow().clone())
+/// Copy HA's state into `out` in place (no big copy on the stack: the
+/// state is several KB).
+pub fn read_into(out: &mut HaState) {
+    STATE.lock(|s| {
+        let s = s.borrow();
+        out.link = s.link;
+        out.pages.clear();
+        let _ = out.pages.extend_from_slice(&s.pages);
+        out.entities.clear();
+        let _ = out.entities.extend_from_slice(&s.entities);
+    });
 }
 
 fn update(f: impl FnOnce(&mut HaState)) {
@@ -180,95 +88,14 @@ fn update(f: impl FnOnce(&mut HaState)) {
     radio::CHANGED.signal(());
 }
 
-fn kind_of(domain: &str) -> (Kind, bool) {
-    match domain {
-        // One tap, no confirm: harmless to get wrong.
-        "light" | "input_boolean" | "fan" | "media_player" => (Kind::Toggle, false),
-        // Confirm: these switch shack power or move things.
-        "switch" | "automation" | "siren" | "humidifier" | "cover" => (Kind::Toggle, true),
-        "scene" | "script" => (Kind::Run, true),
-        "button" | "input_button" => (Kind::Press, true),
-        "input_number" => (Kind::Number, false),
-        _ => (Kind::ReadOnly, false),
-    }
-}
-
-/// Copy text the screen fonts can draw (ASCII only), trimmed.
-fn ascii<const N: usize>(v: &str) -> String<N> {
-    let mut out: String<N> = String::new();
-    for c in v.trim().chars() {
-        let c = match c {
-            // "27 °C" -> "27 C", "313 °" -> "313": the font has no degree sign.
-            '°' => continue,
-            c if c.is_ascii() && !c.is_ascii_control() => c,
-            _ => '-',
-        };
-        if out.push(c).is_err() {
-            break;
-        }
-    }
-    let t = out.trim_end().len();
-    out.truncate(t);
-    out
-}
-
-/// Parse the template's output: `P|<page>` starts a page, then
-/// `E|<id>|<name>|<state>|<unit>|<extra>` per entity. `extra` is the
-/// brightness of a dimmable light, or `min,max,step,go` of an input_number.
-fn parse(body: &str, st: &mut HaState) {
-    st.pages.clear();
-    st.entities.clear();
-    for line in body.lines() {
-        let mut f = line.split('|');
-        match f.next() {
-            Some("P") => {
-                let name = ascii(f.next().unwrap_or(""));
-                let start = st.entities.len() as u8;
-                if st.pages.push(HaPage { name, start, len: 0 }).is_err() {
-                    break;
-                }
-            }
-            Some("E") => {
-                let Some(page) = st.pages.last_mut() else { continue };
-                let id = f.next().unwrap_or("");
-                let mut name: String<32> = ascii(f.next().unwrap_or(id));
-                // "rotator target" -> "Rotator target" once the prefix is gone.
-                if let Some(c) = name.chars().next()
-                    && c.is_ascii_lowercase()
-                {
-                    let rest: String<32> = ascii(&name[1..]);
-                    name.clear();
-                    let _ = name.push(c.to_ascii_uppercase());
-                    let _ = name.push_str(&rest);
-                }
-                let state = ascii(f.next().unwrap_or(""));
-                let unit = ascii(f.next().unwrap_or(""));
-                let extra = f.next().unwrap_or("");
-                let domain = id.split('.').next().unwrap_or("");
-                let (kind, confirm) = kind_of(domain);
-                let level = if domain == "light" { extra.parse::<u8>().ok() } else { None };
-                let num = if kind == Kind::Number {
-                    let mut n = extra.split(',').map(|v| v.parse::<i32>().unwrap_or(0));
-                    let (min, max, step, go) =
-                        (n.next().unwrap_or(0), n.next().unwrap_or(100), n.next().unwrap_or(1), n.next() == Some(1));
-                    Some(Num { min, max: max.max(min), step: step.max(1), go })
-                } else {
-                    None
-                };
-                let e = Entity { id: ascii(id), name, state, unit, kind, confirm, level, num };
-                if st.entities.push(e).is_err() {
-                    break;
-                }
-                page.len += 1;
-            }
-            _ => {}
-        }
-    }
-}
+/// The template request body and the reply buffer live in static memory:
+/// inside the task's future they overflowed the boot stack while it was
+/// spawned (2026-11-25).
+static BODY: ConstStaticCell<String<3072>> = ConstStaticCell::new(String::new());
+static BUF: ConstStaticCell<[u8; 6144]> = ConstStaticCell::new([0; 6144]);
 
 /// `{"template": "<TEMPLATE>"}` with the JSON escapes.
-fn template_body() -> String<1536> {
-    let mut b: String<1536> = String::new();
+fn template_body(b: &mut String<3072>) {
     let _ = b.push_str("{\"template\":\"");
     for c in TEMPLATE.chars() {
         match c {
@@ -279,7 +106,6 @@ fn template_body() -> String<1536> {
         }
     }
     let _ = b.push_str("\"}");
-    b
 }
 
 pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
@@ -297,12 +123,17 @@ pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
     } else {
         update(|s| s.link = HaLink::Connecting);
     }
-    let ha = Ha { stack, ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port), token: &st.ha_token, body: template_body() };
+    let body = BODY.take();
+    template_body(body);
+    let ha = Ha { stack, ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port), token: &st.ha_token, body };
+    // Reply buffer for the template poll (up to ENT_MAX entities at ~90
+    // bytes a line).
+    let buf = BUF.take();
 
     loop {
         stack.wait_config_up().await;
         if !st.ha_token.is_empty() {
-            ha.poll().await;
+            ha.poll(buf).await;
         }
         let wait = if VISIBLE.load(Ordering::Relaxed) { 3 } else { 30 };
         let idle = select(WAKE.wait(), Timer::after(Duration::from_secs(wait)));
@@ -332,7 +163,7 @@ struct Ha<'a> {
     stack: Stack<'static>,
     ep: IpEndpoint,
     token: &'a str,
-    body: String<1536>,
+    body: &'static String<3072>,
 }
 
 #[derive(Debug)]
@@ -344,9 +175,8 @@ enum Fail {
 }
 
 impl Ha<'_> {
-    async fn poll(&self) {
-        let mut buf = [0u8; 4096];
-        let link = match self.request("POST", "/api/template", &self.body, &mut buf).await {
+    async fn poll(&self, buf: &mut [u8]) {
+        let link = match self.request("POST", "/api/template", self.body, buf).await {
             Ok(body) => {
                 STATE.lock(|s| parse(body, &mut s.borrow_mut()));
                 HaLink::Up
@@ -406,6 +236,13 @@ impl Ha<'_> {
                 }
                 let _ = write!(body, "{{\"entity_id\":\"{id}\"}}");
                 self.service(domain, service, &body).await;
+            }
+            Op::Stop => {
+                // input_number.rotator_target -> script.rotator_stop
+                let obj = id.split_once('.').map(|(_, o)| o).unwrap_or("");
+                let base = obj.strip_suffix("_target").unwrap_or(obj);
+                let _ = write!(body, "{{\"entity_id\":\"script.{base}_stop\"}}");
+                self.service("script", "turn_on", &body).await;
             }
             Op::Set(v) => {
                 let mut s: String<16> = String::new();

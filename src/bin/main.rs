@@ -85,6 +85,16 @@ async fn main(spawner: Spawner) -> ! {
     // SAFETY: the PSRAM region is ours alone (no PSRAM heap is registered).
     let fb_mem: &'static mut [u8] = unsafe { core::slice::from_raw_parts_mut(ptr, FB_BYTES) };
     let fb = Frame::new(fb_mem);
+    // The UI's copy of the HA state (~6 KB) goes in PSRAM after the frame:
+    // in DRAM it came off core 0's stack (see app_stack below).
+    let ha_at = (ptr as usize + FB_BYTES).next_multiple_of(core::mem::align_of::<ha::HaState>());
+    assert!(ha_at + core::mem::size_of::<ha::HaState>() <= ptr as usize + len);
+    let ha_copy: &'static mut ha::HaState = unsafe {
+        const EMPTY: ha::HaState = ha::HaState::new();
+        let p = ha_at as *mut ha::HaState;
+        p.write(EMPTY);
+        &mut *p
+    };
 
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
@@ -209,11 +219,13 @@ async fn main(spawner: Spawner) -> ! {
     // drawing and blocking SPI, which on this core delayed the knob, Wi-Fi
     // and the radio link (the dial felt sluggish and dropped detents).
     let led_ring = st.led_ring;
-    // 24 KB: the UI copies the HA state (~4 KB) a few times per frame.
-    let app_stack = mk_static!(CoreStack<24576>, CoreStack::new());
+    // 16 KB: the UI keeps its HA copy in its own task, not on the stack. Every
+    // KB here comes off core 0's stack (what .bss leaves over): at 24 KB with
+    // the bigger HA state, core 0 had 8 KB left and hung at boot (2026-11-25).
+    let app_stack = mk_static!(CoreStack<16384>, CoreStack::new());
     esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
         let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
-        exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring).unwrap()));
+        exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring, ha_copy).unwrap()));
     });
     loop {
         Timer::after(Duration::from_secs(3600)).await;
@@ -221,8 +233,8 @@ async fn main(spawner: Spawner) -> ! {
 }
 
 #[embassy_executor::task]
-async fn ui_task(panel: Panel, fb: Frame, led_ring: bool) {
-    ui::Ui::new(led_ring).run(panel, fb).await
+async fn ui_task(panel: Panel, fb: Frame, led_ring: bool, ha: &'static mut ha::HaState) {
+    ui::Ui::new(led_ring, ha).run(panel, fb).await
 }
 
 #[embassy_executor::task]

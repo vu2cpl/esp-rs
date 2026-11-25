@@ -7,8 +7,9 @@ Embassy, `no_std`).
 
 > **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
 > tuning and the LED ring work. Touch pages and the TCI link are not yet
-> confirmed. The **HA pages** (2026-11-25) read their entities from HA labels,
-> with a confirm tap for risky entities, rotator heading and light dimming.
+> confirmed. The **HA pages** (2026-11-25) read their entities from HA labels:
+> list pages, yes/no prompts, a light dimmer, a rotator compass and a
+> lightning screen.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
@@ -21,22 +22,27 @@ Embassy, `no_std`).
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
   - **HA:** Home Assistant entities, picked in HA with labels. Each HA
-    label named `Dial: <page>` (e.g. `Dial: Shack`) is one page; tap **HA**
-    again for the next page. The knob scrolls through the page's entities.
-    Tap the middle of the screen to act:
+    label named `Dial: <page>` is one page; start the name with a number to
+    set the order (`Dial: 1 Shack`, `Dial: 2 Lightning`; the number isn't
+    shown). The pill at the top (`< Shack 1/5 >`) changes page: tap its
+    left or right half (or tap **HA** again). Four rows show at a time;
+    the knob moves the highlight and a tap acts on the row you touch:
     - lights, input booleans, fans: one tap toggles;
-    - switches, scripts, scenes, buttons, covers: the first tap shows
-      **TAP AGAIN**, and a second tap within 3 s acts;
-    - an `input_number` (the rotator target): a tap lets the knob set the
-      value and a second tap sends it. For `input_number.<x>_target` the
-      dial also runs `script.<x>_go` with `heading` set, so the rotator turns;
-    - a dimmable light: a long press lets the knob dim it (sent as you turn);
-      tap when done;
-    - sensors show their value.
+    - switches, scripts, scenes, buttons, covers: a **NO / YES** card asks
+      first (NO is the default; the knob picks; it closes as NO after 5 s);
+    - a dimmable light opens with a brightness arc round the rim: the knob
+      dims it at once, a tap switches it on or off;
+    - the rotator target (`input_number.<x>_target` in degrees, with a
+      `script.<x>_go`) opens a compass: the teal wedge is the heading
+      (`sensor.*heading*` on the same page), amber the target. Turn the knob
+      and tap **GO**; while it turns, the centre is **STOP**
+      (`script.<x>_stop`);
+    - a page named **Lightning** is its own screen: storm state, last
+      strike, and big **ANT** and **BYPASS** buttons (each asks first);
+    - sensors show their value; a long press backs out.
 
-    The LED ring has one LED per entity: amber when on, the selected one
-    brighter, red while a tap waits for its confirm. While the knob edits a
-    value, the ring shows the brightness or the heading.
+    The LED ring follows: one LED per row, the brightness bar while
+    dimming, heading and target on the compass.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -80,8 +86,8 @@ Pick one on the settings page.
    zones → Labels → Create label**, name it `Dial: <page>`, and add the
    label to entities (an entity's settings, or select several in
    **Settings → Devices & services → Entities** and use **Add label**). Up
-   to 6 pages and 24 entities, in alphabetical order. The dial drops a
-   leading "Shack" and a trailing "(...)" from names.
+   to 6 pages and 40 entities, pages in label order, entities by name. The
+   dial drops a leading "Shack", a trailing "Socket" and "(...)" from names.
 5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
@@ -126,6 +132,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/st77916_init.rs` | Vendor panel init table (generated, don't edit) |
 | `src/hw.rs` | Knob, CST816 touch, DRV2605 haptic, LED ring |
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
+| `view/` | `dial-view` crate: HA model, colours/fonts, icons, HA screens and knob/tap rules, shared with the renderer |
+| `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
