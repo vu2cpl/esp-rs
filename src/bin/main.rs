@@ -101,24 +101,22 @@ async fn main(spawner: Spawner) -> ! {
 
     // The UberSDR screen's spectrum, waterfall and scale (~260 KB), after it, and the rim table.
     let wf = {
-        use dial_view::uber_view::{SPEC_H, W, WF_ROWS};
-        let n = W * (SPEC_H + WF_ROWS + 20);
+        use dial_view::uber_view::{PIC_ROWS, W};
+        let n = W * PIC_ROWS;
         let at = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4);
         assert!(at + n * 2 <= ptr as usize + len);
         let all: &'static mut [u16] = unsafe { core::slice::from_raw_parts_mut(at as *mut u16, n) };
-        let (spec, rest) = all.split_at_mut(W * SPEC_H);
-        let (ring, scale) = rest.split_at_mut(W * WF_ROWS);
         // The rim's pixel table (~110 KB) after those.
         let rat = (at + n * 2).next_multiple_of(4);
         assert!(rat + dial_view::uber_view::RIM_WORDS * 4 <= ptr as usize + len);
         let rim: &'static mut [u32] = unsafe { core::slice::from_raw_parts_mut(rat as *mut u32, dial_view::uber_view::RIM_WORDS) };
-        dial_view::uber_view::Waterfall::new(spec, ring, scale, rim)
+        dial_view::uber_view::Waterfall::new(all, rim)
     };
     // The settings page workers' memory (~15 KB each), after the rim table:
     // in DRAM it took core 0's stack, which Bluetooth needed (2026-11-25).
     let mut http_mem = {
-        use dial_view::uber_view::{RIM_WORDS, SPEC_H, W, WF_ROWS};
-        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * (SPEC_H + WF_ROWS + 20) * 2;
+        use dial_view::uber_view::{PIC_ROWS, RIM_WORDS, W};
+        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
         let sz = core::mem::size_of::<portal::HttpMem>();
         let at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
         assert!(at + HTTP_WORKERS * sz <= ptr as usize + len);
@@ -132,8 +130,8 @@ async fn main(spawner: Spawner) -> ! {
     };
     // The audio ring and network buffers (~46 KB), after the settings workers.
     let audio_mem: &'static mut knob_dial::audio::AudioMem = {
-        use dial_view::uber_view::{RIM_WORDS, SPEC_H, W, WF_ROWS};
-        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * (SPEC_H + WF_ROWS + 20) * 2;
+        use dial_view::uber_view::{PIC_ROWS, RIM_WORDS, W};
+        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
         let http_at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
         let at = (http_at + HTTP_WORKERS * core::mem::size_of::<portal::HttpMem>())
             .next_multiple_of(core::mem::align_of::<knob_dial::audio::AudioMem>());
@@ -143,6 +141,17 @@ async fn main(spawner: Spawner) -> ! {
             let p = at as *mut knob_dial::audio::AudioMem;
             p.write_bytes(0, 1);
             &mut *p
+        }
+    };
+    // HA's reply buffer (6 KB), after the audio: in DRAM it came off core
+    // 0's stack, which core 1's bigger stack needed (2026-11-25).
+    let ha_buf: &'static mut [u8] = {
+        let at = (audio_mem as *mut knob_dial::audio::AudioMem as usize + core::mem::size_of::<knob_dial::audio::AudioMem>()).next_multiple_of(4);
+        assert!(at + ha::REPLY_BYTES <= ptr as usize + len);
+        // SAFETY: PSRAM nobody else uses.
+        unsafe {
+            core::ptr::write_bytes(at as *mut u8, 0, ha::REPLY_BYTES);
+            core::slice::from_raw_parts_mut(at as *mut u8, ha::REPLY_BYTES)
         }
     };
 
@@ -162,8 +171,35 @@ async fn main(spawner: Spawner) -> ! {
     .with_dma(peripherals.DMA_CH0)
     .with_buffers(dma_rx, dma_tx);
     let lcd_rst = Output::new(peripherals.GPIO17, Level::High, OutputConfig::default());
-    let lcd_bl = Output::new(peripherals.GPIO21, Level::Low, OutputConfig::default());
-    let mut panel = Panel::new(spi, lcd_rst, lcd_bl);
+    // Backlight PWM for the Brightness setting and the screen saver.
+    let ledc = mk_static!(esp_hal::ledc::Ledc<'static>, esp_hal::ledc::Ledc::new(peripherals.LEDC));
+    ledc.set_global_slow_clock(esp_hal::ledc::LSGlobalClkSource::APBClk);
+    let bl_timer = mk_static!(
+        esp_hal::ledc::timer::Timer<'static, esp_hal::ledc::LowSpeed>,
+        ledc.timer::<esp_hal::ledc::LowSpeed>(esp_hal::ledc::timer::Number::Timer0)
+    );
+    {
+        use esp_hal::ledc::timer::TimerIFace;
+        bl_timer
+            .configure(esp_hal::ledc::timer::config::Config {
+                duty: esp_hal::ledc::timer::config::Duty::Duty10Bit,
+                clock_source: esp_hal::ledc::timer::LSClockSource::APBClk,
+                frequency: Rate::from_khz(20),
+            })
+            .unwrap();
+    }
+    let mut lcd_bl = ledc.channel(esp_hal::ledc::channel::Number::Channel0, peripherals.GPIO21);
+    {
+        use esp_hal::ledc::channel::ChannelIFace;
+        lcd_bl
+            .configure(esp_hal::ledc::channel::config::Config {
+                timer: bl_timer,
+                duty_pct: 0,
+                drive_mode: esp_hal::gpio::DriveMode::PushPull,
+            })
+            .unwrap();
+    }
+    let mut panel = Panel::new(spi, lcd_rst, knob_dial::display::Backlight(lcd_bl));
     panel.init();
 
     // ---- touch + haptic I2C (CST816 0x15, DRV2605 0x5A)
@@ -261,7 +297,7 @@ async fn main(spawner: Spawner) -> ! {
         spawner.spawn(http_task(stack, false, b).unwrap());
     }
     spawner.spawn(radio_task(stack, st.clone()).unwrap());
-    spawner.spawn(ha_task(stack, st.clone()).unwrap());
+    spawner.spawn(ha_task(stack, st.clone(), ha_buf).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
     // UberSDR's web page over the USB port (the log shares it, framed).
@@ -282,7 +318,9 @@ async fn main(spawner: Spawner) -> ! {
         )
         .unwrap(),
     );
-    spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
+    spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
+    spawner.spawn(lag_task().unwrap());
+    spawner.spawn(save_task().unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
     spawner.spawn(battery_task(adc, bat_pin).unwrap());
@@ -291,10 +329,11 @@ async fn main(spawner: Spawner) -> ! {
     // drawing and blocking SPI, which on this core delayed the knob, Wi-Fi
     // and the radio link (the dial felt sluggish and dropped detents).
     let led_ring = st.led_ring;
-    // 16 KB: the UI keeps its HA copy in its own task, not on the stack. Every
+    // 20 KB: the UI keeps its HA copy in its own task, not on the stack. Every
     // KB here comes off core 0's stack (what .bss leaves over): at 24 KB with
-    // the bigger HA state, core 0 had 8 KB left and hung at boot (2026-11-25).
-    let app_stack = mk_static!(CoreStack<16384>, CoreStack::new());
+    // the bigger HA state, core 0 had 8 KB left and hung at boot. 16 KB
+    // overflowed drawing the UberSDR screen once the menu was in (2026-11-25).
+    let app_stack = mk_static!(CoreStack<20480>, CoreStack::new());
     esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
         let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
         exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring, ha_copy, wf).unwrap()));
@@ -306,7 +345,7 @@ async fn main(spawner: Spawner) -> ! {
 
 #[embassy_executor::task]
 async fn ui_task(panel: Panel, fb: Frame, led_ring: bool, ha: &'static mut ha::HaState, wf: dial_view::uber_view::Waterfall<'static>) {
-    ui::Ui::new(led_ring, ha, wf).run(panel, fb).await
+    ui::Ui::new(led_ring, ha, wf).with_settings().run(panel, fb).await
 }
 
 #[embassy_executor::task]
@@ -402,6 +441,29 @@ async fn audio_play_task(
     knob_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
 }
 
+/// How late core 0's tasks run: a 5 ms timer's worst lateness per 10 s.
+#[embassy_executor::task]
+async fn save_task() {
+    shared::save_task().await
+}
+
+/// Over ~10 ms the knob and the Bluetooth link feel sluggish.
+#[embassy_executor::task]
+async fn lag_task() {
+    let mut worst = 0u64;
+    let mut since = embassy_time::Instant::now();
+    loop {
+        let t = embassy_time::Instant::now();
+        Timer::after(Duration::from_millis(5)).await;
+        worst = worst.max(t.elapsed().as_micros().saturating_sub(5000));
+        if since.elapsed() >= Duration::from_secs(10) {
+            info!("core 0: worst task delay {} us in 10 s", worst);
+            worst = 0;
+            since = embassy_time::Instant::now();
+        }
+    }
+}
+
 #[embassy_executor::task]
 async fn spe_task(stack: Stack<'static>) {
     knob_dial::meters::run_spe(stack).await
@@ -460,13 +522,13 @@ async fn radio_task(stack: Stack<'static>, st: Settings) {
 }
 
 #[embassy_executor::task]
-async fn ha_task(stack: Stack<'static>, st: Settings) {
-    ha::run(stack, st).await
+async fn ha_task(stack: Stack<'static>, st: Settings, buf: &'static mut [u8]) {
+    ha::run(stack, st, buf).await
 }
 
 #[embassy_executor::task]
-async fn knob_task(cw: Input<'static>, ccw: Input<'static>) {
-    hw::knob_task(cw, ccw).await
+async fn knob_task(cw: Input<'static>, ccw: Input<'static>, lpwr: esp_hal::peripherals::LPWR<'static>) {
+    hw::knob_task(cw, ccw, lpwr).await
 }
 
 #[embassy_executor::task]

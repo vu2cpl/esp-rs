@@ -89,8 +89,11 @@ impl HaUi {
                 Ask::Stop => Action::Stop(p.id),
             });
         }
-        // The page switcher pill (and the band around it).
-        if y < PILL_Y + PILL_H as i32 {
+        // The page switcher pill (and the band around it). The arrows' own
+        // zones reach into the first row at the sides: a finger on an arrow
+        // lands 20-30 px low and hit the top row instead (Manoj, 2026-11-25).
+        let arrow_zone = y < ROW_Y0 + 32 && !(110..250).contains(&x);
+        if y < PILL_Y + PILL_H as i32 || arrow_zone {
             if self.open.take().is_none() {
                 self.turn_page(h, if x < 180 { -1 } else { 1 });
             }

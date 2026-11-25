@@ -82,6 +82,8 @@ pub struct UberState {
     /// Index into the page's modes, 255 = unknown.
     pub mode: u8,
     pub snr: Option<f32>,
+    /// Signal level in dBFS, when the page sends it.
+    pub dbfs: Option<f32>,
     pub audio_up: bool,
     pub sql_on: bool,
     pub sql_open: bool,
@@ -107,6 +109,9 @@ pub struct UberUi {
     /// Knob acceleration shown in the info line (1 = none).
     pub accel: u32,
     pub battery: Option<(u8, bool)>,
+    /// The big readout in the middle (his Centre readout): 0 off, 1 SNR,
+    /// 2 dBFS, 3 S-meter.
+    pub readout: u8,
 }
 
 const MODES: [&str; 9] = ["LSB", "USB", "AM", "SAM", "NFM", "FM", "CW-L", "CW-U", "IQ"];
@@ -121,12 +126,46 @@ pub const WF_ROWS: usize = W - WF_Y0;
 /// Room for the rim table (about 12 800 pixels, two words each).
 pub const RIM_WORDS: usize = 2 * 14_000;
 
+/// Rows of picture memory: the spectrum, the scale and the waterfall of
+/// the "Both" layout, re-divided by the other layouts.
+pub const PIC_ROWS: usize = SPEC_H + SCALE_H + WF_ROWS;
+
+/// What fills the screen behind the controls (his Background setting).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bg {
+    Off,
+    Waterfall,
+    Spectrum,
+    #[default]
+    Both,
+}
+
+impl Bg {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Bg::Off,
+            1 => Bg::Waterfall,
+            2 => Bg::Spectrum,
+            _ => Bg::Both,
+        }
+    }
+}
+
 /// The spectrum and waterfall picture, fed one 160-point line at a time.
-/// Buffers are the caller's (PSRAM on the dial).
+/// The buffer is the caller's (PSRAM on the dial), [`PIC_ROWS`] x [`W`].
 pub struct Waterfall<'a> {
-    pub spec: &'a mut [u16],  // W * SPEC_H
-    pub ring: &'a mut [u16],  // W * WF_ROWS
-    pub scale: &'a mut [u16], // W * SCALE_H
+    /// Spectrum rows, then scale rows, then waterfall rows, as the layout
+    /// divides them.
+    pics: &'a mut [u16],
+    bg: Bg,
+    /// Spectrum rows and the screen row they start at.
+    spec_h: usize,
+    spec_y0: usize,
+    /// Waterfall rows and the screen row they start at.
+    wf_rows: usize,
+    wf_y0: usize,
+    /// The scale strip between them ("Both" only).
+    scale_on: bool,
     /// The rim's pixels, worked out once: pairs of (x << 16 | y,
     /// frac << 16 | coverage << 8 | band). [`RIM_WORDS`] long.
     pub rim: &'a mut [u32],
@@ -136,20 +175,84 @@ pub struct Waterfall<'a> {
     pub center: u32,
     pub span: u32,
     acc: f64,
-    scale_for: (u32, u32),
+    scale_for: (u32, u32, i32),
+    /// Half the width the centre readout needs: no scale labels there.
+    gap: i32,
     pal: [u16; 256],
 }
 
 impl<'a> Waterfall<'a> {
-    pub fn new(spec: &'a mut [u16], ring: &'a mut [u16], scale: &'a mut [u16], rim: &'a mut [u32]) -> Self {
-        // The three pictures are kept big-endian, as the frame is, so a
-        // screen is copied out of them word for word.
-        spec.fill(rgb565(3, 5, 10).swap_bytes());
-        ring.fill(0);
-        scale.fill(rgb565(6, 9, 16).swap_bytes());
+    pub fn new(pics: &'a mut [u16], rim: &'a mut [u32]) -> Self {
         let rim_n = rim_table(rim);
         let pal = palette().map(u16::swap_bytes);
-        Self { spec, ring, scale, rim, rim_n, head: 0, floor: -999.0, center: 0, span: 0, acc: 0.0, scale_for: (0, 0), pal }
+        let mut w = Self {
+            pics,
+            bg: Bg::Both,
+            spec_h: 0,
+            spec_y0: 0,
+            wf_rows: 0,
+            wf_y0: 0,
+            scale_on: false,
+            rim,
+            rim_n,
+            head: 0,
+            floor: -999.0,
+            center: 0,
+            span: 0,
+            acc: 0.0,
+            scale_for: (0, 0, 0),
+            gap: 0,
+            pal,
+        };
+        w.set_bg(Bg::Both);
+        w
+    }
+
+    pub fn bg(&self) -> Bg {
+        self.bg
+    }
+
+    /// Change the layout; the picture starts again empty.
+    pub fn set_bg(&mut self, bg: Bg) {
+        self.bg = bg;
+        // The two rows the full-screen layouts leave at the top are outside
+        // the round glass anyway.
+        (self.spec_h, self.spec_y0, self.wf_rows, self.wf_y0, self.scale_on) = match bg {
+            Bg::Off => (0, 0, 0, 0, false),
+            Bg::Waterfall => (0, 0, PIC_ROWS, W - PIC_ROWS, false),
+            Bg::Spectrum => (PIC_ROWS, W - PIC_ROWS, 0, 0, false),
+            Bg::Both => (SPEC_H, 0, WF_ROWS, WF_Y0, true),
+        };
+        // The three pictures are kept big-endian, as the frame is, so a
+        // screen is copied out of them word for word.
+        let sh = self.spec_h * W;
+        self.pics[..sh].fill(rgb565(3, 5, 10).swap_bytes());
+        self.pics[sh..].fill(0);
+        if self.scale_on {
+            self.pics[sh..sh + SCALE_H * W].fill(rgb565(6, 9, 16).swap_bytes());
+        }
+        self.head = 0;
+        self.scale_for = (0, 0, 0);
+    }
+
+    /// Leave the scale's labels clear of the centre readout `mode` (his
+    /// meter_gap_half: the widest figure the mode shows, plus 4 px).
+    pub fn set_readout(&mut self, mode: u8) {
+        let widest = match mode {
+            1 => "-88",
+            2 => "-188",
+            3 => "S9+88",
+            _ => "",
+        };
+        self.gap = if widest.is_empty() { 0 } else { M40.width(widest) / 2 + 4 };
+    }
+
+    fn scale_at(&self) -> usize {
+        self.spec_h * W
+    }
+
+    fn ring_at(&self) -> usize {
+        (self.spec_h + if self.scale_on { SCALE_H } else { 0 }) * W
     }
 
     /// One spectrum line: dB per point (<= -200 = nothing), centre and span.
@@ -206,15 +309,23 @@ impl<'a> Waterfall<'a> {
         }
 
         // Waterfall: newest row on top.
-        self.head = (self.head + WF_ROWS - 1) % WF_ROWS;
-        let row = &mut self.ring[self.head * W..(self.head + 1) * W];
-        for (x, &db) in px.iter().enumerate() {
-            let v = (((db - (self.floor - 3.0)) / 45.0 * 255.0) as i32).clamp(0, 255);
-            row[x] = self.pal[if db <= -200.0 { 0 } else { v as usize }];
+        if self.wf_rows > 0 {
+            self.head = (self.head + self.wf_rows - 1) % self.wf_rows;
+            let at = self.ring_at() + self.head * W;
+            let floor = self.floor;
+            let pal = self.pal;
+            let row = &mut self.pics[at..at + W];
+            for (x, &db) in px.iter().enumerate() {
+                let v = (((db - (floor - 3.0)) / 45.0 * 255.0) as i32).clamp(0, 255);
+                row[x] = pal[if db <= -200.0 { 0 } else { v as usize }];
+            }
+        }
+        if self.spec_h == 0 {
+            return;
         }
 
         // Spectrum trace with a gradient fill under it.
-        let h = SPEC_H as i32;
+        let h = self.spec_h as i32;
         let lo = self.floor - 6.0;
         let line_c = rgb565(90, 112, 120).swap_bytes();
         // Trace height per column, and the span each column's line covers.
@@ -245,7 +356,7 @@ impl<'a> Waterfall<'a> {
                     out[x] = g;
                 }
             }
-            self.spec[yy as usize * W..(yy as usize + 1) * W].copy_from_slice(&out);
+            self.pics[yy as usize * W..(yy as usize + 1) * W].copy_from_slice(&out);
         }
     }
 
@@ -265,8 +376,9 @@ impl<'a> Waterfall<'a> {
                 }
             }
         };
-        shift_rows(self.spec, rgb565(3, 5, 10).swap_bytes());
-        shift_rows(self.ring, 0);
+        let (sh, ra, rn) = (self.spec_h * W, self.ring_at(), self.wf_rows * W);
+        shift_rows(&mut self.pics[..sh], rgb565(3, 5, 10).swap_bytes());
+        shift_rows(&mut self.pics[ra..ra + rn], 0);
     }
 
     /// x of a frequency on the current view.
@@ -279,11 +391,12 @@ impl<'a> Waterfall<'a> {
 
     /// The frequency scale strip (MHz labels and ticks), redrawn when the view moves.
     fn scale_update(&mut self) {
-        if self.scale_for == (self.center, self.span) || self.span == 0 {
+        if !self.scale_on || self.scale_for == (self.center, self.span, self.gap) || self.span == 0 {
             return;
         }
-        self.scale_for = (self.center, self.span);
-        let mut strip = Strip { px: self.scale, w: W as i32, h: SCALE_H as i32 };
+        self.scale_for = (self.center, self.span, self.gap);
+        let at = self.scale_at();
+        let mut strip = Strip { px: &mut self.pics[at..at + SCALE_H * W], w: W as i32, h: SCALE_H as i32 };
         strip.px.fill(rgb565(6, 9, 16).swap_bytes());
         let lo = self.center as i64 - self.span as i64 / 2;
         let hi = lo + self.span as i64;
@@ -321,7 +434,8 @@ impl<'a> Waterfall<'a> {
                         let _ = write!(s, "{:.3}", f as f64 / 1e6);
                         let w = M16.width(&s);
                         let x0 = x - w / 2;
-                        if x0 >= 19 && x0 + w <= 339 {
+                        let clear = self.gap == 0 || x0 + w < 180 - self.gap || x0 > 180 + self.gap;
+                        if x0 >= 19 && x0 + w <= 339 && clear {
                             // Baseline at strip row 17.
                             M16.draw(&mut strip, &s, x0, 17 - (M16.line_height - M16.base_line), hex565(TEXT), 255);
                         }
@@ -717,7 +831,7 @@ pub fn background<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, 
         Some(wf) => {
             wf.scale_update();
             let div = rgb565(14, 20, 34).swap_bytes();
-            let (pb, mk) = if live && wf.span != 0 && st.freq != 0 {
+            let (pb, mk) = if live && wf.bg != Bg::Off && wf.span != 0 && st.freq != 0 {
                 let mut x0 = wf.x_of(st.freq as i64 + st.bw_lo as i64);
                 let mut x1 = wf.x_of(st.freq as i64 + st.bw_hi as i64);
                 if x1 - x0 < 2 {
@@ -733,17 +847,19 @@ pub fn background<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, 
             let (acc, bad) = (hex565(ACCENT), hex565(BAD));
             let (c0, c1) = fb.rows();
             for y in c0.max(0) as usize..c1.min(W as i32) as usize {
-                let row: &[u16] = if y < SPEC_H {
-                    &wf.spec[y * W..(y + 1) * W]
-                } else if y < SCALE_Y0 {
-                    &[]
-                } else if y < WF_Y0 {
-                    &wf.scale[(y - SCALE_Y0) * W..(y - SCALE_Y0 + 1) * W]
+                let row: &[u16] = if (wf.spec_y0..wf.spec_y0 + wf.spec_h).contains(&y) {
+                    let r = y - wf.spec_y0;
+                    &wf.pics[r * W..(r + 1) * W]
+                } else if wf.scale_on && (SCALE_Y0..WF_Y0).contains(&y) {
+                    let at = wf.scale_at() + (y - SCALE_Y0) * W;
+                    &wf.pics[at..at + W]
+                } else if wf.wf_rows > 0 && (wf.wf_y0..wf.wf_y0 + wf.wf_rows).contains(&y) {
+                    let at = wf.ring_at() + (wf.head + y - wf.wf_y0) % wf.wf_rows * W;
+                    &wf.pics[at..at + W]
                 } else {
-                    let r = (wf.head + y - WF_Y0) % WF_ROWS;
-                    &wf.ring[r * W..(r + 1) * W]
+                    &[]
                 };
-                let mut out = [div; W];
+                let mut out = [if wf.bg == Bg::Both { div } else { 0 }; W];
                 if !row.is_empty() {
                     out.copy_from_slice(row);
                 }
@@ -772,6 +888,85 @@ pub fn background<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, 
 /// The rim meter alone.
 fn rim<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, wf: &Waterfall<'_>) {
     draw_rim(fb, &rim_for(st, ui), &wf.rim[..wf.rim_n * 2]);
+}
+
+/// The centre readout, as v2 shows it (lib/format.js, TopBar's meter): SNR
+/// and dBFS in whole dB, the S-meter as S0..S9, S9+n (S9 = -73 dBFS, 6 dB
+/// an S-unit below), coloured like v2's ramps. (value, caption, colour);
+/// None when off.
+pub fn readout(st: &UberState, mode: u8) -> Option<(String<16>, String<24>, u32)> {
+    let (mut v, mut c) = (String::new(), String::new());
+    let mut col = DIM;
+    let su = s_units;
+    let round = |x: f32| libm::floorf(x + 0.5) as i32;
+    match (mode, st.snr, st.dbfs) {
+        (0, ..) | (4.., ..) => return None,
+        (1, snr, _) => {
+            let _ = c.push_str("SNR dB");
+            match snr {
+                None => {
+                    let _ = v.push_str("--");
+                }
+                Some(x) => {
+                    let r = libm::roundf(x) as i32;
+                    let _ = write!(v, "{r}");
+                    col = if r >= 15 { OK } else if r >= 6 { WARN } else { BAD };
+                }
+            }
+        }
+        (m, _, None) => {
+            let _ = v.push_str("--");
+            let _ = c.push_str(if m == 3 { "S-meter" } else { "dBFS" });
+        }
+        (2, _, Some(d)) => {
+            let _ = write!(v, "{}", libm::roundf(d) as i32);
+            let _ = c.push_str("dBFS");
+            col = s_colour(su(d));
+        }
+        (_, _, Some(d)) => {
+            let s = su(d);
+            if s < 1.0 {
+                let _ = v.push_str("S0");
+            } else if s <= 9.0 {
+                let _ = write!(v, "S{}", round(s));
+            } else {
+                let _ = write!(v, "S9+{}", round(d + 73.0));
+            }
+            let _ = write!(c, "{} dBFS", libm::roundf(d) as i32);
+            col = s_colour(s);
+        }
+    }
+    Some((v, c, col))
+}
+
+/// dBFS to S-units (S9 = -73 dBFS, 6 dB a unit below, 10 dB above).
+/// Kept out of line, and its constants opaque: the Xtensa LLVM backend
+/// fails on a select between float constants ("Cannot select
+/// XtensaISD::PCREL_WRAPPER", 2026-11-25).
+#[inline(never)]
+fn s_units(d: f32) -> f32 {
+    let (six, ten) = (core::hint::black_box(6.0f32), core::hint::black_box(10.0f32));
+    if d < -121.0 {
+        return 0.0;
+    }
+    if d < -73.0 {
+        return 1.0 + (d + 121.0) / six;
+    }
+    9.0 + (d + 73.0) / ten
+}
+
+/// v2's sUnitColour: hsl(hue, 90 %, 55 %), hue 0 (S1) .. 120 (S9 and up).
+fn s_colour(su: f32) -> u32 {
+    let c = su.clamp(1.0, 9.0);
+    let h = (c - 1.0) / 8.0 * 120.0;
+    let (sat, l) = (0.9f32, 0.55f32);
+    let ch = (1.0 - libm::fabsf(2.0 * l - 1.0)) * sat;
+    let hp = h / 60.0;
+    let x = ch * (1.0 - libm::fabsf(libm::fmodf(hp, 2.0) - 1.0));
+    let (r, g) = if hp < 1.0 { (ch, x) } else { (x, ch) };
+    let m = l - ch / 2.0;
+    let u = |v: f32| (libm::roundf(v.clamp(0.0, 1.0) * 255.0)) as u32;
+    (u(r + m) << 16) | (u(g + m) << 8) | u(m)
 }
 
 /// Header, frequency, pills, buttons, chip and cog.
@@ -813,6 +1008,17 @@ pub fn widgets<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi) {
         let mut info: String<64> = String::new();
         let _ = write!(info, "STEP {}{}   \u{2022}   BW {}{}", s, if ui.accel > 1 { " \u{f0e7}" } else { "" }, b, if st.locked { "    \u{f00d} LOCK" } else { "" });
         label(fb, &M12, &info, 180, 98, if ui.accel > 1 { ACCENT } else { DIM });
+
+        // Centre readout (his LV_ALIGN_CENTER 0 / -36, -4, 14).
+        if let Some((v, c, col)) = readout(st, ui.readout) {
+            label(fb, &M40, &v, 180, 144 - M40.line_height / 2, col);
+            label(fb, &M12, &c, 180, 176 - M12.line_height / 2, DIM);
+            if st.sql_on && let Some(d) = st.sql_db {
+                let mut q: String<40> = String::new();
+                let _ = write!(q, "SQL {} dB  \u{2022}  {}", d as i32, if st.sql_open { "OPEN" } else { "closed" });
+                label(fb, &M12, &q, 180, 194 - M12.line_height / 2, if st.sql_open { OK } else { DIM });
+            }
+        }
 
         // Page pills.
         for (i, p) in Page::ROW.iter().enumerate() {

@@ -20,6 +20,9 @@
 
 use core::fmt::Write as _;
 
+mod menu;
+use menu::{Menu, Saver};
+
 use embassy_futures::select::{Either3, select3};
 use embassy_time::{Duration, Instant, Timer};
 use dial_view::{
@@ -136,6 +139,24 @@ pub struct Ui {
     digit_mult: i32,
     /// LED ring SNR level (its own smoothing).
     led_level: f32,
+    /// The UberSDR screen's menu (the cog), list scroll (px), redraw, and
+    /// settings changed but not yet saved.
+    menu: Menu,
+    m_scroll: i32,
+    m_dirty: bool,
+    m_edit: Option<menu::Prefs>,
+    /// Backlight percent (menu: Brightness) and the level last set.
+    bright: u8,
+    /// Screen saver state, last input, and its settings (mode, saver s,
+    /// off s, sleep min); the background setting (Spectrum off stops it).
+    saver: Saver,
+    idle_at: Instant,
+    sv: (u8, u16, u16, u16),
+    bg_set: u8,
+    /// Deep sleep asked for (the screen and ring go dark first).
+    sleeping: bool,
+    /// The centre readout's text as last drawn (it redraws at most 5/s).
+    u_ro: Option<String<16>>,
 }
 
 /// UberSDR's tuning steps (v2 `TUNING_STEPS`), for digit tuning.
@@ -182,7 +203,26 @@ impl Ui {
             digit_prev: None,
             digit_mult: 1,
             led_level: -5.0,
+            menu: Menu::Off,
+            m_scroll: 0,
+            m_dirty: false,
+            m_edit: None,
+            bright: 100,
+            saver: Saver::Awake,
+            idle_at: Instant::now(),
+            sv: (3, 120, 0, 0),
+            bg_set: 3,
+            sleeping: false,
+            u_ro: None,
         }
+    }
+
+    pub fn with_settings(mut self) -> Self {
+        // Force the background and readout to be set.
+        self.bg_set = u8::MAX;
+        self.uui.readout = u8::MAX;
+        self.apply_saved();
+        self
     }
 
     /// The UberSDR screen is showing.
@@ -217,6 +257,7 @@ impl Ui {
                 t = t.min(self.last_detent + U_ACCEL_IDLE);
             }
         }
+        t = t.min(self.saver_wake_at());
         if self.tx_on {
             // Check again when the TX screen's hold may have run out.
             t = t.min(Instant::now() + Duration::from_millis(500));
@@ -259,14 +300,25 @@ impl Ui {
     }
 
     pub async fn run(mut self, mut panel: Panel, mut fb: Frame) -> ! {
+        let mut lit = self.bright;
+        panel.brightness(lit);
+        if hw::woke_from_sleep() {
+            // The knob woke the dial: straight back to what it was on.
+            radio::set_uber(shared::settings().start_mode == 1);
+        } else {
+            self.chooser(&mut panel, &mut fb).await;
+        }
+        self.idle_at = Instant::now();
+        self.u_full = true;
         self.draw(&mut fb, false);
         panel.flush(&fb);
-        panel.backlight(true);
         let mut frames = 0u32;
         let (mut draw_us, mut flush_us) = (0u64, 0u64);
         let mut fps_at = Instant::now();
         let mut last = Instant::now();
         let mut bottom_key = self.bottom_key();
+        // The menu was up last frame (its rows need a full redraw after).
+        let mut menu_shown = false;
         loop {
             let st = radio::snapshot();
             let connecting = st.link == Link::Connecting;
@@ -294,15 +346,17 @@ impl Ui {
             }
             self.expire();
             self.tx_check();
+            self.saver_tick();
             last = Instant::now();
             self.glide();
             // Tuning only changes the top of the screen: redraw and send just
             // that unless something below it changed (or the dot pulses).
             let key = self.bottom_key();
-            let full = key != bottom_key || connecting || self.page == Page::Ha || self.tx_on || radio::uber_active();
+            let full = key != bottom_key || connecting || self.page == Page::Ha || self.tx_on || radio::uber_active() || menu_shown;
             bottom_key = key;
             let a = Instant::now();
             let rows = self.draw(&mut fb, !full);
+            menu_shown = self.menu != Menu::Off;
             let b = Instant::now();
             match rows {
                 Some((y0, y1)) => panel.flush_rows(&fb, y0, y1),
@@ -312,6 +366,20 @@ impl Ui {
             draw_us += (b - a).as_micros();
             flush_us += b.elapsed().as_micros();
             self.ring();
+            let want = self.backlight_pct();
+            if want != lit {
+                lit = want;
+                panel.brightness(lit);
+            }
+            if self.sleeping {
+                // Let the ring go dark, then the knob task sleeps the chip.
+                Timer::after(Duration::from_millis(200)).await;
+                panel.sleep_in();
+                hw::SLEEP.signal(());
+                loop {
+                    Timer::after(Duration::from_secs(3600)).await;
+                }
+            }
             frames += 1;
             if fps_at.elapsed() > Duration::from_secs(10) {
                 let n = frames.max(1) as u64;
@@ -385,6 +453,12 @@ impl Ui {
     }
 
     fn on_event(&mut self, ev: Event) {
+        if !matches!(ev, Event::Hold5s) && self.touch_wake() {
+            log::info!("input only woke the screen: {ev:?}");
+            // The first touch or turn only wakes the screen.
+            hw::HAPTIC.signal(Buzz::Click);
+            return;
+        }
         match ev {
             Event::Knob { dir, at } => {
                 let gap = at.saturating_duration_since(self.last_detent);
@@ -394,8 +468,10 @@ impl Ui {
             }
             Event::Tap { x, y } => {
                 hw::HAPTIC.signal(Buzz::Click);
+                log::info!("tap {x},{y}: uber {} menu {:?} tx {}", self.uber(), self.menu, self.tx_on);
                 self.tap(x as i32, y as i32);
             }
+            Event::LongPress { .. } if self.menu != Menu::Off => {}
             Event::LongPress { x, y } if self.uber() => {
                 hw::HAPTIC.signal(Buzz::Click);
                 self.uber_long(x as i32, y as i32);
@@ -406,19 +482,27 @@ impl Ui {
                     self.hui.long();
                 }
             }
+            Event::Swipe { dy } => {
+                log::info!("swipe {dy}");
+                if self.menu != Menu::Off {
+                    self.menu_swipe(dy as i32);
+                }
+            }
             Event::Hold5s => {
                 hw::HAPTIC.signal(Buzz::Click);
                 let mut st = shared::settings();
                 st.force_setup = true;
-                if shared::save_settings(st) {
-                    log::info!("5 s hold: restarting into setup mode");
-                    esp_hal::system::software_reset();
-                }
+                log::info!("5 s hold: restarting into setup mode");
+                shared::save_soon(st, true);
             }
         }
     }
 
     fn knob(&mut self, dir: i32, gap: Duration) {
+        if self.menu != Menu::Off {
+            self.menu_knob(dir);
+            return;
+        }
         if self.uber() {
             self.uber_knob(dir, gap);
             return;
@@ -510,6 +594,10 @@ impl Ui {
     }
 
     fn tap(&mut self, x: i32, y: i32) {
+        if self.menu != Menu::Off {
+            self.menu_tap(x, y);
+            return;
+        }
         if self.uber() {
             self.uber_tap(x, y);
             return;
@@ -536,10 +624,10 @@ impl Ui {
                 // Read HA now rather than at the end of the slow poll.
                 ha::WAKE.signal(());
             }
-        } else if (BAR_Y + BAR_H as i32..352).contains(&y) {
-            // The link line: switch between UberSDR and the radio (only
-            // while UberSDR's page is connected).
-            radio::toggle_uber();
+        } else if (BAR_Y + BAR_H as i32..360).contains(&y) && !self.tx_on {
+            // The link line (with its cog): the menu, whose first row
+            // switches to UberSDR.
+            self.menu_open();
         } else if self.page == Page::Ha && y < HA_Y1 {
             let a = self.hui.tap(&self.ha, x, y);
             self.send(a);
@@ -587,6 +675,13 @@ impl Ui {
     /// screen decides itself); `None` = the caller's choice.
     fn draw(&mut self, fb: &mut Frame, top_only: bool) -> Option<(usize, usize)> {
         let st = radio::snapshot();
+        if self.menu != Menu::Off && self.tx_on {
+            self.menu_close();
+        }
+        if self.menu != Menu::Off {
+            // Over the Flex and UberSDR screens alike.
+            return Some(self.draw_menu(fb));
+        }
         if self.tx_on {
             // Over every page while transmitting; the page bar stays.
             self.u_full = true;
@@ -700,6 +795,9 @@ impl Ui {
         let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
         let ip = shared::ip();
         ha_view::bottom(fb, page, dot, label, bat, ip.as_str());
+        if !self.tx_on {
+            ha_view::menu_cog(fb);
+        }
     }
 
     /// Rim ticks for the frequencies either side of `disp_hz`. The major
@@ -753,7 +851,7 @@ impl Ui {
     }
 
     fn ring(&mut self) {
-        if !self.led_ring {
+        if !self.led_ring || self.dark() {
             RING.signal([RGB8::default(); RING_LEDS]);
             return;
         }
@@ -961,18 +1059,23 @@ impl Ui {
         let marks = (self.wf.x_of(f), self.wf.x_of(f + st.bw_lo as i64), self.wf.x_of(f + st.bw_hi as i64));
         let rest = {
             let (mut s, mut u) = (st.clone(), self.uui.clone());
-            (s.freq, s.snr, u.accel, u.meter) = (0, None, 0, 0.0);
+            (s.freq, s.snr, s.dbfs, u.accel, u.meter) = (0, None, None, 0, 0.0);
             fingerprint(&s, &u, marks)
         };
         let meter_moved = (self.uui.meter - self.u_shown.meter).abs() > 0.05;
+        // The centre readout follows at up to 5 redraws a second.
+        let ro = uber_view::readout(&st, self.uui.readout).map(|r| r.0);
+        let ro_moved = ro != self.u_ro;
         let full = self.u_full
             || lines > 0
             || rest != self.u_rest
-            || (meter_moved && self.u_full_at.elapsed() >= Duration::from_millis(100));
+            || (meter_moved && self.u_full_at.elapsed() >= Duration::from_millis(100))
+            || (ro_moved && self.u_full_at.elapsed() >= Duration::from_millis(200));
         self.u_full = false;
         if full {
             uber_view::draw(fb, &st, &self.uui, Some(&mut self.wf));
             (self.u_band, self.u_rest, self.u_shown, self.u_full_at) = (band, rest, self.uui.clone(), Instant::now());
+            self.u_ro = ro;
             return (0, 360);
         }
         if band != self.u_band {
@@ -1080,13 +1183,14 @@ impl Ui {
 
         // Chip: next page; cog: back to the radio (the link line there
         // comes back here).
-        if inr(96, 304, 124, 38) {
+        // (Generous boxes: fingers land lower than the icons, 2026-11-25.)
+        if inr(96, 300, 124, 60) {
             let i = UPage::CYCLE.iter().position(|p| *p == self.uui.page).unwrap_or(0);
             self.uui.page = UPage::CYCLE[(i + 1) % UPage::CYCLE.len()];
             return;
         }
-        if inr(227, 304, 38, 38) {
-            radio::toggle_uber();
+        if inr(222, 300, 70, 60) {
+            self.menu_open();
             return;
         }
         if !live {

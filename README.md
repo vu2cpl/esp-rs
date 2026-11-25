@@ -97,18 +97,46 @@ connecting again: after a failed write the page sends the waterfall in small
 pieces until it is reloaded, and the waterfall turns slow and jerky. The
 dial switches to UberSDR and the whole screen becomes madpsy's UberSDR dial
 screen: waterfall and spectrum, SNR ring, frequency, mode, band and step,
-in his layout and colours. The knob tunes. The cog switches back to the
-radio; on the radio's pages, tap the link line at the bottom ("UberSDR:
-<name>", violet dot) to switch back to UberSDR. The choice holds until you
+in his layout and colours. The knob tunes. The cog opens the menu (below),
+whose top row switches the dial to the Flex; on the radio's pages the menu
+(cog on the bottom status line) switches back. The choice holds until you
 press Connect again. **Audio:** while the page is connected, the dial plays
 the receiver on its own speaker. It opens its own UberSDR session over Wi-Fi
 (server <ubersdr-host>:8080, fixed in `src/audio.rs` for now), follows the
 page's frequency, mode and filter, and uses the page's volume and mute (mute
-the computer if you want the sound only from the dial). Dragging on the spectrum, his menu and the band/mode
-pickers are not done yet. 3 s after the page
-goes quiet (USB) or disconnects (Bluetooth) the dial is back on the radio. The
+the computer if you want the sound only from the dial); it stops when the
+dial is on the Flex. Dragging on the spectrum and the band/mode pickers are
+not done yet. 3 s after the page goes quiet (USB) or disconnects
+(Bluetooth) the dial is back on the radio, unless UberSDR was chosen at
+start-up or in the menu: then its screen stays up, waiting for the page. The
 protocol is madpsy's (see Credits). While Chrome has the USB port open,
 nothing else can read the log or flash the dial.
+
+## Start-up and the menu (after madpsy's UberSDR dial)
+
+- **Start-up:** "How shall we start?" with **RADIO** (Flex) or **UBERSDR**.
+  Turn the knob to choose, tap to start; untouched, the last choice starts
+  after 10 s. After deep sleep the dial goes straight back to it.
+- **Menu:** the cog at the bottom right of the UberSDR screen, or the
+  bottom status line (with its cog) on the Flex and HA pages. Swipe or turn
+  the knob to scroll; tap a row for its choices (the knob steps through
+  them too; a choice applies at once). Close, or a tap on the title or
+  under the list, goes back. Rows:
+  - **Flex radio / UberSDR:** switch the dial to the other receiver.
+  - **Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
+    Battery 5/s or Smooth 10/s (over Bluetooth capped at 5/s: next to the
+    Wi-Fi audio, 10/s made the page's writes fail).
+  - **Centre readout:** Off, SNR, dBFS, S-meter (S9 = -73 dBFS).
+  - **Brightness** 20-100 %, **Haptics** on/off.
+  - **Screen saver:** Dim, Screen off, Dim then off, Spectrum off, Never;
+    **Saver after** 30 s - 10 min; **Off after** (Dim then off) Auto (3x)
+    or 5 min - 1 h. The first touch or turn only wakes the screen;
+    transmitting counts as use.
+  - **Sleep after** 15 min - 2 h or Never: deep sleep when idle and no
+    UberSDR page is connected; the knob wakes it.
+  - **Restart** (back to the start-up choice).
+- Settings are saved to flash by core 0, and only while no page is on
+  Bluetooth (a flash write stalls the radio ~0.1 s and broke the link).
 
 ## Setup
 
@@ -179,6 +207,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/st77916_init.rs` | Vendor panel init table (generated, don't edit) |
 | `src/hw.rs` | Knob, CST816 touch, DRV2605 haptic, LED ring |
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
+| `src/ui/menu.rs` | The menu, start-up chooser, screen saver and sleep |
+| `view/src/uber_menu.rs` | Drawing of the menu list, its choice sheets and the start-up chooser (madpsy's sizes) |
 | `view/` | `dial-view` crate: HA model, colours/fonts, icons, HA screens and knob/tap rules, shared with the renderer |
 | `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
 | `src/radio/flex.rs` | Flex SmartSDR API link |
@@ -208,7 +238,8 @@ The board pin map, ST77916 init table and haptic settings come from
 (session, tune messages, DAC pins and 48 kHz I2S); the stream format comes
 from the UberSDR v2 page (ka9q_ubersdr), decoded with
 [ruzstd](https://github.com/KillingSpark/zstd-rs). The UberSDR screen copies his dial's layout,
-colours and drawing. Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
+colours and drawing, and the menu, its options and the start-up choice
+follow his `menu.cpp` and `screen_mode_select.cpp`. Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
 Julieta Ulanovsky) with FontAwesome symbols (SIL OFL 1.1), as LVGL ships
 them. Pin checks against the schematic come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API

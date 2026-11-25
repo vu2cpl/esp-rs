@@ -1,6 +1,7 @@
 //! UberSDR audio on the dial's own speaker.
 //!
-//! While the UberSDR page is connected (USB or Bluetooth, [`crate::radio::uber`]),
+//! While the UberSDR page is connected (USB or Bluetooth, [`crate::radio::uber`])
+//! and the dial shows UberSDR (not the Flex),
 //! the dial opens its own audio session to the UberSDR server over Wi-Fi,
 //! tuned to the page's frequency, mode and filter, and follows the page's
 //! volume and mute.
@@ -130,10 +131,18 @@ pub async fn play(
         }
     };
     let mut tx = i2s.i2s_tx.with_bclk(bck).with_ws(ws).with_dout(dout).build();
-    // 8 x 1536 B = 384 stereo frames = 32 ms queued in the DMA (internal RAM).
-    let mut buf = dma_tx_stream_buffer!(12288, 1536);
+    // 4 x 3072 B = 384 stereo frames = 32 ms queued in the DMA (internal
+    // RAM); one wake-up per 8 ms.
+    let mut buf = dma_tx_stream_buffer!(12288, 3072);
     let mut o = Out::default();
     loop {
+        // Nothing runs while there is no session: an always-running I2S
+        // (250 wake-ups a second) cost the Bluetooth link ~40 % of its
+        // writes even with no audio (2026-11-25).
+        mute.set_level(Level::Low);
+        while !LIVE.load(Ordering::Relaxed) {
+            Timer::after(Duration::from_millis(50)).await;
+        }
         let mut tr = match tx.write(buf) {
             Ok(t) => t,
             Err((e, t, b)) => {
@@ -144,12 +153,12 @@ pub async fn play(
                 continue;
             }
         };
+        // Bytes of silence pushed since the session ended: the DMA buffer
+        // must be all silence before it stops, as it starts with whatever
+        // it held.
+        let mut quiet = 0usize;
         loop {
-            // Keep the DMA fed, silence when there is nothing to play.
-            loop {
-                if tr.available_bytes() < 8 {
-                    break;
-                }
+            while tr.available_bytes() >= 8 {
                 tr.push_with(|b| {
                     let n = b.len() / 8 * 8;
                     o.fill(&mut b[..n]);
@@ -157,6 +166,14 @@ pub async fn play(
                 });
             }
             mute.set_level(if o.audible { Level::High } else { Level::Low });
+            if !LIVE.load(Ordering::Relaxed) && o.gain == 0 {
+                quiet += 1;
+                if quiet > 6 {
+                    break;
+                }
+            } else {
+                quiet = 0;
+            }
             if tr.wait_for_available_async().await.is_err() {
                 // We were late and the DMA ran dry: start it again.
                 log::warn!("audio: DMA underrun, restarting");
@@ -181,11 +198,13 @@ struct Out {
     audible: bool,
     underruns: u32,
     at: Instant,
+    want: i32,
+    vol_at: Instant,
 }
 
 impl Default for Out {
     fn default() -> Self {
-        Self { phase: 0, prev: 0, cur: 0, buffering: true, gain: 0, audible: false, underruns: 0, at: Instant::now() }
+        Self { phase: 0, prev: 0, cur: 0, buffering: true, gain: 0, audible: false, underruns: 0, at: Instant::now(), want: 0, vol_at: Instant::now() }
     }
 }
 
@@ -214,8 +233,13 @@ impl Out {
             step += step / 100; // a little behind: play 1 % faster
         }
 
-        let st = uber::state();
-        let want = if st.muted || !live { 0 } else { (st.volume.min(100) as i32).pow(2) * 32768 / 10_000 };
+        // The page's volume, looked up every ~50 ms.
+        if self.vol_at.elapsed() >= Duration::from_millis(50) {
+            self.vol_at = Instant::now();
+            let st = uber::state();
+            self.want = if st.muted { 0 } else { (st.volume.min(100) as i32).pow(2) * 32768 / 10_000 };
+        }
+        let want = if live { self.want } else { 0 };
         self.audible = live && !self.buffering;
 
         for f in b.chunks_exact_mut(8) {
@@ -287,6 +311,10 @@ impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
 type Tune = (u32, &'static str, i32, i32);
 
 fn wanted() -> Option<Tune> {
+    // Only while the dial shows UberSDR: switched to the Flex, it's silent.
+    if !crate::radio::USE_UBER.load(Ordering::Relaxed) {
+        return None;
+    }
     let s = uber::state();
     if !s.connected || !s.valid || s.freq == 0 {
         return None;
@@ -339,7 +367,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         LIVE.store(false, Ordering::Relaxed);
         match r {
             Err(End::PageGone) => {
-                log::info!("audio: page gone, session closed");
+                log::info!("audio: page gone or dial on the radio, session closed");
                 pause = 2;
             }
             r => {

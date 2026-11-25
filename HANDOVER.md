@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens (2026-11-25)
 
 ---
 
@@ -367,6 +367,34 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `.stack` went 49.9 -> 34.5 KB (12 KB I2S DMA buffer in internal RAM).
   Log: `audio: buffer N ms, N underruns in 10 s`. The dial takes one of
   UberSDR's listener slots while it plays.
+- **madpsy's menu, start-up choice, saver, sleep (2026-11-25, flashed,
+  Manoj: "works"):** `src/ui/menu.rs` (logic) + `view/src/uber_menu.rs`
+  (drawing, his sizes). Cog on the UberSDR screen; on Flex / HA pages the
+  bottom status line (a drawn cog at its right, `ha_view::menu_cog`) opens
+  the same menu, top row switching receiver (`radio::set_uber`, which also
+  sets `STAY_UBER`: page-gone keeps the UberSDR waiting screen). Settings
+  fields in `settings.rs` (bg, wf_smooth, readout, brightness, saver_*,
+  sleep_mins, start_mode); backlight is LEDC PWM now (`Panel::brightness`).
+  Gotchas found on the board:
+  - **A flash write from core 1 crashes the dial** (esp-storage auto-park
+    parks core 0 mid-Wi-Fi/BLE: exception). All saves go through
+    `shared::save_soon` -> `save_task` on core 0. The Hold-5 s setup restart
+    uses it too.
+  - **A flash write while the page is on Bluetooth fails its writes** (the
+    radio stalls ~0.1 s): the page drops to 8-byte waterfall pieces for
+    good, then loses the link. `save_task` waits until `VIA_BLE` is false;
+    the setting is used at once meanwhile.
+  - **Smooth (10 lines/s) over Bluetooth** with the Wi-Fi audio did the
+    same: `uber::wf_rate()` caps it at 5 while on Bluetooth.
+  - **Core 1 stack overflowed** drawing the UberSDR screen at 16 KB ("stack
+    guard on AppCpu"): now 20 KB; HA's 6 KB reply buffer moved to PSRAM to
+    pay for it (core 0 `.stack` 32.4 KB). Deep sleep adds ~3 KB of IRAM.
+  - **Touches land 20-35 px low** near the edges: the cog / chip boxes go
+    down to y 360, HA's page arrows also answer taps just under them at the
+    sides, a tap above / below the menu list closes it.
+  - Taps are logged (`tap x,y: ...`, `menu: tap ...`), swipes too
+    (`Event::Swipe`, from `hw::i2c_task`; a moving finger is never a long
+    press).
 - **madpsy's dial, audio (2026-11-25):** his firmware plays audio only in
   **Receiver** mode (chosen at start-up), not in Controller mode.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
@@ -518,8 +546,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 2. Choose a licence. The ST77916 init table reached this repo through
    madpsy/ubersdr_dial (GPL-3.0); GPL-3.0 is the safe choice if it ever goes
    public.
-3. Backlight brightness (GPIO21 is PWM-able; it's plain on/off now), and
-   an LED-ring brightness setting.
+3. LED-ring brightness setting (backlight brightness done, menu).
 4. Smoothness: Manoj says "not perfect". Next options: tearing-free updates
    if the panel's TE pin is wired; double buffering so drawing overlaps the
    DMA send; rolling digits.
@@ -528,11 +555,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    `src/audio.rs`); Flex / TCI audio if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
-   drag pan and squelch drag (touch-move events), his menu, band/mode
-   pickers, and the options from his menu that Manoj listed: background,
-   background speed, centre readout, brightness, haptics, screen saver,
-   sleep, choose the mode at restart; Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
+7. UberSDR screen: rebuilt and working over USB (2026-11-25). His menu
+   and the options Manoj listed are done (2026-11-25). Still to do: drag
+   pan and squelch drag (touch-move events), band/mode pickers; deep sleep
+   not yet tried on the board (opt-in, default Never); Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.

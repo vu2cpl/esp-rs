@@ -14,6 +14,7 @@ use esp_hal::{
     Blocking,
     delay::Delay,
     gpio::Output,
+    ledc::{LowSpeed, channel::{Channel, ChannelIFace}},
     spi::master::{Address, Command, DataMode, SpiDma},
 };
 
@@ -30,11 +31,20 @@ pub const DMA_CHUNK: usize = 32_400; // 45 full rows
 pub struct Panel {
     spi: SpiDma<'static, Blocking>,
     rst: Output<'static>,
-    bl: Output<'static>,
+    /// Backlight PWM (LEDC on GPIO21), duty in percent.
+    bl: Backlight,
 }
 
+/// The backlight's LEDC channel. It refers to its timer through a `&dyn`,
+/// which isn't `Sync`, so the channel isn't `Send`; the panel moves to the
+/// second core once and is the only user of both.
+pub struct Backlight(pub Channel<'static, LowSpeed>);
+// SAFETY: one owner (the panel); the timer is configured before and never
+// touched again.
+unsafe impl Send for Backlight {}
+
 impl Panel {
-    pub fn new(spi: SpiDma<'static, Blocking>, rst: Output<'static>, bl: Output<'static>) -> Self {
+    pub fn new(spi: SpiDma<'static, Blocking>, rst: Output<'static>, bl: Backlight) -> Self {
         Self { spi, rst, bl }
     }
 
@@ -56,7 +66,7 @@ impl Panel {
     /// the first frame so the panel's power-on noise is never seen.
     pub fn init(&mut self) {
         let delay = Delay::new();
-        self.bl.set_low();
+        let _ = self.bl.0.set_duty(0);
         self.rst.set_high();
         delay.delay_millis(10);
         self.rst.set_low();
@@ -77,7 +87,19 @@ impl Panel {
     }
 
     pub fn backlight(&mut self, on: bool) {
-        if on { self.bl.set_high() } else { self.bl.set_low() }
+        self.brightness(if on { 100 } else { 0 });
+    }
+
+    /// Panel off and asleep (before deep sleep).
+    pub fn sleep_in(&mut self) {
+        self.brightness(0);
+        self.cmd(0x28, &[]); // display off
+        self.cmd(0x10, &[]); // sleep in
+    }
+
+    /// Backlight level, percent (0 = off).
+    pub fn brightness(&mut self, pct: u8) {
+        let _ = self.bl.0.set_duty(pct.min(100));
     }
 
     fn window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) {

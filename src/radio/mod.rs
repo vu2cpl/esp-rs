@@ -223,6 +223,9 @@ pub static USE_UBER: AtomicBool = AtomicBool::new(false);
 /// The operator's choice while the page is connected (a tap on the link
 /// line); kept across short gaps in the page's link.
 pub static WANT_UBER: AtomicBool = AtomicBool::new(true);
+/// UberSDR was chosen at start-up (or in its menu): its screen stays up,
+/// waiting, while no page is connected, instead of falling back to the radio.
+pub static STAY_UBER: AtomicBool = AtomicBool::new(false);
 
 pub fn uber_active() -> bool {
     USE_UBER.load(Ordering::Relaxed)
@@ -234,6 +237,14 @@ pub fn toggle_uber() {
         return;
     }
     let on = !uber_active();
+    WANT_UBER.store(on, Ordering::Relaxed);
+    USE_UBER.store(on, Ordering::Relaxed);
+    CHANGED.signal(());
+}
+
+/// Show UberSDR (and keep its screen without a page), or go to the radio.
+pub fn set_uber(on: bool) {
+    STAY_UBER.store(on, Ordering::Relaxed);
     WANT_UBER.store(on, Ordering::Relaxed);
     USE_UBER.store(on, Ordering::Relaxed);
     CHANGED.signal(());

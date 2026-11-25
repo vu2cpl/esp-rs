@@ -92,7 +92,8 @@ fn update(f: impl FnOnce(&mut HaState)) {
 /// inside the task's future they overflowed the boot stack while it was
 /// spawned (2026-11-25).
 static BODY: ConstStaticCell<String<4608>> = ConstStaticCell::new(String::new());
-static BUF: ConstStaticCell<[u8; 6144]> = ConstStaticCell::new([0; 6144]);
+/// The template reply buffer's size (it lives in PSRAM, given to [`run`]).
+pub const REPLY_BYTES: usize = 6144;
 
 /// `{"template": "<TEMPLATE>"}` with the JSON escapes.
 fn template_body(b: &mut String<4608>) {
@@ -108,7 +109,7 @@ fn template_body(b: &mut String<4608>) {
     let _ = b.push_str("\"}");
 }
 
-pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
+pub async fn run(stack: Stack<'static>, st: Settings, buf: &'static mut [u8]) -> ! {
     let Ok(ip) = st.ha_host.parse::<Ipv4Address>() else {
         if !st.ha_host.is_empty() {
             log::warn!("ha: '{}' is not an IPv4 address", st.ha_host);
@@ -128,7 +129,6 @@ pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
     let ha = Ha { stack, ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port), token: &st.ha_token, body };
     // Reply buffer for the template poll (up to ENT_MAX entities at ~90
     // bytes a line).
-    let buf = BUF.take();
 
     loop {
         stack.wait_config_up().await;

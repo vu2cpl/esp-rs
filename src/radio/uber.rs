@@ -37,12 +37,24 @@ use embedded_io_async::Read;
 use esp_hal::{Async, usb::usb_serial_jtag::UsbSerialJtagRx};
 use heapless::{String, Vec};
 
-use super::{BANDS, Link, Mode, UBER_UP, USE_UBER, WANT_UBER, update_uber};
+use super::{BANDS, Link, Mode, STAY_UBER, UBER_UP, USE_UBER, WANT_UBER, update_uber};
 
 /// The next HELLO is a new connection (power-up, or after the page said BYE):
 /// someone pressed Connect, so the dial switches to UberSDR. A HELLO after a
 /// mere gap (a background tab, a busy page) keeps the operator's choice.
 static FRESH: AtomicBool = AtomicBool::new(true);
+
+/// Waterfall lines a second asked of the page (menu: Background speed).
+pub static WF_RATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(5);
+
+/// The rate to ask for now: Smooth (10/s) only over USB. Over Bluetooth,
+/// next to the Wi-Fi audio, 10 lines/s made the page's writes fail; it fell
+/// back to 8-byte pieces and then lost the link (2026-11-25). madpsy's dial
+/// has Wi-Fi off in Bluetooth mode, so it can afford 10.
+pub fn wf_rate() -> u8 {
+    let r = WF_RATE.load(Ordering::Relaxed);
+    if VIA_BLE.load(Ordering::Relaxed) { r.min(5) } else { r }
+}
 
 /// What the UI asks UberSDR to do. Tuning is relative: the page applies its
 /// own step, snapped to its own grid.
@@ -210,6 +222,7 @@ pub static US: Mutex<CriticalSectionRawMutex, RefCell<UberState>> = Mutex::new(R
     freq: 0,
     mode: 255,
     snr: None,
+    dbfs: None,
     audio_up: false,
     sql_on: false,
     sql_open: false,
@@ -285,9 +298,9 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
                     s.connected = true;
                     s.usb = !ble;
                 });
-                // Waterfall lines a second (his Battery setting). Over
+                // Waterfall lines a second (his Battery 5 / Smooth 10). Over
                 // Bluetooth the page skips lines while the link is busy.
-                send(INPUT, &[96, 5]);
+                send(INPUT, &[96, wf_rate()]);
             }
         }
         STATE if p.len() >= 20 && p[0] == 1 => {
@@ -302,6 +315,7 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
                 s.freq = hz;
                 s.mode = p[5];
                 s.snr = (p[6] as i8 != -128).then_some(p[6] as i8 as f32);
+                s.dbfs = (fl & 32 != 0).then(|| i16le(p, 18) as f32 / 100.0);
                 s.audio_up = fl & 1 != 0;
                 s.sql_on = fl & 2 != 0;
                 s.sql_open = fl & 4 != 0;
@@ -495,7 +509,7 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
             up = false;
             log::info!("uber: page gone");
             UBER_UP.store(false, Ordering::Relaxed);
-            USE_UBER.store(false, Ordering::Relaxed);
+            USE_UBER.store(STAY_UBER.load(Ordering::Relaxed), Ordering::Relaxed);
             update_uber(|s| s.link = Link::Connecting);
             set(|s| {
                 s.connected = false;

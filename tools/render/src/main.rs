@@ -99,6 +99,7 @@ fn screen(h: &HaState, ui: &HaUi) -> Canvas {
     let mut c = Canvas::new(D, D, BG);
     ha_view::draw(&mut c, h, ui);
     ha_view::bottom(&mut c, 4, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+    ha_view::menu_cog(&mut c);
     c
 }
 
@@ -276,7 +277,7 @@ fn main() {
     // UberSDR screen (view/src/uber_view.rs), madpsy's Controller layout,
     // with a made-up 40 m band: noise and a few signals.
     {
-        use dial_view::uber_view::{self, Page, UberState, UberUi, Waterfall, SPEC_H, W, WF_ROWS};
+        use dial_view::uber_view::{self, Bg, Page, UberState, UberUi, Waterfall, PIC_ROWS, W, WF_ROWS};
         let mut seed = 12345u32;
         let mut rnd = move || {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
@@ -299,9 +300,9 @@ fn main() {
                 })
                 .collect()
         };
-        let (mut spec, mut ring, mut scale) = (vec![0u16; W * SPEC_H], vec![0u16; W * WF_ROWS], vec![0u16; W * 20]);
+        let mut pics = vec![0u16; W * PIC_ROWS];
         let mut rim = vec![0u32; uber_view::RIM_WORDS];
-        let mut wf = Waterfall::new(&mut spec, &mut ring, &mut scale, &mut rim);
+        let mut wf = Waterfall::new(&mut pics, &mut rim);
         for _ in 0..WF_ROWS {
             let l = line(&mut rnd);
             wf.line(&l, center, span);
@@ -323,7 +324,7 @@ fn main() {
             max_hz: 30_000_000,
             ..Default::default()
         };
-        let ui = |page, meter| UberUi { page, meter, accel: 1, digit: None, battery: Some((82, false)) };
+        let ui = |page, meter| UberUi { page, meter, accel: 1, digit: None, battery: Some((82, false)), readout: 0 };
         let mut shots: Vec<(&str, &str, UberState, UberUi)> = vec![
             ("u1-tune.png", "TUNE, SNR 15 dB on the rim", st.clone(), ui(Page::Tune, 15.0)),
             ("u2-sql.png", "SQL page, squelch 3 dB open", { let mut s = st.clone(); s.sql_on = true; s.sql_open = true; s }, ui(Page::Sql, 15.0)),
@@ -368,6 +369,99 @@ fn main() {
             println!("band redraw vs full: {diff} pixels differ");
             assert_eq!(diff, 0);
         }
+
+        // His Background and Centre readout settings.
+        {
+            let (_, _, st0, u0) = &shots[0];
+            let mut st = st0.clone();
+            st.dbfs = Some(-79.4);
+            st.sql_on = true;
+            st.sql_open = true;
+            let views: [(&str, &str, Bg, u8); 6] = [
+                ("b1-both-snr.png", "Both, readout SNR", Bg::Both, 1),
+                ("b2-waterfall.png", "Waterfall only", Bg::Waterfall, 0),
+                ("b3-spectrum.png", "Spectrum only, readout S-meter", Bg::Spectrum, 3),
+                ("b4-off.png", "Background off, readout dBFS", Bg::Off, 2),
+                ("b5-wf-smeter.png", "Waterfall, readout S-meter", Bg::Waterfall, 3),
+                ("b6-both-off.png", "Both, readout off (now)", Bg::Both, 0),
+            ];
+            let mut sheet = Canvas::new(cols * tw, 2 * th, Rgb565::new(3, 6, 4));
+            for (i, (file, cap, bg, ro)) in views.iter().enumerate() {
+                wf.set_bg(*bg);
+                wf.set_readout(*ro);
+                for _ in 0..PIC_ROWS {
+                    let l = line(&mut rnd);
+                    wf.line(&l, center, span);
+                }
+                let u = UberUi { readout: *ro, ..u0.clone() };
+                let mut cv = Canvas::new(D, D, BG);
+                uber_view::draw(&mut cv, &st, &u, Some(&mut wf));
+                save(&cv, &out.join(file), true);
+                let (ox, oy) = ((i % cols) * tw + 12, (i / cols) * th + 8);
+                for y in 0..D {
+                    for x in 0..D {
+                        if inside(x, y) {
+                            sheet.px[(oy + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                        }
+                    }
+                }
+                theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (oy + D + 26) as i32, MUTED);
+            }
+            save(&sheet, &out.join("backgrounds.png"), false);
+            println!("backgrounds.png");
+        }
+    }
+
+    // madpsy's menu, a sheet and the start-up chooser (view/src/uber_menu.rs).
+    {
+        use dial_view::uber_menu::{self as m, Choice, Row};
+        use dial_view::uber_view::{ACCENT, ACCENT2};
+        let rows = [
+            Row { icon: "\u{f053}", title: "Flex radio", value: Some("switch the dial") },
+            Row { icon: "\u{f03e}", title: "Background", value: Some("Both") },
+            Row { icon: "\u{f0e7}", title: "Background speed", value: Some("Battery\n5/s") },
+            Row { icon: "\u{f06e}", title: "Centre readout", value: Some("SNR") },
+            Row { icon: "\u{f06e}", title: "Brightness", value: Some("80%") },
+            Row { icon: "\u{f0f3}", title: "Haptics", value: Some("On") },
+            Row { icon: "\u{f070}", title: "Screen saver", value: Some("Dim") },
+            Row { icon: "\u{f079}", title: "Saver after", value: Some("2 min") },
+            Row { icon: "\u{f079}", title: "Off after", value: Some("Auto") },
+            Row { icon: "\u{f019}", title: "Sleep after", value: Some("Never") },
+            Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+            Row { icon: "\u{f00d}", title: "Close", value: None },
+        ];
+        let max = (m::content_h(&rows) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
+        type Draw<'a> = Box<dyn Fn(&mut Canvas) + 'a>;
+        let shots: Vec<(&str, &str, Draw)> = vec![
+            ("m1-menu.png", "Menu (cog)", Box::new(|f: &mut Canvas| m::list(f, "C O N T R O L L E R", ACCENT2, &rows, 0))),
+            ("m2-menu-scrolled.png", "Menu, knob turned to the end", Box::new(|f: &mut Canvas| m::list(f, "C O N T R O L L E R", ACCENT2, &rows, max))),
+            ("m3-background.png", "Background sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background", ACCENT2, &["Off", "Waterfall", "Spectrum", "Both"], Some(3)))),
+            ("m4-saver.png", "Screen saver sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Screen saver", ACCENT2, &["Dim", "Screen off", "Dim, then\noff", "Spectrum\noff", "Never"], Some(0)))),
+            ("m5-speed.png", "Background speed sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background speed", ACCENT2, &["Battery\n5/s", "Smooth\n10/s"], Some(0)))),
+            ("m7-bright.png", "Brightness sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Brightness", ACCENT2, &["20%", "40%", "60%", "80%", "100%"], Some(3)))),
+            ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart"], None))),
+            ("m6-start.png", "Start-up: choose the mode", Box::new(|f: &mut Canvas| m::chooser(f, "VU2CPL Knob Dial", &[
+                Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
+                Choice { icon: "\u{f293}", title: "UBERSDR", sub: "web page", colour: ACCENT2 },
+            ], 1))),
+        ];
+        let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));
+        for (i, (file, cap, draw)) in shots.iter().enumerate() {
+            let mut cv = Canvas::new(D, D, BG);
+            draw(&mut cv);
+            save(&cv, &out.join(file), true);
+            let (ox, oy) = ((i % cols) * tw + 12, (i / cols) * th + 8);
+            for y in 0..D {
+                for x in 0..D {
+                    if inside(x, y) {
+                        sheet.px[(oy + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                    }
+                }
+            }
+            theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (oy + D + 26) as i32, MUTED);
+        }
+        save(&sheet, &out.join("menu.png"), false);
+        println!("menu.png");
     }
 
     // Second-round concepts (UberSDR-dial style).

@@ -601,6 +601,25 @@ pub struct Bat {
 }
 
 /// Page bar, link status (dot + label) and the battery / IP line.
+/// The menu's cog at the right end of the link line (same place on every
+/// Flex / HA page; a tap anywhere on the line opens the menu).
+pub fn menu_cog<D: Target>(fb: &mut D) {
+    let (cx, cy) = (COG_X, 316);
+    let _ = Circle::with_center(Point::new(cx, cy), 30)
+        .into_styled(PrimitiveStyle::with_stroke(P_EDGE, 2))
+        .draw(fb);
+    // A drawn cog: a ring with eight teeth.
+    let s = PrimitiveStyle::with_stroke(MUTED, 3);
+    for k in 0..8 {
+        let a = k as f32 * core::f32::consts::PI / 4.0;
+        let (sn, cs) = (libm::sinf(a), libm::cosf(a));
+        let p = |r: f32| Point::new(cx + libm::roundf(cs * r) as i32, cy + libm::roundf(sn * r) as i32);
+        let _ = Line::new(p(6.0), p(9.0)).into_styled(s).draw(fb);
+    }
+    let _ = Circle::with_center(Point::new(cx, cy), 13).into_styled(PrimitiveStyle::with_stroke(MUTED, 3)).draw(fb);
+}
+const COG_X: i32 = 262;
+
 pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str) {
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let x0 = BTN_X0 + i as i32 * BTN_PITCH;

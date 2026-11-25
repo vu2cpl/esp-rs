@@ -49,6 +49,26 @@ pub struct Settings {
     /// Set by a 5 s hold on the screen: the next boot starts the setup
     /// hotspot (and clears this flag), keeping everything else.
     pub force_setup: bool,
+    // ---- madpsy's menu (the UberSDR screen's cog); his values.
+    /// UberSDR background: 0 off, 1 waterfall, 2 spectrum, 3 both.
+    pub bg: u8,
+    /// Waterfall lines asked of the page: false 5/s (battery), true 10/s.
+    pub wf_smooth: bool,
+    /// Centre readout: 0 off, 1 SNR, 2 dBFS, 3 S-meter.
+    pub readout: u8,
+    /// Backlight, percent.
+    pub brightness: u8,
+    /// Screen saver: 0 dim, 1 screen off, 2 spectrum off, 3 never, 4 dim
+    /// then off.
+    pub saver_mode: u8,
+    pub saver_secs: u16,
+    /// "Dim, then off": idle seconds before off; 0 = 3 x saver_secs.
+    pub saver_off_secs: u16,
+    /// Deep sleep after this many idle minutes (no page connected, not
+    /// transmitting); 0 = never. The knob wakes it.
+    pub sleep_mins: u16,
+    /// The start-up chooser's last pick: 0 radio, 1 UberSDR.
+    pub start_mode: u8,
 }
 
 impl Default for Settings {
@@ -67,6 +87,17 @@ impl Default for Settings {
             ha_port: 8123,
             ha_token: String::new(),
             force_setup: false,
+            // The dial never dimmed or slept before the menu: those stay off
+            // until chosen (his defaults are dim after 2 min, sleep 30 min).
+            bg: 3,
+            wf_smooth: false,
+            readout: 0,
+            brightness: 100,
+            saver_mode: 3,
+            saver_secs: 120,
+            saver_off_secs: 0,
+            sleep_mins: 0,
+            start_mode: 0,
         }
     }
 }
@@ -105,6 +136,15 @@ impl Settings {
                 "ha_port" => st.ha_port = v.parse().unwrap_or(8123),
                 "ha_token" => st.ha_token = s(v),
                 "force_setup" => st.force_setup = v == "1",
+                "bg" => st.bg = v.parse().unwrap_or(3).min(3),
+                "wf_smooth" => st.wf_smooth = v == "1",
+                "readout" => st.readout = v.parse().unwrap_or(0).min(3),
+                "brightness" => st.brightness = v.parse().unwrap_or(100).clamp(10, 100),
+                "saver_mode" => st.saver_mode = v.parse().unwrap_or(3).min(4),
+                "saver_secs" => st.saver_secs = v.parse().unwrap_or(120),
+                "saver_off_secs" => st.saver_off_secs = v.parse().unwrap_or(0),
+                "sleep_mins" => st.sleep_mins = v.parse().unwrap_or(0),
+                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(1),
                 _ => {}
             }
         }
@@ -116,7 +156,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -130,6 +170,15 @@ impl Settings {
             self.ha_port,
             self.ha_token,
             self.force_setup as u8,
+            self.bg,
+            self.wf_smooth as u8,
+            self.readout,
+            self.brightness,
+            self.saver_mode,
+            self.saver_secs,
+            self.saver_off_secs,
+            self.sleep_mins,
+            self.start_mode,
         );
         out
     }
