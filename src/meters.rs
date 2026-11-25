@@ -1,5 +1,6 @@
 //! LP-700 wattmeter and SPE amplifier, read from their servers on
-//! the Node-RED Pi (VU3ESV's LP-700-Server and OH2GEK's spe-remote). Listen
+//! the Node-RED Pi (LP-700-Server, forked from VU3ESV's; spe-remote, the
+//! shack's rewrite of OH2GEK's SPE server). Listen
 //! only: the dial never sends either of them a command.
 //!
 //! - LP-700-Server `ws://<meters-host>:8089/ws`: `{"type":"telemetry",

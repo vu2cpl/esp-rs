@@ -175,5 +175,7 @@ The board pin map, ST77916 init table and haptic settings come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API
 approach follows this shack's own esp32-vukeyer, and the TCI verbs follow
 aethersdr-ulanzi-plugin. The TX screen reads **Vinod VU3ESV**'s LP-700
-server (LP-700-Server, which this shack forks) and **OH2GEK**'s
-[spe-remote](https://github.com/oh2gek/spe-remote) server for the SPE amp.
+server ([LP-700-Server](https://github.com/VU3ESV/LP-700-Server), which this
+shack forks) and the shack's [spe-remote](https://github.com/vu2cpl/spe-remote)
+for the SPE amp, a Python 3 rewrite of **OH2GEK**'s original
+[SPE remote server](https://github.com/oh2gek/SPE-1.3-2K-FA-Remote-server).
