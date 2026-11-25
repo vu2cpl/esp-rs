@@ -90,9 +90,10 @@ web page over its USB cable. In Chrome or Edge (Safari has no Web Serial),
 open SDR Control -> Dial, choose USB, Connect, and pick the dial's port. The
 dial switches to UberSDR and shows what the page reports: TUNE steps it
 (AUTO step too), VOL 5 % a click, BAND uses UberSDR's band picker, MODE
-offers LSB/USB/CW/AM/SAM/FM. Tap the link line at the bottom to switch
-between UberSDR and the radio; 3 s after the page goes quiet the dial is
-back on the radio. The protocol is madpsy's (see Credits). While Chrome has
+offers LSB/USB/CW/AM/SAM/FM. The link line reads "UberSDR: <name>" (violet
+dot) while UberSDR is in use. Tap it to switch between UberSDR and the
+radio; the choice holds until you press Connect again. 3 s after the page
+goes quiet the dial is back on the radio. The protocol is madpsy's (see Credits). While Chrome has
 the port open, nothing else can read the log or flash the dial.
 
 ## Setup

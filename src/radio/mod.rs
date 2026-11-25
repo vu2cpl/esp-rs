@@ -219,6 +219,9 @@ pub static UBER: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =
 pub static UBER_UP: AtomicBool = AtomicBool::new(false);
 /// The dial shows and controls UberSDR (else the Flex / TCI link).
 pub static USE_UBER: AtomicBool = AtomicBool::new(false);
+/// The operator's choice while the page is connected (a tap on the link
+/// line); kept across short gaps in the page's link.
+pub static WANT_UBER: AtomicBool = AtomicBool::new(true);
 
 pub fn uber_active() -> bool {
     USE_UBER.load(Ordering::Relaxed)
@@ -226,7 +229,11 @@ pub fn uber_active() -> bool {
 
 /// Switch between UberSDR and the radio link (only while the page is up).
 pub fn toggle_uber() {
-    let on = UBER_UP.load(Ordering::Relaxed) && !uber_active();
+    if !UBER_UP.load(Ordering::Relaxed) {
+        return;
+    }
+    let on = !uber_active();
+    WANT_UBER.store(on, Ordering::Relaxed);
     USE_UBER.store(on, Ordering::Relaxed);
     CHANGED.signal(());
 }

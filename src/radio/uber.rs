@@ -29,7 +29,12 @@ use embedded_io_async::Read;
 use esp_hal::{Async, usb::usb_serial_jtag::UsbSerialJtagRx};
 use heapless::Vec;
 
-use super::{BANDS, Link, Mode, UBER_UP, USE_UBER, update_uber};
+use super::{BANDS, Link, Mode, UBER_UP, USE_UBER, WANT_UBER, update_uber};
+
+/// The next HELLO is a new connection (power-up, or after the page said BYE):
+/// someone pressed Connect, so the dial switches to UberSDR. A HELLO after a
+/// mere gap (a background tab, a busy page) keeps the operator's choice.
+static FRESH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
 
 /// What the UI asks UberSDR to do. Tuning is relative: the page applies its
 /// own step, snapped to its own grid.
@@ -182,8 +187,10 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
                 *up = true;
                 log::info!("uber: page connected over USB");
                 UBER_UP.store(true, Ordering::Relaxed);
-                // The page was just connected on purpose: control it.
-                USE_UBER.store(true, Ordering::Relaxed);
+                if FRESH.swap(false, Ordering::Relaxed) {
+                    WANT_UBER.store(true, Ordering::Relaxed);
+                }
+                USE_UBER.store(WANT_UBER.load(Ordering::Relaxed), Ordering::Relaxed);
                 update_uber(|s| {
                     s.link = Link::Up;
                     if s.label.is_empty() {
@@ -219,6 +226,7 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
         }
         BYE => {
             *last = Instant::from_ticks(0);
+            FRESH.store(true, Ordering::Relaxed);
         }
         _ => {}
     }

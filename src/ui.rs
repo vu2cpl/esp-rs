@@ -452,7 +452,7 @@ impl Ui {
                 // Read HA now rather than at the end of the slow poll.
                 ha::WAKE.signal(());
             }
-        } else if (BAR_Y + BAR_H as i32..330).contains(&y) {
+        } else if (BAR_Y + BAR_H as i32..352).contains(&y) {
             // The link line: switch between UberSDR and the radio (only
             // while UberSDR's page is connected).
             radio::toggle_uber();
@@ -588,6 +588,18 @@ impl Ui {
     /// Page bar, link status and battery/IP line: identical on every page.
     fn draw_bottom(&self, fb: &mut Frame, st: &radio::RadioState) {
         let page = PAGES.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
+        // Say which receiver the knob drives: "UberSDR: <its name>", violet,
+        // while UberSDR is in use; the Flex / TCI labels name their link.
+        let mut ub: heapless::String<40> = heapless::String::new();
+        if radio::uber_active() {
+            let _ = ub.push_str("UberSDR: ");
+            let _ = ub.push_str(if st.label.is_empty() || st.label == "UberSDR" { "connected" } else { &st.label });
+            let ub = fit(&F_SMALL, &ub, 230);
+            let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
+            let ip = shared::ip();
+            ha_view::bottom(fb, page, P_VIOLET, &ub, bat, ip.as_str());
+            return;
+        }
         let (dot, label): (Rgb565, &str) = match st.link {
             Link::Up => (ACCENT, if st.label.is_empty() { "Connected" } else { &st.label }),
             Link::Connecting => (pulse(P_SKY), if st.label.is_empty() { "Connecting" } else { &st.label }),

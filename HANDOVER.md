@@ -261,6 +261,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   decided 2026-11-25 to rebuild that UI in our firmware (not dual-boot).
   Testing tip: `uber/fakepage.py` in scratch plays the page's side; it
   needs the port free (Chrome closed on it).
+  Follow-up (flashed): the tap on the link line "worked once, not now":
+  a page that went quiet and came back re-took the dial. Now only a fresh
+  connect (power-up or after the page's BYE) switches to UberSDR; a HELLO
+  after a gap keeps the operator's choice (`WANT_UBER`). The link line
+  reads "UberSDR: <name>" with a violet dot while UberSDR is in use, and
+  the tap zone covers the link and battery/IP lines (y 300-352).
 - **Page arrows inside the bezel (2026-11-25, flashed):** the top arrows
   sat ~189 px from the centre and the round glass cut them off. Now at
   x 90 / 270, 16 px below the title line, about 14 px inside the edge; the
