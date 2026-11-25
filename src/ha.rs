@@ -351,19 +351,20 @@ impl Ha<'_> {
                 STATE.lock(|s| parse(body, &mut s.borrow_mut()));
                 HaLink::Up
             }
-            Err(Fail::Connect) => HaLink::Down,
-            Err(e) => {
-                // A 401 is a bad token or a user who isn't an admin. HA sends
-                // it before reading the body and then resets the connection,
-                // which here often loses the 401 itself (a "read" error). So
-                // on any failure ask /api/, which any valid token may read.
-                log::warn!("ha: template: {e:?}");
+            Err(Fail::Status(401 | 403)) => {
+                // Bad token, or a good one whose user isn't an admin.
                 let mut b = [0u8; 512];
                 match self.request("GET", "/api/", "", &mut b).await {
                     Ok(_) => HaLink::NotAdmin,
-                    Err(Fail::Status(401)) => HaLink::BadToken,
-                    Err(_) => HaLink::Down,
+                    _ => HaLink::BadToken,
                 }
+            }
+            Err(e) => {
+                // Seen on 2026-11-25 for a while with an admin token: the
+                // connection reset before any reply (cause not found; it
+                // cleared by itself). Not a token problem, so just "Down".
+                log::warn!("ha: template: {e:?}");
+                HaLink::Down
             }
         };
         if link != HaLink::Up {
@@ -466,7 +467,14 @@ impl Ha<'_> {
                 match sock.read(&mut buf[n..]).await {
                     Ok(0) => break,
                     Ok(r) => n += r,
-                    Err(_) if n > 0 => break,
+                    // Reset after part of the reply: use it only if it is whole
+                    // (a cut template reply would hide the later pages).
+                    Err(_) if n > 0 => {
+                        if complete(&buf[..n]).is_none() {
+                            return Err(Fail::Io("cut"));
+                        }
+                        break;
+                    }
                     Err(_) => return Err(Fail::Io("read")),
                 }
                 // Stop once Content-Length bytes are in (don't wait for close).

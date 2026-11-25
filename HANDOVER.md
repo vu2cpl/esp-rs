@@ -163,15 +163,18 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   toggle scripts, switch.monitor, input_number.rotator_target,
   sensor.rotator_heading, script.rotator_stop), **Dial: Status** (the
   8 sensors from the old list).
-  **Template needs an admin token.** Manoj's dial token is a non-admin
-  user's: HA answers 401 before reading the body and resets the
-  connection, and smoltcp loses the 401 (a read error at 0 ms). The dial
-  then checks `GET /api/` and shows "HA: token not admin". The Mac reads
-  the same request fine with the admin shack token. Manoj then saved a
-  token from his admin user and the pages loaded: the log shows him
-  toggling Foyer, Porch, Bedroom and Living from the Lights page
-  (all back off afterwards). Shack/Status pages, confirm taps, rotator
-  and dimming not yet reported.
+  **Template needs an admin token** (HA rule). From 04:41 to 04:49 UTC
+  the dial's template POST got a TCP reset before any reply (read error at
+  0 ms) while `GET /api/` worked, and the dial showed "HA: token not
+  admin". That was a wrong guess: Manoj's token is an admin user's and he
+  changed nothing, and by 05:13 the same build read all 3 pages / 20
+  entities on every poll. Cause not found (the Mac on the same VLAN never
+  saw it). Now "not admin" shows only on a real 401/403, other failures
+  show "not reachable", and a reply cut off mid-way is dropped rather than
+  parsed (a cut reply would show only the first page). Manoj toggled
+  Lights entities from the dial. He saw only the Lights page: tap **HA**
+  again to step to Shack / Status. Confirm taps, rotator and dimming not
+  yet reported.
 
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
