@@ -218,6 +218,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **AUTO tuning step (2026-11-25, flashed):** Manoj asked for the UberSDR
+  dial's speed-dependent step. UberSDR multiplies its step x2 / x4 below
+  70 / 35 ms between clicks and resets after 400 ms still
+  (`src/hw/input.cpp` `knob_accel`). Ours goes further: on AUTO (now the
+  default, first in `STEPS`) the step itself is 10 Hz when slow and jumps
+  at once to 100 Hz / 1 kHz / 10 kHz below 100 / 50 / 25 ms
+  (`AUTO_LADDER` in `src/ui.rs`); it drops one size per slower click and
+  back to 10 Hz after `AUTO_IDLE` (400 ms). The scale, LED dot and glide
+  use the step in use. Fixed steps keep the old x4 / x10. Not yet tried by
+  hand on the board: thresholds may need tuning to how he turns.
+
 - **HA names shown as HA has them (2026-11-25, flashed):** Manoj: "you
   cannot rename anything. you are giving misleading names". The template no
   longer drops "Shack", "(...)" or "Socket", and the parser no longer

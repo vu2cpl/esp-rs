@@ -56,7 +56,14 @@ enum Page {
 
 const PAGES: [(Page, &str); 5] =
     [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
-const STEPS: [u32; 4] = [10, 100, 1_000, 10_000];
+/// Tuning steps a tap on the frequency cycles through; 0 is AUTO.
+const STEPS: [u32; 5] = [0, 10, 100, 1_000, 10_000];
+/// AUTO: the step follows spin speed, as on madpsy's UberSDR dial (which
+/// multiplies its step x2 / x4 under 70 / 35 ms). Here the step itself
+/// changes: (gap below this many ms, step). Slower than the first: 10 Hz.
+const AUTO_LADDER: [(u64, u32); 3] = [(25, 10_000), (50, 1_000), (100, 100)];
+/// AUTO drops back to 10 Hz once the knob is still this long.
+const AUTO_IDLE: Duration = Duration::from_millis(400);
 
 // HA page: taps above the page bar go to the HA screen.
 const HA_Y1: i32 = BAR_Y - 2;
@@ -77,6 +84,8 @@ const SCALE_ROWS: usize = 214;
 pub struct Ui {
     page: Page,
     step_idx: usize,
+    /// The step AUTO is using now (10 Hz when the knob is slow or still).
+    auto_hz: u32,
     led_ring: bool,
     last_detent: Instant,
     /// Frequency the scale shows, x16 for sub-Hz easing. Glides to the radio's.
@@ -103,7 +112,8 @@ impl Ui {
     pub fn new(led_ring: bool, ha: &'static mut HaState) -> Self {
         Self {
             page: Page::Tune,
-            step_idx: 1,
+            step_idx: 0,
+            auto_hz: 10,
             led_ring,
             last_detent: Instant::from_ticks(0),
             disp_x16: 0,
@@ -124,11 +134,17 @@ impl Ui {
         if self.hui.open.is_some() {
             t = t.min(self.ha_touch + DIM_SETTLE).min(self.ha_touch + OPEN_IDLE);
         }
+        if self.auto_hz > 10 {
+            t = t.min(self.last_detent + AUTO_IDLE);
+        }
         t.max(Instant::now() + Duration::from_millis(50))
     }
 
     fn expire(&mut self) {
         let now = Instant::now();
+        if self.auto_hz > 10 && now >= self.last_detent + AUTO_IDLE {
+            self.auto_hz = 10;
+        }
         if self.hui.prompt.is_some() && now >= self.prompt_at + PROMPT_FOR {
             self.hui.prompt = None;
         }
@@ -240,10 +256,18 @@ impl Ui {
             Link::NoWifi => 2,
         };
         let (bp, bc) = crate::battery::get().map(|b| (b.percent, b.charging as u8)).unwrap_or((255, 0));
-        mix(&[page, self.step_idx as u8, st.volume, band, mode, link, bp, bc]);
+        mix(&[page, self.step_idx as u8, (self.step_hz() / 10).ilog10() as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
         h
+    }
+
+    /// The tuning step in use now (AUTO's current size when on AUTO).
+    fn step_hz(&self) -> u32 {
+        match STEPS[self.step_idx] {
+            0 => self.auto_hz,
+            hz => hz,
+        }
     }
 
     fn moving(&self, st: &radio::RadioState) -> bool {
@@ -259,7 +283,7 @@ impl Ui {
             return;
         }
         let d = target - self.disp_x16;
-        let step = STEPS[self.step_idx] as i64 * 16;
+        let step = self.step_hz() as i64 * 16;
         let major = step * 10;
         if self.disp_x16 == 0 || d.abs() <= step {
             // One plain detent: land at once, the hand expects it.
@@ -312,14 +336,22 @@ impl Ui {
                 if st.freq_hz == 0 {
                     return;
                 }
-                let step = STEPS[self.step_idx];
-                // Spin faster, move further.
-                let mult = match gap.as_millis() {
-                    0..=35 => 10,
-                    36..=70 => 4,
-                    _ => 1,
+                let step = if STEPS[self.step_idx] == 0 {
+                    // AUTO: up at once to the step the speed asks for, down
+                    // one size a detent (one slow click mid-spin isn't a stop).
+                    let ms = gap.as_millis();
+                    let want = AUTO_LADDER.iter().find(|(lim, _)| ms < *lim).map_or(10, |(_, hz)| *hz);
+                    self.auto_hz = if want >= self.auto_hz { want } else { (self.auto_hz / 10).max(want) };
+                    self.auto_hz
+                } else {
+                    // A fixed step: spin faster, move further.
+                    let mult = match gap.as_millis() {
+                        0..=35 => 10,
+                        36..=70 => 4,
+                        _ => 1,
+                    };
+                    STEPS[self.step_idx] * mult
                 };
-                let step = step * mult;
                 let f = st.freq_hz;
                 let new = if dir > 0 { (f / step + 1) * step } else { f.div_ceil(step).saturating_sub(1) * step };
                 let new = new.clamp(30_000, 54_000_000);
@@ -431,7 +463,11 @@ impl Ui {
         match self.page {
             Page::Tune => {
                 let mut l: String<24> = String::new();
-                let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
+                if STEPS[self.step_idx] == 0 {
+                    let _ = write!(l, "step AUTO {}", step_name(self.auto_hz));
+                } else {
+                    let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
+                }
                 text(fb, &F_SMALL, &l, 180, 236, MUTED);
             }
             Page::Volume => {
@@ -483,7 +519,7 @@ impl Ui {
         if st.freq_hz == 0 || self.disp_x16 == 0 {
             return;
         }
-        let major = STEPS[self.step_idx] as i64 * 10;
+        let major = self.step_hz() as i64 * 10;
         let minor = major / 5;
         let disp = self.disp_x16 as f32 / 16.0; // f32 is fine for an angle
         let deg_per_hz = MAJOR_DEG / major as f32;
@@ -576,7 +612,7 @@ impl Ui {
             match self.page {
                 Page::Tune => {
                     // A bright dot with dim neighbours that walks round as you tune.
-                    let pos = ((self.disp_x16 / 16) as u64 / STEPS[self.step_idx] as u64) as usize % RING_LEDS;
+                    let pos = ((self.disp_x16 / 16) as u64 / self.step_hz() as u64) as usize % RING_LEDS;
                     leds[(pos + RING_LEDS - 1) % RING_LEDS] = RGB8::new(0, 50, 70);
                     leds[(pos + 1) % RING_LEDS] = RGB8::new(0, 50, 70);
                     leds[pos] = RGB8::new(0, 200, 255);

@@ -16,8 +16,13 @@ Embassy, `no_std`).
 
 - **Knob** tunes the active slice. Spin faster for bigger steps.
 - **Touch page bar** (TUNE · VOL · BAND · MODE · HA) picks what the knob does:
-  - **TUNE:** frequency. Tap the frequency to change the step (10 Hz, 100 Hz,
-    1 kHz, 10 kHz).
+  - **TUNE:** frequency. The step starts on **AUTO**: turning slowly tunes
+    in 10 Hz, and spinning faster moves to 100 Hz, 1 kHz and 10 kHz (under
+    100 / 50 / 25 ms between clicks); 0.4 s after the knob stops it is back
+    at 10 Hz. The line under the frequency shows the step in use. Tap the
+    frequency to pick a fixed step instead (AUTO, 10 Hz, 100 Hz, 1 kHz,
+    10 kHz); a fixed step still grows x4 / x10 on a fast spin. The idea
+    comes from madpsy's UberSDR dial, which speeds up its step the same way.
   - **VOL:** slice AF level.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
