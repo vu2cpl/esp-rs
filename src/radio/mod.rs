@@ -13,6 +13,7 @@
 pub mod flex;
 pub mod tci;
 pub mod uber;
+pub mod ble;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 

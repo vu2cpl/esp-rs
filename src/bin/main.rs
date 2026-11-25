@@ -114,6 +114,22 @@ async fn main(spawner: Spawner) -> ! {
         let rim: &'static mut [u32] = unsafe { core::slice::from_raw_parts_mut(rat as *mut u32, dial_view::uber_view::RIM_WORDS) };
         dial_view::uber_view::Waterfall::new(spec, ring, scale, rim)
     };
+    // The settings page workers' memory (~15 KB each), after the rim table:
+    // in DRAM it took core 0's stack, which Bluetooth needed (2026-11-25).
+    let mut http_mem = {
+        use dial_view::uber_view::{RIM_WORDS, SPEC_H, W, WF_ROWS};
+        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * (SPEC_H + WF_ROWS + 20) * 2;
+        let sz = core::mem::size_of::<portal::HttpMem>();
+        let at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
+        assert!(at + HTTP_WORKERS * sz <= ptr as usize + len);
+        let mems: [&'static mut portal::HttpMem; HTTP_WORKERS] = core::array::from_fn(|i| unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid HttpMem.
+            let p = (at + i * sz) as *mut portal::HttpMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        });
+        mems.into_iter()
+    };
 
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
@@ -200,8 +216,8 @@ async fn main(spawner: Spawner) -> ! {
         spawner.spawn(ap_keep(controller).unwrap());
         spawner.spawn(dhcp_task(stack).unwrap());
         spawner.spawn(dns_task(stack).unwrap());
-        for _ in 0..HTTP_WORKERS {
-            spawner.spawn(http_task(stack, true).unwrap());
+        for b in http_mem.by_ref() {
+            spawner.spawn(http_task(stack, true, b).unwrap());
         }
         ui::setup_screen(panel, fb).await;
     }
@@ -226,19 +242,18 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(net_task(runner).unwrap());
     spawner.spawn(wifi_task(controller).unwrap());
     spawner.spawn(ip_task(stack).unwrap());
-    for _ in 0..HTTP_WORKERS {
-        spawner.spawn(http_task(stack, false).unwrap());
+    for b in http_mem.by_ref() {
+        spawner.spawn(http_task(stack, false, b).unwrap());
     }
-    match st.backend {
-        Backend::Flex => spawner.spawn(flex_task(stack, st.clone()).unwrap()),
-        Backend::Tci => spawner.spawn(tci_task(stack, st.clone()).unwrap()),
-    }
+    spawner.spawn(radio_task(stack, st.clone()).unwrap());
     spawner.spawn(ha_task(stack, st.clone()).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
     // UberSDR's web page over the USB port (the log shares it, framed).
     let usb = esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(peripherals.USB_DEVICE).into_async();
     spawner.spawn(uber_task(usb.split().0).unwrap());
+    // The same page over Bluetooth LE (Wi-Fi and BLE share the radio: coex).
+    spawner.spawn(ble_task(peripherals.BT).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -338,6 +353,11 @@ async fn uber_task(rx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx<'static, e
 }
 
 #[embassy_executor::task]
+async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
+    knob_dial::radio::ble::run(bt).await
+}
+
+#[embassy_executor::task]
 async fn spe_task(stack: Stack<'static>) {
     knob_dial::meters::run_spe(stack).await
 }
@@ -370,8 +390,8 @@ async fn ip_task(stack: Stack<'static>) {
 const HTTP_WORKERS: usize = 4;
 
 #[embassy_executor::task(pool_size = HTTP_WORKERS)]
-async fn http_task(stack: Stack<'static>, captive: bool) {
-    portal::http_task(stack, captive).await
+async fn http_task(stack: Stack<'static>, captive: bool, mem: &'static mut portal::HttpMem) {
+    portal::http_task(stack, captive, mem).await
 }
 
 #[embassy_executor::task]
@@ -385,13 +405,13 @@ async fn dhcp_task(stack: Stack<'static>) {
 }
 
 #[embassy_executor::task]
-async fn flex_task(stack: Stack<'static>, st: Settings) {
-    radio::flex::run(stack, st).await
-}
-
-#[embassy_executor::task]
-async fn tci_task(stack: Stack<'static>, st: Settings) {
-    radio::tci::run(stack, st).await
+async fn radio_task(stack: Stack<'static>, st: Settings) {
+    // One task for whichever link is set: two tasks each kept room for
+    // their whole state although only one ever runs.
+    match st.backend {
+        Backend::Flex => radio::flex::run(stack, st).await,
+        Backend::Tci => radio::tci::run(stack, st).await,
+    }
 }
 
 #[embassy_executor::task]

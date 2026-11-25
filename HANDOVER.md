@@ -296,6 +296,25 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     About 1 bad frame in 150 is seen now and then (skipped; not chased).
   Not done yet: drag pan and squelch drag on the spectrum, his menu, the
   band/mode pickers, Bluetooth.
+- **UberSDR over Bluetooth (2026-11-25, flashed; page connection not yet
+  tried):** `src/radio/ble.rs` serves madpsy's GATT service
+  (`89540001-…`: input notify, state / name / spec writes) with
+  trouble-host **0.7** (the release on bt-hci 0.9, which esp-radio
+  1.0.0-beta.1 uses; 0.8 needs bt-hci 0.10). esp-radio features `ble` +
+  `coex`. Writes go into `uber.rs` as frames (`BLE_IN`), input records
+  come back as notifications (`BLE_OUT`, `VIA_BLE`); connect = HELLO,
+  disconnect = BYE, no silence timeout over BLE. Advertises the service
+  UUID, scan response "VU2CPL Knob Dial". Boot log: `ble: up ..., heap
+  free 40164 B`; Wi-Fi, LP-700 and SPE still connect.
+  **RAM:** BLE did not link at first (`.bss` 23 KB past the end of DRAM).
+  Freed: the settings page workers' memory (`portal::HttpMem`, ~15 KB
+  each: socket buffers, request, page text) now lives in PSRAM after the
+  rim table, set up with `write_bytes(0)`; Flex and TCI share one
+  `radio_task`. Core-0 stack is now 52 KB (was 16.6 KB before BLE).
+  Settings page checked after the move (200, full form).
+- **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
+  pages) are indigo `P_INDIGO` 0x818cf8 (was green), Manoj's pick from
+  rendered candidates.
 - **Page arrows inside the bezel (2026-11-25, flashed):** the top arrows
   sat ~189 px from the centre and the round glass cut them off. Now at
   x 90 / 270, 16 px below the title line, about 14 px inside the edge; the
@@ -453,7 +472,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    do.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
    drag pan and squelch drag (touch-move events), his menu, band/mode
-   pickers, Bluetooth; maybe faster `line()` (~12 ms) and column-clipped
+   pickers; Bluetooth built and flashed, test with the page pending; maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.

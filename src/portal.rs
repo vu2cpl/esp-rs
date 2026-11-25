@@ -35,6 +35,19 @@ pub const AP_IP_STR: &str = "192.168.71.1";
 
 // ------------------------------------------------------------------ HTTP
 
+/// One HTTP worker's memory (~15 KB), kept in PSRAM by main.rs: in the
+/// task it came off core 0's stack, which Bluetooth needed (2026-11-25).
+/// All-zero bytes are a valid value (empty buffers, an empty string), so
+/// main.rs sets it up with `write_bytes(0)` rather than building it on the
+/// stack first.
+pub struct HttpMem {
+    rx: [u8; 2048],
+    tx: [u8; 4096],
+    /// The request. Room for Safari's headers plus the HA token.
+    req: [u8; 3072],
+    page: String<FORM_MAX>,
+}
+
 /// One HTTP worker; main.rs runs several so a phone's parallel
 /// connectivity probes are all answered (with one worker the extra
 /// connections were refused, the phone decided "no internet" and never
@@ -43,16 +56,15 @@ pub const AP_IP_STR: &str = "192.168.71.1";
 /// `captive`: in setup mode, any request for another host (a phone's probe
 /// such as captive.apple.com or connectivitycheck.gstatic.com) gets a 302
 /// to the settings page, which is what makes phones pop the page up.
-pub async fn http_task(stack: Stack<'static>, captive: bool) -> ! {
-    let mut rx = [0u8; 2048];
-    let mut tx = [0u8; 4096];
+pub async fn http_task(stack: Stack<'static>, captive: bool, mem: &'static mut HttpMem) -> ! {
+    let HttpMem { rx, tx, req, page } = mem;
     loop {
-        let mut sock = TcpSocket::new(stack, &mut rx, &mut tx);
+        let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
         sock.set_timeout(Some(Duration::from_secs(10)));
         if sock.accept(80).await.is_err() {
             continue;
         }
-        if let Err(e) = handle(&mut sock, captive).await {
+        if let Err(e) = handle(&mut sock, captive, req, page).await {
             log::debug!("http: {e:?}");
         }
         sock.close();
@@ -62,10 +74,13 @@ pub async fn http_task(stack: Stack<'static>, captive: bool) -> ! {
     }
 }
 
-async fn handle(sock: &mut TcpSocket<'_>, captive: bool) -> Result<(), embassy_net::tcp::Error> {
+async fn handle(
+    sock: &mut TcpSocket<'_>,
+    captive: bool,
+    buf: &mut [u8; 3072],
+    page: &mut String<FORM_MAX>,
+) -> Result<(), embassy_net::tcp::Error> {
     // Read the request: headers, then Content-Length bytes of body.
-    // Room for Safari's headers plus the HA token and entity list.
-    let mut buf = [0u8; 3072];
     let mut n = 0;
     let mut body_at = None;
     loop {
@@ -125,7 +140,7 @@ async fn handle(sock: &mut TcpSocket<'_>, captive: bool) -> Result<(), embassy_n
     }
 
     // Anything else (including phones' captive-portal probes) gets the form.
-    let page = form(&shared::settings());
+    form(&shared::settings(), page);
     send(sock, "200 OK", page.as_bytes()).await
 }
 
@@ -170,11 +185,11 @@ fn esc<const N: usize>(out: &mut String<N>, v: &str) {
     }
 }
 
-fn form(st: &Settings) -> String<FORM_MAX> {
-    let mut p: String<FORM_MAX> = String::new();
+fn form(st: &Settings, p: &mut String<FORM_MAX>) {
+    p.clear();
     let _ = p.push_str(FORM_HEAD);
     let _ = p.push_str("<label>Wi-Fi network<input name=ssid value=\"");
-    esc(&mut p, &st.ssid);
+    esc(p, &st.ssid);
     let _ = p.push_str("\" required maxlength=32></label>");
     let _ = p.push_str("<label>Wi-Fi password<input name=pass type=password maxlength=63 placeholder=\"");
     let _ = p.push_str(if st.pass.is_empty() { "" } else { "(unchanged)" });
@@ -185,7 +200,7 @@ fn form(st: &Settings) -> String<FORM_MAX> {
         if st.backend == Backend::Flex { " checked" } else { "" }
     );
     let _ = p.push_str("<label>Radio IP <small>(blank = find it by its broadcast; same subnet only)</small><input name=flex_host value=\"");
-    esc(&mut p, &st.flex_host);
+    esc(p, &st.flex_host);
     let _ = p.push_str("\" placeholder=\"<flex-ip>\"></label>");
     let _ = write!(
         p,
@@ -198,7 +213,7 @@ fn form(st: &Settings) -> String<FORM_MAX> {
         if st.backend == Backend::Tci { " checked" } else { "" }
     );
     let _ = p.push_str("<label>AetherSDR computer IP<input name=tci_host value=\"");
-    esc(&mut p, &st.tci_host);
+    esc(p, &st.tci_host);
     let _ = write!(p, "\" placeholder=\"192.168.1.x\"></label><label>TCI port<input name=tci_port inputmode=numeric value=\"{}\"></label></fieldset>", st.tci_port);
     let _ = write!(
         p,
@@ -208,13 +223,12 @@ fn form(st: &Settings) -> String<FORM_MAX> {
     );
     // Home Assistant: the HA page on the dial.
     let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
-    esc(&mut p, &st.ha_host);
+    esc(p, &st.ha_host);
     let _ = write!(p, "\" placeholder=\"<ha-host>\"></label><label>HA port<input name=ha_port inputmode=numeric value=\"{}\"></label>", st.ha_port);
     let _ = p.push_str("<label>Long-lived access token <small>(HA: your profile, Security tab, Long-lived access tokens, Create token)</small><input name=ha_token type=password autocomplete=off placeholder=\"");
     let _ = p.push_str(if st.ha_token.is_empty() { "" } else { "(unchanged)" });
     let _ = p.push_str("\"></label><p><small>Pages and entities come from HA labels: create a label named <code>Dial: Shack</code> (any name after <code>Dial:</code>) and add it to entities. Each label is one page. The token's user must be an HA admin.</small></p></fieldset>");
     let _ = p.push_str(FORM_TAIL);
-    p
 }
 
 const FORM_MAX: usize = 6144;

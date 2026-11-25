@@ -126,6 +126,8 @@ pub const P_GREEN: Rgb565 = hex(0x34d399);
 pub const P_AMBER: Rgb565 = hex(0xfbbf24);
 pub const P_RED: Rgb565 = hex(0xf87171);
 pub const P_BLUE: Rgb565 = hex(0x60a5fa);
+/// Switches on the HA pages.
+pub const P_INDIGO: Rgb565 = hex(0x818cf8);
 /// Lights, BYPASS, the HA page: sky blue (Manoj picked it 2026-11-25 over
 /// yellow, pink and orange, which looked dirty on the panel).
 pub const P_SKY: Rgb565 = hex(0x38bdf8);

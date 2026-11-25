@@ -48,6 +48,8 @@ esp-radio = { version = "1.0.0-beta.1", features = [
   "log-04",
   "unstable",
   "wifi",
+  "ble",
+  "coex",
 ] }
 smoltcp = { version = "0.14.0", default-features = false, features = [
   "log",
@@ -76,6 +78,18 @@ dial-view         = { path = "view" }
 esp-hal-smartled  = { version = "0.18.0", features = ["esp32s3"] }
 smart-leds        = "0.4.0"
 esp-storage       = { version = "0.10.0", features = ["esp32s3"] }
+# Bluetooth LE for UberSDR without the cable. trouble-host 0.7 is the
+# release that speaks esp-radio 1.0.0-beta.1's bt-hci 0.9.
+bt-hci            = "0.9.0"
+trouble-host      = { version = "0.7.0", default-features = false, features = [
+  "peripheral",
+  "gatt",
+  "derive",
+  "default-packet-pool",
+  "default-packet-pool-mtu-255",
+  "att-queued-writes",
+  "log",
+] }
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html

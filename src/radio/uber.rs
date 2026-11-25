@@ -15,17 +15,21 @@
 //!   (`[code][value i8]` pairs: 1 = tune detents, 2 = volume detents,
 //!   32 + i mode, 48 + i band, 64 + i tuning step).
 //!
+//! Over Bluetooth ([`super::ble`]) the same records arrive as GATT writes;
+//! that task hands them in here as frames ([`BLE_IN`]) and sends our input
+//! records as notifications ([`BLE_OUT`]).
+//!
 //! The page owns the receiver; the dial shows what the page's STATE says.
 //! While the page is connected the dial controls UberSDR, and the Flex link
 //! keeps running underneath: a tap on the link line switches between them,
 //! and the dial goes back to the Flex when the page goes quiet.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use core::cell::RefCell;
 
 use dial_view::uber_view::UberState;
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
@@ -38,7 +42,7 @@ use super::{BANDS, Link, Mode, UBER_UP, USE_UBER, WANT_UBER, update_uber};
 /// The next HELLO is a new connection (power-up, or after the page said BYE):
 /// someone pressed Connect, so the dial switches to UberSDR. A HELLO after a
 /// mere gap (a background tab, a busy page) keeps the operator's choice.
-static FRESH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+static FRESH: AtomicBool = AtomicBool::new(true);
 
 /// What the UI asks UberSDR to do. Tuning is relative: the page applies its
 /// own step, snapped to its own grid.
@@ -62,12 +66,19 @@ const NAME: &str = "VU2CPL Knob Dial";
 const SILENT: Duration = Duration::from_secs(3);
 
 // Frame types.
-const HELLO: u8 = 1;
+pub const HELLO: u8 = 1;
 const INPUT: u8 = 2;
-const STATE: u8 = 3;
-const NAME_T: u8 = 4;
-const SPEC: u8 = 5;
-const BYE: u8 = 6;
+pub const STATE: u8 = 3;
+pub const NAME_T: u8 = 4;
+pub const SPEC: u8 = 5;
+pub const BYE: u8 = 6;
+
+/// The page is connected over Bluetooth (set by [`super::ble`]).
+pub static VIA_BLE: AtomicBool = AtomicBool::new(false);
+/// Page -> dial records from Bluetooth, as `(frame type, payload)`.
+pub static BLE_IN: Channel<CriticalSectionRawMutex, (u8, Vec<u8, 176>), 6> = Channel::new();
+/// Dial -> page input records for Bluetooth notifications.
+pub static BLE_OUT: Channel<CriticalSectionRawMutex, Vec<u8, 40>, 4> = Channel::new();
 
 /// The page's mode table (v2 `MODES`, in order).
 const PAGE_MODES: [Option<Mode>; 9] = [
@@ -166,7 +177,17 @@ pub fn encode_frame<const N: usize>(t: u8, payload: &[u8], out: &mut Vec<u8, N>)
 }
 
 /// Send one frame. esp-println's lock keeps log lines from landing inside it.
+/// With the page on Bluetooth, input records go out as notifications and
+/// nothing goes to USB.
 fn send(t: u8, payload: &[u8]) {
+    if VIA_BLE.load(Ordering::Relaxed) {
+        if t == INPUT {
+            let mut v: Vec<u8, 40> = Vec::new();
+            let _ = v.extend_from_slice(&payload[..payload.len().min(40)]);
+            let _ = BLE_OUT.try_send(v);
+        }
+        return;
+    }
     let mut f: Vec<u8, 80> = Vec::new();
     if encode_frame(t, payload, &mut f).is_some() {
         esp_println::Printer::write_bytes(&f);
@@ -247,7 +268,8 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
             send(HELLO, &a);
             if !*up {
                 *up = true;
-                log::info!("uber: page connected over USB");
+                let ble = VIA_BLE.load(Ordering::Relaxed);
+                log::info!("uber: page connected over {}", if ble { "Bluetooth" } else { "USB" });
                 UBER_UP.store(true, Ordering::Relaxed);
                 if FRESH.swap(false, Ordering::Relaxed) {
                     WANT_UBER.store(true, Ordering::Relaxed);
@@ -259,7 +281,10 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
                         let _ = s.label.push_str("UberSDR");
                     }
                 });
-                set(|s| s.connected = true);
+                set(|s| {
+                    s.connected = true;
+                    s.usb = !ble;
+                });
                 // Waterfall lines a second (his Battery setting).
                 send(INPUT, &[96, 5]);
             }
@@ -389,7 +414,8 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
     let mut ct = [0u32; 5];
     let mut ct_at = Instant::now();
     loop {
-        match select4(rx.read(&mut chunk), CMDS.receive(), RAW.receive(), Timer::after(Duration::from_millis(500))).await {
+        let ble_or_tick = select(BLE_IN.receive(), Timer::after(Duration::from_millis(500)));
+        match select4(rx.read(&mut chunk), CMDS.receive(), RAW.receive(), ble_or_tick).await {
             Either4::First(Ok(n)) => {
                 ct[0] += n as u32;
                 for &b in &chunk[..n] {
@@ -450,7 +476,12 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
                     send(INPUT, &out);
                 }
             }
-            Either4::Fourth(_) => {}
+            Either4::Fourth(Either::First((t, p))) => on_frame(t, &p, &mut up, &mut last, &mut line),
+            Either4::Fourth(Either::Second(())) => {}
+        }
+        // Bluetooth has no HELLO beat: the connection is the link.
+        if up && VIA_BLE.load(Ordering::Relaxed) {
+            last = Instant::now();
         }
         if ct_at.elapsed() > Duration::from_secs(5) {
             if up || ct[0] > 0 {

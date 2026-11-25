@@ -280,7 +280,8 @@ fn colour(e: &Entity) -> Rgb565 {
         (Icon::Bulb, _) => P_SKY,
         (Icon::Scene | Icon::Play, _) | (_, Kind::Run | Kind::Press) => P_VIOLET,
         (Icon::Compass, _) => P_CYAN,
-        (_, Kind::Toggle) => P_GREEN,
+        // Switches (Shack and Home): indigo, Manoj's pick 2026-11-25.
+        (_, Kind::Toggle) => P_INDIGO,
         _ => P_BLUE,
     }
 }

@@ -85,9 +85,13 @@ Embassy, `no_std`).
 
 Pick one on the settings page.
 
-**UberSDR (USB):** besides the radio link, the dial can drive the UberSDR v2
-web page over its USB cable. In Chrome or Edge (Safari has no Web Serial),
-open SDR Control -> Dial, choose USB, Connect, and pick the dial's port. The
+**UberSDR (USB or Bluetooth):** besides the radio link, the dial can drive
+the UberSDR v2 web page, over its USB cable or over Bluetooth LE. In Chrome
+or Edge (Safari has neither Web Serial nor Web Bluetooth), open SDR Control
+-> Dial, choose USB or Bluetooth, Connect, and pick the dial ("VU2CPL Knob
+Dial" in the Bluetooth list). Bluetooth needs the page on https (e.g. the
+`tunnel.ubersdr.org` address); plain http offers USB only. Wi-Fi and
+Bluetooth share the radio, so the Flex, HA and meters keep working. The
 dial switches to UberSDR and the whole screen becomes madpsy's UberSDR dial
 screen: waterfall and spectrum, SNR ring, frequency, mode, band and step,
 in his layout and colours. The knob tunes. The cog switches back to the
@@ -95,8 +99,9 @@ radio; on the radio's pages, tap the link line at the bottom ("UberSDR:
 <name>", violet dot) to switch back to UberSDR. The choice holds until you
 press Connect again. Dragging on the spectrum, his menu and the band/mode
 pickers are not done yet. 3 s after the page
-goes quiet the dial is back on the radio. The protocol is madpsy's (see Credits). While Chrome has
-the port open, nothing else can read the log or flash the dial.
+goes quiet (USB) or disconnects (Bluetooth) the dial is back on the radio. The
+protocol is madpsy's (see Credits). While Chrome has the USB port open,
+nothing else can read the log or flash the dial.
 
 ## Setup
 
@@ -172,6 +177,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
+| `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
