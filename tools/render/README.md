@@ -13,6 +13,10 @@ cd /Volumes/HUB_NVME/claude-scratch/esp-rs && RUSTFLAGS="" CARGO_TARGET_DIR=/Vol
 ```
 
 It writes one PNG per screen plus `sheet.png` (all HA screens with captions)
-and `tx.png` (the TX screen with four sample transmissions)
-into the folder given (default `out`). The HA content is sample data in
+and `tx.png` (the TX screen with four sample transmissions), plus the
+UberSDR screens, into the folder given (default `out`). The HA content is sample data in
 `src/sample.txt`, in the format HA's template returns (`src/ha_pages.j2`).
+
+It also checks that the UberSDR screen's partial redraw (frequency rows
+only, after a small tuning step) gives exactly the same pixels as a full
+redraw, and stops with an error if not.

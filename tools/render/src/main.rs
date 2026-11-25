@@ -21,6 +21,20 @@ struct Canvas {
     px: Vec<Rgb565>,
 }
 
+impl dial_view::lvfont::Surface for Canvas {
+    fn get(&self, x: i32, y: i32) -> u16 {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+            return 0;
+        }
+        embedded_graphics::pixelcolor::raw::RawU16::from(self.px[y as usize * self.w + x as usize]).into_inner()
+    }
+    fn set(&mut self, x: i32, y: i32, c: u16) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            self.px[y as usize * self.w + x as usize] = Rgb565::from(embedded_graphics::pixelcolor::raw::RawU16::new(c));
+        }
+    }
+}
+
 impl Canvas {
     fn new(w: usize, h: usize, c: Rgb565) -> Self {
         Self { w, h, px: vec![c; w * h] }
@@ -257,6 +271,103 @@ fn main() {
         }
         save(&sheet, &out.join("tx.png"), false);
         println!("tx.png");
+    }
+
+    // UberSDR screen (view/src/uber_view.rs), madpsy's Controller layout,
+    // with a made-up 40 m band: noise and a few signals.
+    {
+        use dial_view::uber_view::{self, Page, UberState, UberUi, Waterfall, SPEC_H, W, WF_ROWS};
+        let mut seed = 12345u32;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            (seed >> 16) as f32 / 65535.0
+        };
+        let (center, span) = (7_124_000u32, 24_000u32);
+        let signals = [(-7_800i32, 28.0f32, 900.0f32), (-2_100, 18.0, 2400.0), (0, 22.0, 2600.0), (4_300, 12.0, 300.0), (8_900, 30.0, 2700.0)];
+        let mut line = |rnd: &mut dyn FnMut() -> f32| -> Vec<f32> {
+            (0..160)
+                .map(|i| {
+                    let hz = (i as f32 + 0.5) / 160.0 * span as f32 - span as f32 / 2.0;
+                    let mut db = -122.0 + rnd() * 7.0;
+                    for (off, lvl, bw) in signals {
+                        let d = (hz - off as f32) / (bw / 2.0);
+                        if d.abs() < 1.0 {
+                            db = db.max(-122.0 + lvl * (1.0 - d * d).sqrt() * (0.7 + 0.3 * rnd()));
+                        }
+                    }
+                    db
+                })
+                .collect()
+        };
+        let (mut spec, mut ring, mut scale) = (vec![0u16; W * SPEC_H], vec![0u16; W * WF_ROWS], vec![0u16; W * 20]);
+        let mut rim = vec![0u32; uber_view::RIM_WORDS];
+        let mut wf = Waterfall::new(&mut spec, &mut ring, &mut scale, &mut rim);
+        for _ in 0..WF_ROWS {
+            let l = line(&mut rnd);
+            wf.line(&l, center, span);
+        }
+        let mut st = UberState {
+            connected: true,
+            valid: true,
+            usb: true,
+            name: "VU2CPL UberSDR".try_into().unwrap(),
+            freq: 7_124_000,
+            mode: 0,
+            snr: Some(15.0),
+            audio_up: true,
+            volume: 30,
+            sql_db: Some(3.0),
+            bw_lo: -2700,
+            bw_hi: -50,
+            step: 500,
+            max_hz: 30_000_000,
+            ..Default::default()
+        };
+        let ui = |page, meter| UberUi { page, meter, accel: 1, digit: None, battery: Some((82, false)) };
+        let mut shots: Vec<(&str, &str, UberState, UberUi)> = vec![
+            ("u1-tune.png", "TUNE, SNR 15 dB on the rim", st.clone(), ui(Page::Tune, 15.0)),
+            ("u2-sql.png", "SQL page, squelch 3 dB open", { let mut s = st.clone(); s.sql_on = true; s.sql_open = true; s }, ui(Page::Sql, 15.0)),
+            ("u3-vol.png", "VOL page", st.clone(), ui(Page::Vol, 15.0)),
+            ("u4-digit.png", "Digit tuning: 1 kHz digit lit", st.clone(), UberUi { digit: Some(3), ..ui(Page::Tune, 9.0) }),
+        ];
+        st.connected = false;
+        st.valid = false;
+        shots.push(("u5-waiting.png", "Waiting for the page (USB)", st.clone(), ui(Page::Tune, -5.0)));
+        let mut sheet = Canvas::new(cols * tw, 2 * th, Rgb565::new(3, 6, 4));
+        for (i, (file, cap, st, u)) in shots.iter().enumerate() {
+            let mut cv = Canvas::new(D, D, BG);
+            uber_view::draw(&mut cv, st, u, Some(&mut wf));
+            save(&cv, &out.join(file), true);
+            let ox = (i % cols) * tw + 12;
+            let oy = (i / cols) * th + 8;
+            for y in 0..D {
+                for x in 0..D {
+                    if inside(x, y) {
+                        sheet.px[(oy + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                    }
+                }
+            }
+            theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (oy + D + 26) as i32, MUTED);
+        }
+        save(&sheet, &out.join("uber.png"), false);
+        println!("uber.png");
+
+        // The dial redraws only the frequency rows on a knob turn: that must
+        // give the same pixels as a full redraw at the new frequency.
+        {
+            let (_, _, st0, u0) = &shots[3];
+            let mut st1 = st0.clone();
+            st1.freq += 10; // under a pixel: the marker stays put
+            let mut part = Canvas::new(D, D, BG);
+            uber_view::draw(&mut part, st0, u0, Some(&mut wf));
+            let (y0, y1) = uber_view::FREQ_ROWS;
+            uber_view::draw(&mut dial_view::lvfont::Clip { s: &mut part, y0, y1 }, &st1, u0, Some(&mut wf));
+            let mut whole = Canvas::new(D, D, BG);
+            uber_view::draw(&mut whole, &st1, u0, Some(&mut wf));
+            let diff = part.px.iter().zip(&whole.px).filter(|(a, b)| a != b).count();
+            println!("band redraw vs full: {diff} pixels differ");
+            assert_eq!(diff, 0);
+        }
     }
 
     // Second-round concepts (UberSDR-dial style).

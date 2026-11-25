@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page (2026-11-25)
 
 ---
 
@@ -267,6 +267,35 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   after a gap keeps the operator's choice (`WANT_UBER`). The link line
   reads "UberSDR: <name>" with a violet dot while UberSDR is in use, and
   the tap zone covers the link and battery/IP lines (y 300-352).
+- **UberSDR screen rebuilt (2026-11-25, flashed, Manoj tested with the
+  real page in Chrome: "all good"):** while UberSDR is in use the whole
+  screen is madpsy's dial UI (like the TX screen takes over):
+  `view/src/uber_view.rs` draws waterfall + spectrum (from the page's
+  spectrum lines), SNR rim, frequency, mode/band/step pills and his
+  colours, including his yellow. Text uses LVGL's own Montserrat
+  12/14/16/40/48 and FontAwesome symbols, converted from LVGL 9.2.2 by
+  `tools/lvfont/convert.py` into `view/src/lvfont/` (4 bpp, same advances,
+  kerning and placement as LVGL). The cog switches back to the Flex; the
+  link line on our pages switches back to UberSDR. Renders: `tools/render`
+  writes the UberSDR screens too.
+  **Speed:** the first build drew a frame in ~139 ms and the page link
+  timed out ("page gone"). Now ~45 ms full frame, ~8.7 ms flush:
+  - PSRAM at **80 MHz** (`PsramConfig.ram_frequency`; default was 40).
+  - Integer-only drawing: rounded boxes (`rbox`, isqrt edge coverage in
+    1/16 px), rim from a precomputed table in PSRAM (`rim_table`,
+    `RIM_WORDS`), waterfall buffers stored big-endian and copied row by
+    row (`Surface::put_row_be`). Float calls (sqrtf, fabsf, clamp) are
+    very slow on the S3; avoid them per pixel. A blended PSRAM pixel costs
+    ~0.25 µs.
+  - Partial redraw: `ui.rs` fingerprints everything but the frequency;
+    a tuning step that doesn't move the marker/passband redraws only
+    `FREQ_ROWS` (40-116) through `lvfont::Clip`; a new spectrum line, a
+    marker move or any other change redraws all; the meter at most
+    10/s. The renderer asserts the clipped redraw equals a full one.
+  - `uber.rs` logs `uber: rx N B, frames, bad, long, errors` every 5 s.
+    About 1 bad frame in 150 is seen now and then (skipped; not chased).
+  Not done yet: drag pan and squelch drag on the spectrum, his menu, the
+  band/mode pickers, Bluetooth.
 - **Page arrows inside the bezel (2026-11-25, flashed):** the top arrows
   sat ~189 px from the centre and the round glass cut them off. Now at
   x 90 / 270, 16 px below the title line, about 14 px inside the edge; the
@@ -402,7 +431,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - **Haptic as ERM, library 1**, as madpsy's firmware does on this board
   (M0LTE's notes say LRA; madpsy's is tested on the same colour variant).
 - **Framebuffer in PSRAM** (360×360 RGB565, 253 KB, big-endian), flushed in
-  32,400-byte DMA chunks at 40 MHz QSPI.
+  32,400-byte DMA chunks at 40 MHz QSPI. PSRAM itself runs at 80 MHz.
 - **Build output on HUB_NVME** during development
   (`CARGO_TARGET_DIR=/Volumes/HUB_NVME/claude-scratch/esp-rs/target`); the
   scripts use the default `target/`.
@@ -422,8 +451,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. Next: madpsy's UberSDR Controller screen rebuilt in our firmware
-   (USB link done; Bluetooth later). Also: LP-700 / SPE addresses on the
+7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
+   drag pan and squelch drag (touch-move events), his menu, band/mode
+   pickers, Bluetooth; maybe faster `line()` (~12 ms) and column-clipped
+   redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

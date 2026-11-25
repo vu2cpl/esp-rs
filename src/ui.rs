@@ -27,6 +27,8 @@ use dial_view::{
     ha_view::{self, BAR_H, BAR_Y, BTN_PITCH, BTN_W, BTN_X0, Bat, HaUi},
     tx_view,
     theme::*,
+    uber_view::{self, Page as UPage, UberUi, Waterfall},
+    lvfont::{Clip, M40},
 };
 use embedded_graphics::{
     pixelcolor::Rgb565,
@@ -105,7 +107,30 @@ pub struct Ui {
     tx_on: bool,
     /// TX screen full scale (W): only grows during one transmission.
     tx_scale: f32,
+    /// The UberSDR screen (madpsy's Controller screen), full-screen while
+    /// UberSDR is in use: its own page, digit, meter...
+    uui: UberUi,
+    /// The UberSDR screen as last drawn: frequency rows, everything else
+    /// (a fingerprint), the state the rim was drawn from, and when.
+    u_band: (u32, u32),
+    u_rest: u64,
+    u_shown: UberUi,
+    u_full_at: Instant,
+    /// Redraw the whole UberSDR screen next time (after another screen).
+    u_full: bool,
+    /// Its spectrum and waterfall (buffers in PSRAM).
+    wf: Waterfall<'static>,
+    /// Digit tuning: the step to go back to, and detents per click.
+    digit_prev: Option<u32>,
+    digit_mult: i32,
+    /// LED ring SNR level (its own smoothing).
+    led_level: f32,
 }
+
+/// UberSDR's tuning steps (v2 `TUNING_STEPS`), for digit tuning.
+const U_STEPS: [u32; 9] = [1, 10, 100, 500, 1000, 5000, 9000, 10000, 100000];
+/// The knob's acceleration on UberSDR's TUNE page resets after this.
+const U_ACCEL_IDLE: Duration = Duration::from_millis(400);
 
 /// The yes/no prompt closes as NO after this.
 const PROMPT_FOR: Duration = Duration::from_secs(5);
@@ -115,7 +140,7 @@ const OPEN_IDLE: Duration = Duration::from_secs(30);
 const DIM_SETTLE: Duration = Duration::from_secs(3);
 
 impl Ui {
-    pub fn new(led_ring: bool, ha: &'static mut HaState) -> Self {
+    pub fn new(led_ring: bool, ha: &'static mut HaState, wf: Waterfall<'static>) -> Self {
         Self {
             page: Page::Tune,
             step_idx: 0,
@@ -129,7 +154,22 @@ impl Ui {
             ha_touch: Instant::from_ticks(0),
             tx_on: false,
             tx_scale: 0.0,
+            uui: UberUi { accel: 1, meter: -5.0, ..Default::default() },
+            u_band: (0, 0),
+            u_rest: 0,
+            u_shown: UberUi::default(),
+            u_full_at: Instant::now(),
+            u_full: true,
+            wf,
+            digit_prev: None,
+            digit_mult: 1,
+            led_level: -5.0,
         }
+    }
+
+    /// The UberSDR screen is showing.
+    fn uber(&self) -> bool {
+        radio::uber_active() && !self.tx_on
     }
 
     /// When a prompt or an opened item runs out (the screen must redraw then).
@@ -144,6 +184,16 @@ impl Ui {
         }
         if self.auto_hz > 10 {
             t = t.min(self.last_detent + AUTO_IDLE);
+        }
+        if radio::uber_active() {
+            // The rim's meter eases down; the knob's acceleration times out.
+            let target = uber::state().snr.unwrap_or(-5.0);
+            if (self.uui.meter - target).abs() > 0.05 || (self.led_level - target).abs() > 0.05 {
+                t = t.min(Instant::now() + Duration::from_millis(33));
+            }
+            if self.uui.accel > 1 {
+                t = t.min(self.last_detent + U_ACCEL_IDLE);
+            }
         }
         if self.tx_on {
             // Check again when the TX screen's hold may have run out.
@@ -227,15 +277,15 @@ impl Ui {
             // Tuning only changes the top of the screen: redraw and send just
             // that unless something below it changed (or the dot pulses).
             let key = self.bottom_key();
-            let full = key != bottom_key || connecting || self.page == Page::Ha || self.tx_on;
+            let full = key != bottom_key || connecting || self.page == Page::Ha || self.tx_on || radio::uber_active();
             bottom_key = key;
             let a = Instant::now();
-            self.draw(&mut fb, !full);
+            let rows = self.draw(&mut fb, !full);
             let b = Instant::now();
-            if full {
-                panel.flush(&fb);
-            } else {
-                panel.flush_rows(&fb, 0, SCALE_ROWS);
+            match rows {
+                Some((y0, y1)) => panel.flush_rows(&fb, y0, y1),
+                None if full => panel.flush(&fb),
+                None => panel.flush_rows(&fb, 0, SCALE_ROWS),
             }
             draw_us += (b - a).as_micros();
             flush_us += b.elapsed().as_micros();
@@ -324,6 +374,10 @@ impl Ui {
                 hw::HAPTIC.signal(Buzz::Click);
                 self.tap(x as i32, y as i32);
             }
+            Event::LongPress { x, y } if self.uber() => {
+                hw::HAPTIC.signal(Buzz::Click);
+                self.uber_long(x as i32, y as i32);
+            }
             Event::LongPress { y, .. } => {
                 if self.page == Page::Ha && (y as i32) < HA_Y1 {
                     hw::HAPTIC.signal(Buzz::Click);
@@ -343,6 +397,10 @@ impl Ui {
     }
 
     fn knob(&mut self, dir: i32, gap: Duration) {
+        if self.uber() {
+            self.uber_knob(dir, gap);
+            return;
+        }
         let st = radio::snapshot();
         match self.page {
             Page::Tune => {
@@ -430,6 +488,10 @@ impl Ui {
     }
 
     fn tap(&mut self, x: i32, y: i32) {
+        if self.uber() {
+            self.uber_tap(x, y);
+            return;
+        }
         // While transmitting, taps above the page bar do nothing (the TX
         // screen covers what they would hit).
         if self.tx_on && y < BAR_Y {
@@ -499,15 +561,22 @@ impl Ui {
         }
     }
 
-    fn draw(&self, fb: &mut Frame, top_only: bool) {
+    /// Draw a frame. `Some(rows)` = send just those rows (the UberSDR
+    /// screen decides itself); `None` = the caller's choice.
+    fn draw(&mut self, fb: &mut Frame, top_only: bool) -> Option<(usize, usize)> {
         let st = radio::snapshot();
         if self.tx_on {
             // Over every page while transmitting; the page bar stays.
+            self.u_full = true;
             let _ = fb.clear(BG);
             tx_view::draw(fb, &self.tx_data(&st));
             self.draw_bottom(fb, &st);
-            return;
+            return None;
         }
+        if radio::uber_active() {
+            return Some(self.draw_uber(fb));
+        }
+        self.u_full = true;
         if top_only && self.page != Page::Ha {
             let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, SCALE_ROWS as u32)), BG);
         } else {
@@ -517,7 +586,7 @@ impl Ui {
         if self.page == Page::Ha {
             ha_view::draw(fb, &self.ha, &self.hui);
             self.draw_bottom(fb, &st);
-            return;
+            return None;
         }
 
         self.draw_scale(fb, &st);
@@ -542,7 +611,7 @@ impl Ui {
         }
 
         if top_only {
-            return;
+            return None;
         }
 
         // The page's own control, between the frequency and the page bar.
@@ -583,6 +652,7 @@ impl Ui {
             Page::Ha => {}
         }
         self.draw_bottom(fb, &st);
+        None
     }
 
     /// Page bar, link status and battery/IP line: identical on every page.
@@ -660,9 +730,13 @@ impl Ui {
             .draw(fb);
     }
 
-    fn ring(&self) {
+    fn ring(&mut self) {
         if !self.led_ring {
             RING.signal([RGB8::default(); RING_LEDS]);
+            return;
+        }
+        if radio::uber_active() && !self.tx_on {
+            RING.signal(self.uber_ring());
             return;
         }
         let st = radio::snapshot();
@@ -793,4 +867,276 @@ pub async fn setup_screen(mut panel: Panel, mut fb: Frame) -> ! {
     loop {
         Timer::after(Duration::from_secs(3600)).await;
     }
+}
+
+// ---- the UberSDR screen (madpsy's Controller screen) ----------------------
+//
+// Layout and drawing are in view/src/uber_view.rs. Here: feeding it, and what
+// the knob and taps send to the page (his touch targets and input codes). The
+// dial never changes UberSDR's values itself; it shows what the page reports.
+
+impl Ui {
+    /// Draw the UberSDR screen; returns the rows to send to the panel.
+    ///
+    /// The whole screen costs ~45 ms (the frame is in PSRAM), so only what
+    /// changed is redrawn: a knob turn redraws just the frequency rows; the
+    /// meter on the rim follows at up to 10 Hz with the other changes, and a
+    /// band redraw uses the rim as last fully drawn, so it never tears.
+    fn draw_uber(&mut self, fb: &mut Frame) -> (usize, usize) {
+        let mut lines = 0;
+        while let Ok(l) = uber::LINES.try_receive() {
+            let pts = l.pts.map(|b| b as f32 / 2.0 - 160.0);
+            self.wf.line(&pts, l.center, l.span);
+            lines += 1;
+        }
+        let st = uber::state();
+        // Rim meter: instant attack, eased fall (his 0.12 a pass).
+        let target = st.snr.unwrap_or(-5.0);
+        self.uui.meter = if target > self.uui.meter { target } else { self.uui.meter + (target - self.uui.meter) * 0.12 };
+        if self.uui.accel > 1 && self.last_detent.elapsed() > U_ACCEL_IDLE {
+            self.uui.accel = 1;
+        }
+        self.uui.battery = crate::battery::get().map(|b| (b.percent, b.charging));
+
+        // What changed: the frequency rows, the meter, or anything else.
+        let band = (st.freq, self.uui.accel);
+        // The marker and passband run down the whole picture: a step that
+        // moves them by a pixel needs the whole screen.
+        let f = st.freq as i64;
+        let marks = (self.wf.x_of(f), self.wf.x_of(f + st.bw_lo as i64), self.wf.x_of(f + st.bw_hi as i64));
+        let rest = {
+            let (mut s, mut u) = (st.clone(), self.uui.clone());
+            (s.freq, s.snr, u.accel, u.meter) = (0, None, 0, 0.0);
+            fingerprint(&s, &u, marks)
+        };
+        let meter_moved = (self.uui.meter - self.u_shown.meter).abs() > 0.05;
+        let full = self.u_full
+            || lines > 0
+            || rest != self.u_rest
+            || (meter_moved && self.u_full_at.elapsed() >= Duration::from_millis(100));
+        self.u_full = false;
+        if full {
+            uber_view::draw(fb, &st, &self.uui, Some(&mut self.wf));
+            (self.u_band, self.u_rest, self.u_shown, self.u_full_at) = (band, rest, self.uui.clone(), Instant::now());
+            return (0, 360);
+        }
+        if band != self.u_band {
+            self.u_band = band;
+            let (y0, y1) = uber_view::FREQ_ROWS;
+            // The rim as last drawn in full; the rest as now.
+            let ui = UberUi { meter: self.u_shown.meter, ..self.uui.clone() };
+            uber_view::draw(&mut Clip { s: fb, y0, y1 }, &st, &ui, Some(&mut self.wf));
+            return (y0 as usize, y1 as usize);
+        }
+        (0, 0)
+    }
+
+    fn uber_knob(&mut self, dir: i32, gap: Duration) {
+        let st = uber::state();
+        if !st.connected || (self.uui.page == UPage::Tune && st.locked) {
+            return;
+        }
+        if self.uui.page != UPage::Tune {
+            self.digit_exit(&st);
+            uber::input(self.uui.page.code(), dir as i8);
+            return;
+        }
+        if self.uui.digit.is_some() {
+            uber::input(1, (dir * self.digit_mult).clamp(-127, 127) as i8);
+            return;
+        }
+        let ms = gap.as_millis();
+        self.uui.accel = if ms < 35 {
+            4
+        } else if ms < 70 {
+            2
+        } else {
+            1
+        };
+        uber::input(1, (dir * self.uui.accel as i32) as i8);
+    }
+
+    /// Leave digit tuning: give the page its old step back.
+    fn digit_exit(&mut self, _st: &dial_view::uber_view::UberState) {
+        if self.uui.digit.take().is_some()
+            && let Some(prev) = self.digit_prev.take()
+            && let Some(i) = U_STEPS.iter().position(|s| *s == prev)
+        {
+            uber::input(64 + i as u8, 1);
+        }
+        self.digit_mult = 1;
+    }
+
+    /// The frequency label's box and the digit place under x, if any.
+    fn digit_at(st: &dial_view::uber_view::UberState, x: i32, y: i32) -> Option<Option<u8>> {
+        let mut f: heapless::String<16> = heapless::String::new();
+        let _ = write!(f, "{}.{:03}.{:03}", st.freq / 1_000_000, st.freq / 1000 % 1000, st.freq % 1000);
+        let w = M40.width(&f);
+        let fx = 180 - w / 2;
+        if !(fx - 8..fx + w + 8).contains(&x) || !(42..102).contains(&y) {
+            return None;
+        }
+        // The character under x (clamped); a dot picks the digit after it.
+        let n = f.len();
+        let mut i = (0..n).find(|&i| x < fx + M40.width(&f[..i + 1])).unwrap_or(n - 1);
+        if f.as_bytes()[i] == b'.' {
+            i += 1;
+        }
+        let place = f[i + 1..].bytes().filter(|b| b.is_ascii_digit()).count();
+        Some(Some(place as u8))
+    }
+
+    fn uber_tap(&mut self, x: i32, y: i32) {
+        let st = uber::state();
+        let live = st.connected && st.valid;
+        let inr = |x0: i32, y0: i32, w: i32, h: i32| (x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y);
+
+        // Digit tuning: a tap on the number lights that digit; any other tap
+        // only puts it out.
+        if live && let Some(Some(place)) = Self::digit_at(&st, x, y) {
+            if self.uui.digit == Some(place) {
+                self.digit_exit(&st);
+                return;
+            }
+            if self.uui.digit.is_none() {
+                self.digit_prev = Some(st.step);
+            }
+            let want = 10u32.saturating_pow(place as u32);
+            let idx = U_STEPS.iter().rposition(|s| *s <= want && s.is_pow10()).unwrap_or(0);
+            self.digit_mult = (want / U_STEPS[idx]).max(1) as i32;
+            self.uui.digit = Some(place);
+            self.uui.page = UPage::Tune;
+            uber::input(64 + idx as u8, 1);
+            return;
+        }
+        if self.uui.digit.is_some() {
+            self.digit_exit(&st);
+            return;
+        }
+
+        // Chip: next page; cog: back to the radio (the link line there
+        // comes back here).
+        if inr(96, 304, 124, 38) {
+            let i = UPage::CYCLE.iter().position(|p| *p == self.uui.page).unwrap_or(0);
+            self.uui.page = UPage::CYCLE[(i + 1) % UPage::CYCLE.len()];
+            return;
+        }
+        if inr(227, 304, 38, 38) {
+            radio::toggle_uber();
+            return;
+        }
+        if !live {
+            return;
+        }
+        for (i, p) in UPage::ROW.iter().enumerate() {
+            if inr(32 + i as i32 * 50, 212, 46, 40) {
+                self.uui.page = *p;
+                return;
+            }
+        }
+        if inr(43, 268, 70, 30) {
+            uber::input(16, 1); // mode tap
+        } else if inr(247, 268, 70, 30) {
+            uber::input(20, 1); // mute
+        } else if inr(124, 263, 40, 40) {
+            uber::input(80, 1); // tuning lock
+        } else if inr(196, 263, 40, 40) {
+            uber::input(22, 1); // centre on tuned
+        } else if (112..208).contains(&y) {
+            // Tap on the picture: tune there.
+            uber::input(98, libm::roundf((x - 180) as f32 * 256.0 / 360.0).clamp(-127.0, 127.0) as i8);
+        }
+    }
+
+    fn uber_long(&mut self, x: i32, y: i32) {
+        let st = uber::state();
+        if !(st.connected && st.valid) {
+            return;
+        }
+        let inr = |x0: i32, y0: i32, w: i32, h: i32| (x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y);
+        if Self::digit_at(&st, x, y).is_some() {
+            // His band picker isn't here yet: just leave digit mode.
+            self.digit_exit(&st);
+            return;
+        }
+        for (i, p) in UPage::ROW.iter().enumerate() {
+            if inr(32 + i as i32 * 50, 212, 46, 40) {
+                match p {
+                    UPage::Tune => uber::input(80, 1),
+                    UPage::Vol => uber::input(20, 1),
+                    _ => {}
+                }
+                return;
+            }
+        }
+        if inr(43, 268, 70, 30) {
+            uber::input(17, 1); // mode hold (his picker isn't here yet)
+        } else if inr(247, 268, 70, 30) {
+            uber::input(21, 1);
+        } else if inr(124, 263, 40, 40) {
+            uber::input(80, 1); // the padlock acts on any release
+        } else if inr(196, 263, 40, 40) {
+            uber::input(85, 1); // zoom reset
+        }
+    }
+
+    /// SNR round the LED ring (his `led_ring_snr`): from 6 o'clock clockwise,
+    /// red / amber / green by level.
+    fn uber_ring(&mut self) -> [RGB8; RING_LEDS] {
+        let st = uber::state();
+        let mut leds = [RGB8::new(10, 14, 28); RING_LEDS];
+        let Some(snr) = st.snr.filter(|_| st.connected && st.valid) else {
+            return [RGB8::default(); RING_LEDS];
+        };
+        self.led_level = if snr > self.led_level { snr } else { self.led_level + (snr - self.led_level) * 0.15 };
+        let lv = self.led_level;
+        let frac = ((lv + 5.0) / 35.0).clamp(0.0, 1.0);
+        let col = if lv >= 15.0 {
+            (34.0, 197.0, 94.0)
+        } else if lv >= 6.0 {
+            (251.0, 191.0, 36.0)
+        } else {
+            (239.0, 68.0, 68.0)
+        };
+        let sp = 360.0 / RING_LEDS as f32;
+        for (i, l) in leds.iter_mut().enumerate() {
+            let rel = (i as f32 * sp + 180.0) % 360.0;
+            let on = ((frac * 360.0 - rel) / sp + 0.5).clamp(0.0, 1.0);
+            if on > 0.0 {
+                *l = RGB8::new((col.0 * on) as u8, (col.1 * on) as u8, (col.2 * on) as u8);
+            }
+        }
+        leds
+    }
+}
+
+/// Powers of ten only (digit tuning skips 500, 5000, 9000).
+trait Pow10 {
+    fn is_pow10(&self) -> bool;
+}
+impl Pow10 for u32 {
+    fn is_pow10(&self) -> bool {
+        let mut v = *self;
+        while v >= 10 && v % 10 == 0 {
+            v /= 10;
+        }
+        v == 1
+    }
+}
+
+/// FNV-1a of the UberSDR state and screen state, by their Debug text: tells
+/// whether anything outside the frequency rows changed.
+fn fingerprint(st: &dial_view::uber_view::UberState, ui: &UberUi, marks: (i32, i32, i32)) -> u64 {
+    struct Fnv(u64);
+    impl core::fmt::Write for Fnv {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            for &b in s.as_bytes() {
+                self.0 = (self.0 ^ b as u64).wrapping_mul(0x100_0000_01b3);
+            }
+            Ok(())
+        }
+    }
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    let _ = write!(h, "{st:?}{ui:?}{marks:?}");
+    h.0
 }

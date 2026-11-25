@@ -88,11 +88,13 @@ Pick one on the settings page.
 **UberSDR (USB):** besides the radio link, the dial can drive the UberSDR v2
 web page over its USB cable. In Chrome or Edge (Safari has no Web Serial),
 open SDR Control -> Dial, choose USB, Connect, and pick the dial's port. The
-dial switches to UberSDR and shows what the page reports: TUNE steps it
-(AUTO step too), VOL 5 % a click, BAND uses UberSDR's band picker, MODE
-offers LSB/USB/CW/AM/SAM/FM. The link line reads "UberSDR: <name>" (violet
-dot) while UberSDR is in use. Tap it to switch between UberSDR and the
-radio; the choice holds until you press Connect again. 3 s after the page
+dial switches to UberSDR and the whole screen becomes madpsy's UberSDR dial
+screen: waterfall and spectrum, SNR ring, frequency, mode, band and step,
+in his layout and colours. The knob tunes. The cog switches back to the
+radio; on the radio's pages, tap the link line at the bottom ("UberSDR:
+<name>", violet dot) to switch back to UberSDR. The choice holds until you
+press Connect again. Dragging on the spectrum, his menu and the band/mode
+pickers are not done yet. 3 s after the page
 goes quiet the dial is back on the radio. The protocol is madpsy's (see Credits). While Chrome has
 the port open, nothing else can read the log or flash the dial.
 
@@ -173,6 +175,9 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
+| `view/src/uber_view.rs` | The UberSDR screen (madpsy's layout: waterfall, spectrum, SNR rim) |
+| `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables, and the blending surface |
+| `tools/lvfont/convert.py` | Converts LVGL font sources into `view/src/lvfont/` |
 | `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
@@ -185,7 +190,10 @@ The board pin map, ST77916 init table and haptic settings come from
 **madpsy**'s [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) firmware
 (GPL-3.0) for the same board, and so does the UberSDR controller protocol
 (his `docs/PROTOCOL.md`; the page side is `dial.js` in ka9q_ubersdr) that
-`src/radio/uber.rs` speaks. Pin checks against the schematic come from
+`src/radio/uber.rs` speaks. The UberSDR screen copies his dial's layout,
+colours and drawing. Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
+Julieta Ulanovsky) with FontAwesome symbols (SIL OFL 1.1), as LVGL ships
+them. Pin checks against the schematic come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API
 approach follows this shack's own esp32-vukeyer, and the TCI verbs follow
 aethersdr-ulanzi-plugin. The TX screen reads **Vinod VU3ESV**'s LP-700

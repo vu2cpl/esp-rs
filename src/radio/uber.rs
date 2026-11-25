@@ -22,12 +22,16 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_futures::select::{Either3, select3};
+use core::cell::RefCell;
+
+use dial_view::uber_view::UberState;
+use embassy_futures::select::{Either4, select4};
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::Read;
 use esp_hal::{Async, usb::usb_serial_jtag::UsbSerialJtagRx};
-use heapless::Vec;
+use heapless::{String, Vec};
 
 use super::{BANDS, Link, Mode, UBER_UP, USE_UBER, WANT_UBER, update_uber};
 
@@ -62,6 +66,7 @@ const HELLO: u8 = 1;
 const INPUT: u8 = 2;
 const STATE: u8 = 3;
 const NAME_T: u8 = 4;
+const SPEC: u8 = 5;
 const BYE: u8 = 6;
 
 /// The page's mode table (v2 `MODES`, in order).
@@ -175,7 +180,64 @@ fn u32le(b: &[u8], at: usize) -> u32 {
 /// The page's tuning step, as last reported.
 static PAGE_STEP: AtomicU32 = AtomicU32::new(0);
 
-fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
+/// What the page reports, for the UberSDR screen.
+pub static US: Mutex<CriticalSectionRawMutex, RefCell<UberState>> = Mutex::new(RefCell::new(UberState {
+    connected: false,
+    valid: false,
+    usb: true,
+    name: String::new(),
+    freq: 0,
+    mode: 255,
+    snr: None,
+    audio_up: false,
+    sql_on: false,
+    sql_open: false,
+    muted: false,
+    locked: false,
+    volume: 0,
+    sql_db: None,
+    bw_lo: 0,
+    bw_hi: 0,
+    step: 0,
+    min_hz: 10_000,
+    max_hz: 30_000_000,
+}));
+
+pub fn state() -> UberState {
+    US.lock(|s| s.borrow().clone())
+}
+
+fn set(f: impl FnOnce(&mut UberState)) {
+    US.lock(|s| f(&mut s.borrow_mut()));
+    super::CHANGED.signal(());
+}
+
+/// One whole spectrum line (160 points, dB = byte / 2 - 160).
+#[derive(Clone)]
+pub struct Line {
+    pub pts: [u8; 160],
+    pub center: u32,
+    pub span: u32,
+}
+
+/// Lines for the UI (it keeps the waterfall); old ones drop when it is busy.
+pub static LINES: Channel<CriticalSectionRawMutex, Line, 3> = Channel::new();
+
+/// Input records for the page (`[code][value]`), from the UberSDR screen.
+pub static RAW: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
+
+/// Queue one input record (dropped while the page isn't connected).
+pub fn input(code: u8, value: i8) {
+    if UBER_UP.load(Ordering::Relaxed) {
+        let _ = RAW.try_send((code, value));
+    }
+}
+
+fn i16le(b: &[u8], at: usize) -> i32 {
+    i16::from_le_bytes([b[at], b[at + 1]]) as i32
+}
+
+fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line) {
     *last = Instant::now();
     match t {
         HELLO => {
@@ -197,6 +259,9 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
                         let _ = s.label.push_str("UberSDR");
                     }
                 });
+                set(|s| s.connected = true);
+                // Waterfall lines a second (his Battery setting).
+                send(INPUT, &[96, 5]);
             }
         }
         STATE if p.len() >= 20 && p[0] == 1 => {
@@ -204,6 +269,25 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
             let mode = PAGE_MODES.get(p[5] as usize).copied().flatten();
             let vol = p[8].min(100);
             PAGE_STEP.store(u32le(p, 14), Ordering::Relaxed);
+            let fl = p[7];
+            let (lo, hi) = if p.len() >= 28 { (u32le(p, 20), u32le(p, 24)) } else { (0, 0) };
+            set(|s| {
+                s.valid = true;
+                s.freq = hz;
+                s.mode = p[5];
+                s.snr = (p[6] as i8 != -128).then_some(p[6] as i8 as f32);
+                s.audio_up = fl & 1 != 0;
+                s.sql_on = fl & 2 != 0;
+                s.sql_open = fl & 4 != 0;
+                s.muted = fl & 8 != 0;
+                s.locked = fl & 16 != 0;
+                s.volume = p[8].min(100);
+                s.sql_db = (p[9] as i8 != -128).then_some(p[9] as i8 as f32);
+                s.bw_lo = i16le(p, 10);
+                s.bw_hi = i16le(p, 12);
+                s.step = u32le(p, 14);
+                (s.min_hz, s.max_hz) = if hi > lo { (lo, hi) } else { (10_000, 30_000_000) };
+            });
             update_uber(|s| {
                 s.link = Link::Up;
                 if hz != 0 {
@@ -213,8 +297,34 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant) {
                 s.volume = vol;
             });
         }
+        SPEC if p.len() >= 12 && p[0] == 1 => {
+            let (first, count) = (p[2] as usize, p[3] as usize);
+            let (center, span) = (u32le(p, 4), u32le(p, 8));
+            if first == 0 {
+                line.center = center;
+                line.span = span;
+            }
+            let pts = &p[12..];
+            for i in 0..count.min(pts.len()) {
+                if let Some(d) = line.pts.get_mut(first + i) {
+                    *d = pts[i];
+                }
+            }
+            if first + count >= 160 {
+                let _ = LINES.try_send(line.clone());
+                super::CHANGED.signal(());
+            }
+        }
         NAME_T => {
             let name = core::str::from_utf8(p).unwrap_or("UberSDR");
+            set(|s| {
+                s.name.clear();
+                for c in name.chars() {
+                    if s.name.push(c).is_err() {
+                        break;
+                    }
+                }
+            });
             update_uber(|s| {
                 s.label.clear();
                 for c in name.chars() {
@@ -273,9 +383,15 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
     let mut dec: Vec<u8, 256> = Vec::new();
     let mut up = false;
     let mut last = Instant::from_ticks(0);
+    let mut line = Line { pts: [0; 160], center: 0, span: 0 };
+    // Link counters, logged every 5 s while a page is up: bytes, good
+    // frames, bad frames (COBS / CRC), over-long runs, read errors.
+    let mut ct = [0u32; 5];
+    let mut ct_at = Instant::now();
     loop {
-        match select3(rx.read(&mut chunk), CMDS.receive(), Timer::after(Duration::from_millis(500))).await {
-            Either3::First(Ok(n)) => {
+        match select4(rx.read(&mut chunk), CMDS.receive(), RAW.receive(), Timer::after(Duration::from_millis(500))).await {
+            Either4::First(Ok(n)) => {
+                ct[0] += n as u32;
                 for &b in &chunk[..n] {
                     if b != 0 {
                         if acc.push(b).is_err() {
@@ -283,27 +399,65 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
                         }
                         continue;
                     }
-                    if !over && acc.len() >= 3 && cobs_decode(&acc, &mut dec).is_some() && dec.len() >= 3 {
-                        let k = dec.len();
-                        if crc16(&dec[..k - 2]) == u16::from_le_bytes([dec[k - 2], dec[k - 1]]) {
-                            let (t, p) = (dec[0], &dec[1..k - 2]);
+                    if over {
+                        ct[3] += 1;
+                    } else if !acc.is_empty() {
+                        let ok = acc.len() >= 3 && cobs_decode(&acc, &mut dec).is_some() && dec.len() >= 3 && {
+                            let k = dec.len();
+                            crc16(&dec[..k - 2]) == u16::from_le_bytes([dec[k - 2], dec[k - 1]])
+                        };
+                        if ok {
+                            ct[1] += 1;
+                            let k = dec.len();
                             // Copy out: `on_frame` may send, which doesn't touch `dec`.
                             let mut pl: Vec<u8, 256> = Vec::new();
-                            let _ = pl.extend_from_slice(p);
-                            on_frame(t, &pl, &mut up, &mut last);
+                            let _ = pl.extend_from_slice(&dec[1..k - 2]);
+                            on_frame(dec[0], &pl, &mut up, &mut last, &mut line);
+                        } else {
+                            ct[2] += 1;
                         }
                     }
                     acc.clear();
                     over = false;
                 }
             }
-            Either3::First(Err(_)) => {}
-            Either3::Second(cmd) => {
+            Either4::First(Err(_)) => ct[4] += 1,
+            Either4::Second(cmd) => {
                 if up && USE_UBER.load(Ordering::Relaxed) {
                     act(cmd);
                 }
             }
-            Either3::Third(_) => {}
+            Either4::Third(first) => {
+                // Batch what is queued; merge runs of the same code (knob
+                // detents, pan) while the sum fits in an i8.
+                let mut out: Vec<u8, 40> = Vec::new();
+                let push = |(c, v): (u8, i8), out: &mut Vec<u8, 40>| {
+                    let n = out.len();
+                    if n >= 2 && out[n - 2] == c && (1..=6).contains(&c) {
+                        let sum = out[n - 1] as i8 as i32 + v as i32;
+                        if (-127..=127).contains(&sum) {
+                            out[n - 1] = sum as i8 as u8;
+                            return;
+                        }
+                    }
+                    let _ = out.extend_from_slice(&[c, v as u8]);
+                };
+                push(first, &mut out);
+                while let Ok(r) = RAW.try_receive() {
+                    push(r, &mut out);
+                }
+                if up {
+                    send(INPUT, &out);
+                }
+            }
+            Either4::Fourth(_) => {}
+        }
+        if ct_at.elapsed() > Duration::from_secs(5) {
+            if up || ct[0] > 0 {
+                log::info!("uber: rx {} B, {} frames, {} bad, {} long, {} errors", ct[0], ct[1], ct[2], ct[3], ct[4]);
+            }
+            ct = [0; 5];
+            ct_at = Instant::now();
         }
         if up && last.elapsed() > SILENT {
             up = false;
@@ -311,7 +465,11 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
             UBER_UP.store(false, Ordering::Relaxed);
             USE_UBER.store(false, Ordering::Relaxed);
             update_uber(|s| s.link = Link::Connecting);
-            super::CHANGED.signal(());
+            set(|s| {
+                s.connected = false;
+                s.valid = false;
+                s.name.clear();
+            });
         }
     }
 }

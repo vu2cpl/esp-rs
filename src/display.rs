@@ -136,6 +136,53 @@ impl Frame {
     }
 }
 
+impl dial_view::lvfont::Surface for Frame {
+    #[inline]
+    fn get(&self, x: i32, y: i32) -> u16 {
+        if x < 0 || y < 0 || x as usize >= W || y as usize >= H {
+            return 0;
+        }
+        let i = (y as usize * W + x as usize) * 2;
+        ((self.buf[i] as u16) << 8) | self.buf[i + 1] as u16
+    }
+    #[inline]
+    fn set(&mut self, x: i32, y: i32, c: u16) {
+        if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
+            self.put(x as usize, y as usize, c);
+        }
+    }
+    /// One full row, big-endian, written as 32-bit words (PSRAM is slow per
+    /// access).
+    fn put_row(&mut self, y: i32, row: &[u16]) {
+        if y < 0 || y as usize >= H || row.len() < W {
+            return;
+        }
+        let a = y as usize * W * 2;
+        let (pre, mid, post) = unsafe { self.buf[a..a + W * 2].align_to_mut::<u32>() };
+        if !pre.is_empty() || !post.is_empty() {
+            for (x, &c) in row.iter().take(W).enumerate() {
+                self.put(x, y as usize, c);
+            }
+            return;
+        }
+        for (i, w) in mid.iter_mut().enumerate() {
+            let (p0, p1) = (row[2 * i], row[2 * i + 1]);
+            *w = u32::from_ne_bytes([(p0 >> 8) as u8, p0 as u8, (p1 >> 8) as u8, p1 as u8]);
+        }
+    }
+    /// Big-endian already: a straight copy.
+    fn put_row_be(&mut self, y: i32, row: &[u16]) {
+        if y < 0 || y as usize >= H || row.len() < W {
+            return;
+        }
+        let a = y as usize * W * 2;
+        // SAFETY: u16 -> bytes of the same memory; the values were stored
+        // byte-swapped, so in memory they are already big-endian.
+        let src = unsafe { core::slice::from_raw_parts(row.as_ptr() as *const u8, W * 2) };
+        self.buf[a..a + W * 2].copy_from_slice(src);
+    }
+}
+
 impl OriginDimensions for Frame {
     fn size(&self) -> Size {
         Size::new(W as u32, H as u32)

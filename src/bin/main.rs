@@ -78,7 +78,10 @@ async fn main(spawner: Spawner) -> ! {
     let st = shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park());
 
     // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
-    let psram = mk_static!(Psram, Psram::new(peripherals.PSRAM, Default::default()));
+    // 80 MHz (the default is 40): the UberSDR screen moves ~0.5 MB of PSRAM a
+    // frame, and at 40 MHz that alone took ~30 ms.
+    let psram_cfg = esp_hal::psram::PsramConfig { ram_frequency: esp_hal::psram::SpiRamFreq::Freq80m, ..Default::default() };
+    let psram = mk_static!(Psram, Psram::new(peripherals.PSRAM, psram_cfg));
     let (ptr, len) = psram.raw_parts();
     info!("PSRAM: {} KB", len / 1024);
     assert!(len >= FB_BYTES, "no PSRAM for the framebuffer");
@@ -94,6 +97,22 @@ async fn main(spawner: Spawner) -> ! {
         let p = ha_at as *mut ha::HaState;
         p.write(EMPTY);
         &mut *p
+    };
+
+    // The UberSDR screen's spectrum, waterfall and scale (~260 KB), after it, and the rim table.
+    let wf = {
+        use dial_view::uber_view::{SPEC_H, W, WF_ROWS};
+        let n = W * (SPEC_H + WF_ROWS + 20);
+        let at = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4);
+        assert!(at + n * 2 <= ptr as usize + len);
+        let all: &'static mut [u16] = unsafe { core::slice::from_raw_parts_mut(at as *mut u16, n) };
+        let (spec, rest) = all.split_at_mut(W * SPEC_H);
+        let (ring, scale) = rest.split_at_mut(W * WF_ROWS);
+        // The rim's pixel table (~110 KB) after those.
+        let rat = (at + n * 2).next_multiple_of(4);
+        assert!(rat + dial_view::uber_view::RIM_WORDS * 4 <= ptr as usize + len);
+        let rim: &'static mut [u32] = unsafe { core::slice::from_raw_parts_mut(rat as *mut u32, dial_view::uber_view::RIM_WORDS) };
+        dial_view::uber_view::Waterfall::new(spec, ring, scale, rim)
     };
 
     let dma_rx = dma_rx_buffer!(32).unwrap();
@@ -235,7 +254,7 @@ async fn main(spawner: Spawner) -> ! {
     let app_stack = mk_static!(CoreStack<16384>, CoreStack::new());
     esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
         let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
-        exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring, ha_copy).unwrap()));
+        exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring, ha_copy, wf).unwrap()));
     });
     loop {
         Timer::after(Duration::from_secs(3600)).await;
@@ -243,8 +262,8 @@ async fn main(spawner: Spawner) -> ! {
 }
 
 #[embassy_executor::task]
-async fn ui_task(panel: Panel, fb: Frame, led_ring: bool, ha: &'static mut ha::HaState) {
-    ui::Ui::new(led_ring, ha).run(panel, fb).await
+async fn ui_task(panel: Panel, fb: Frame, led_ring: bool, ha: &'static mut ha::HaState, wf: dial_view::uber_view::Waterfall<'static>) {
+    ui::Ui::new(led_ring, ha, wf).run(panel, fb).await
 }
 
 #[embassy_executor::task]

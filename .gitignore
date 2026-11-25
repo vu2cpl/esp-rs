@@ -38,3 +38,6 @@ target/
 
 # Ignore .DS_Store file in mac
 **/.DS_Store
+
+# view is a library crate; its lock file comes from host builds
+view/Cargo.lock
