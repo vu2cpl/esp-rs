@@ -339,6 +339,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   lines while the link is busy), and the dial asks for 5 lines/s again.
   The BLE address's low byte was bumped (+2) so macOS drops its cached
   GATT table: bump it again whenever the table changes.
+  **Jerky waterfall (same day, Manoj: "much better"):** lines arrive over
+  BLE in bursts and gaps, and the dial drew a burst in one frame. Now
+  `ui.rs` queues them (`u_q`, 6 lines) and draws one at a time at the
+  average arrival gap x 0.9 (`u_gap_ms`, eased), catching up when more
+  than 3 wait. Cost: about one line of delay. **Page quirk:** any failed
+  spectrum write (e.g. the dial restarting while connected) puts the page
+  into 8-point pieces until the page is reloaded; then it looks jerky
+  again. After flashing or a dial restart, reload the page before
+  connecting.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
   pages) are indigo `P_INDIGO` 0x818cf8 (was green), Manoj's pick from
   rendered candidates.

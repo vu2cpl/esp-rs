@@ -91,7 +91,10 @@ or Edge (Safari has neither Web Serial nor Web Bluetooth), open SDR Control
 -> Dial, choose USB or Bluetooth, Connect, and pick the dial ("VU2CPL Knob
 Dial" in the Bluetooth list). Bluetooth needs the page on https (e.g. the
 `tunnel.ubersdr.org` address); plain http offers USB only. Wi-Fi and
-Bluetooth share the radio, so the Flex, HA and meters keep working. The
+Bluetooth share the radio, so the Flex, HA and meters keep working. If the
+dial restarts while Bluetooth is connected, reload the UberSDR page before
+connecting again: after a failed write the page sends the waterfall in small
+pieces until it is reloaded, and the waterfall turns slow and jerky. The
 dial switches to UberSDR and the whole screen becomes madpsy's UberSDR dial
 screen: waterfall and spectrum, SNR ring, frequency, mode, band and step,
 in his layout and colours. The knob tunes. The cog switches back to the

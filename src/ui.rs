@@ -121,6 +121,14 @@ pub struct Ui {
     /// The frequency the knob has asked for, shown until the page reports
     /// it (over Bluetooth that can take ~0.5 s): (Hz, last detent).
     u_pred: Option<(u32, Instant)>,
+    /// Waterfall lines waiting to be drawn, released one at a time at the
+    /// rate they arrive on average: over Bluetooth they come in bursts and
+    /// gaps, and drawing a burst at once made the waterfall jerky.
+    u_q: heapless::Deque<uber::Line, 6>,
+    /// Average time between lines (ms), when the last arrived, next release.
+    u_gap_ms: u32,
+    u_rx_at: Instant,
+    u_due: Instant,
     /// Its spectrum and waterfall (buffers in PSRAM).
     wf: Waterfall<'static>,
     /// Digit tuning: the step to go back to, and detents per click.
@@ -166,6 +174,10 @@ impl Ui {
             u_full_at: Instant::now(),
             u_full: true,
             u_pred: None,
+            u_q: heapless::Deque::new(),
+            u_gap_ms: 200,
+            u_rx_at: Instant::now(),
+            u_due: Instant::now(),
             wf,
             digit_prev: None,
             digit_mult: 1,
@@ -192,6 +204,10 @@ impl Ui {
             t = t.min(self.last_detent + AUTO_IDLE);
         }
         if radio::uber_active() {
+            // The next waterfall line is due.
+            if !self.u_q.is_empty() {
+                t = t.min(self.u_due);
+            }
             // The rim's meter eases down; the knob's acceleration times out.
             let target = uber::state().snr.unwrap_or(-5.0);
             if (self.uui.meter - target).abs() > 0.05 || (self.led_level - target).abs() > 0.05 {
@@ -889,11 +905,35 @@ impl Ui {
     /// meter on the rim follows at up to 10 Hz with the other changes, and a
     /// band redraw uses the rim as last fully drawn, so it never tears.
     fn draw_uber(&mut self, fb: &mut Frame) -> (usize, usize) {
-        let mut lines = 0;
+        // Lines in: the average gap between them (ms, eased).
+        let mut got = 0u32;
         while let Ok(l) = uber::LINES.try_receive() {
-            let pts = l.pts.map(|b| b as f32 / 2.0 - 160.0);
-            self.wf.line(&pts, l.center, l.span);
-            lines += 1;
+            if self.u_q.is_full() {
+                self.u_q.pop_front();
+            }
+            let _ = self.u_q.push_back(l);
+            got += 1;
+        }
+        if got > 0 {
+            let gap = (self.u_rx_at.elapsed().as_millis() as u32 / got).clamp(40, 1000);
+            self.u_gap_ms = (self.u_gap_ms * 7 + gap) / 8;
+            self.u_rx_at = Instant::now();
+        }
+        // Lines out: one at a time, a little faster than they come so the
+        // queue stays short; all at once if it has piled up (a view change).
+        let mut lines = 0;
+        let now = Instant::now();
+        if !self.u_q.is_empty() && now >= self.u_due {
+            let catch_up = self.u_q.len() > 3;
+            while let Some(l) = self.u_q.pop_front() {
+                let pts = l.pts.map(|b| b as f32 / 2.0 - 160.0);
+                self.wf.line(&pts, l.center, l.span);
+                lines += 1;
+                if !catch_up || self.u_q.len() <= 1 {
+                    break;
+                }
+            }
+            self.u_due = now + Duration::from_millis((self.u_gap_ms * 9 / 10) as u64);
         }
         let mut st = uber::state();
         // A knob turn shows at once; the page's report takes over once it
