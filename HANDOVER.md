@@ -218,6 +218,18 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **Names from his dashboards (2026-11-25, flashed):** Manoj: "why not
+  take names from the current dashboard?". `names` in `src/ha_pages.j2`
+  holds the card name his own dashboards give each item (Radio: 16A Master,
+  13.8V, Flex Radio, Flex PTT, Rotator, Antenna, BYPASS, Volts, Amps...;
+  Home: Load 1, Load 2, Utility, Dryer, Battery; Lights: Porch,
+  Living). Items no card names keep HA's name (geysers, Bedroom,
+  Bedroom 2, Office, the toggle scripts, Rotator Heading). Read with
+  `lovelace/config` (read-only); HA's entities are not renamed. The
+  request is now ~3.2 KB: BODY and the socket tx buffer are 4608 bytes;
+  core-0 stack 28.3 KB. After flashing, HA reads failed for about a
+  minute (`Io("read")`), then worked: same as after earlier flashes.
+
 - **HA labels dropped; pages are Manoj's list in the template (2026-11-25,
   flashed):** labels kept going round in circles (each page needed another
   HA change and his OK). `src/ha_pages.j2` now holds his five pages and

@@ -91,11 +91,11 @@ fn update(f: impl FnOnce(&mut HaState)) {
 /// The template request body and the reply buffer live in static memory:
 /// inside the task's future they overflowed the boot stack while it was
 /// spawned (2026-11-25).
-static BODY: ConstStaticCell<String<3072>> = ConstStaticCell::new(String::new());
+static BODY: ConstStaticCell<String<4608>> = ConstStaticCell::new(String::new());
 static BUF: ConstStaticCell<[u8; 6144]> = ConstStaticCell::new([0; 6144]);
 
 /// `{"template": "<TEMPLATE>"}` with the JSON escapes.
-fn template_body(b: &mut String<3072>) {
+fn template_body(b: &mut String<4608>) {
     let _ = b.push_str("{\"template\":\"");
     for c in TEMPLATE.chars() {
         match c {
@@ -163,7 +163,7 @@ struct Ha<'a> {
     stack: Stack<'static>,
     ep: IpEndpoint,
     token: &'a str,
-    body: &'static String<3072>,
+    body: &'static String<4608>,
 }
 
 #[derive(Debug)]
@@ -277,7 +277,7 @@ impl Ha<'_> {
     /// fits in `buf`).
     async fn request<'b>(&self, method: &str, path: &str, body: &str, buf: &'b mut [u8]) -> Result<&'b str, Fail> {
         let mut rx = [0u8; 2048];
-        let mut tx = [0u8; 3072]; // the template request is ~2.2 KB
+        let mut tx = [0u8; 4608]; // the template request is ~3.2 KB
         let mut sock = TcpSocket::new(self.stack, &mut rx, &mut tx);
         sock.set_timeout(Some(Duration::from_secs(5)));
         let r = async {

@@ -29,7 +29,9 @@ Embassy, `no_std`).
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
   - **HA:** Home Assistant entities in five pages: 1 Shack, 2 Lightning,
     3 Readings, 4 Lights, 5 Home. The pages and their entity IDs are
-    listed in `src/ha_pages.j2` (edit there; the number isn't shown). The pill at the top (`< Shack 1/5 >`) changes page: tap its
+    listed in `src/ha_pages.j2` (edit there; the number isn't shown).
+    Each item shows the name Manoj's own HA dashboard cards give it
+    (`13.8V`, `Flex Radio`...), or HA's name when no card names it. The pill at the top (`< Shack 1/5 >`) changes page: tap its
     left or right half (or tap **HA** again). Four rows show at a time;
     the knob moves the highlight and a tap acts on the row you touch:
     - lights, input booleans, fans: one tap toggles;
