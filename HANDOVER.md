@@ -419,8 +419,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     core 0 `.stack` now 29.0 KB (was 32.4).
   - Gotcha: a Sec-WebSocket-Key must decode to 16 bytes, else UberSDR
     answers 400.
-  - Switching Controller <-> Receiver: menu Restart, pick at start-up
-    (`radio::LAST_UBER` decides which the "UberSDR" row returns to).
+  - Switching: the menu's first two rows (`menu::switch_row`) offer the
+    two modes the dial is not in (Flex / Controller / Receiver) and call
+    `radio::start(mode)`; no restart (added 2026-11-25, Manoj: "works").
+    Page-gone in `uber.rs` leaves the state alone while in Receiver mode.
   - A few audio underruns seen right after start; watch for crackles.
 - **madpsy's dial, audio (2026-11-25):** his firmware plays audio only in
   **Receiver** mode (chosen at start-up), not in Controller mode.
@@ -586,8 +588,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). His menu
    and the options Manoj listed are done (2026-11-25). Still to do: drag
    pan and squelch drag (touch-move events), band/mode pickers (Receiver
-   mode handles the codes already); Controller <-> Receiver switch in the
-   menu without a restart; Receiver's choice of server (madpsy's instance list); deep sleep
+   mode handles the codes already); Receiver's choice of server (madpsy's instance list); deep sleep
    not yet tried on the board (opt-in, default Never); Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA

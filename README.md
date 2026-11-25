@@ -130,14 +130,15 @@ is remembered across restarts.
   **CONTROLLER** (UberSDR, driven by its web page over USB or Bluetooth) or
   **RECEIVER** (UberSDR on the dial alone, over Wi-Fi). Turn the knob to
   choose, tap to start; untouched, the last choice starts after 10 s. After
-  deep sleep the dial goes straight back to it. To change between
-  Controller and Receiver, use Restart in the menu.
+  deep sleep the dial goes straight back to it.
 - **Menu:** the cog at the bottom right of the UberSDR screen, or the
   bottom status line (with its cog) on the Flex and HA pages. Swipe or turn
   the knob to scroll; tap a row for its choices (the knob steps through
   them too; a choice applies at once). Close, or a tap on the title or
   under the list, goes back. Rows:
-  - **Flex radio / UberSDR:** switch the dial to the other receiver.
+  - **The first two rows switch the dial** to the modes it is not in:
+    Flex radio, Controller (UberSDR page) or Receiver (UberSDR on Wi-Fi).
+    The switch is immediate, no restart.
   - **Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
     Battery 5/s or Smooth 10/s (over Bluetooth capped at 5/s: next to the
     Wi-Fi audio, 10/s made the page's writes fail).

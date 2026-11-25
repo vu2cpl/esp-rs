@@ -39,20 +39,24 @@ pub(super) enum Saver {
 }
 
 const BACK: usize = 0;
-const BG: usize = 1;
-const SPEED: usize = 2;
-const READOUT: usize = 3;
-const BRIGHT: usize = 4;
-const HAPTICS: usize = 5;
-const SAVER: usize = 6;
-const SAVER_AFTER: usize = 7;
-const OFF_AFTER: usize = 8;
-const SLEEP: usize = 9;
-const RESTART: usize = 10;
-const CLOSE: usize = 11;
+/// The other UberSDR mode (Controller <-> Receiver).
+const SWITCH: usize = 1;
+const BG: usize = 2;
+const SPEED: usize = 3;
+const READOUT: usize = 4;
+const BRIGHT: usize = 5;
+const HAPTICS: usize = 6;
+const SAVER: usize = 7;
+const SAVER_AFTER: usize = 8;
+const OFF_AFTER: usize = 9;
+const SLEEP: usize = 10;
+const RESTART: usize = 11;
+const CLOSE: usize = 12;
+const N_ITEMS: usize = 13;
 
-const ITEMS: [(&str, &str); 12] = [
+const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
+    ("\u{f028}", "Receiver"),
     ("\u{f03e}", "Background"),
     ("\u{f0e7}", "Background speed"),
     ("\u{f06e}", "Centre readout"),
@@ -128,25 +132,47 @@ fn set(item: usize, i: usize, s: &mut Prefs) {
     }
 }
 
-/// The list; its first row switches to the other receiver (`uber`: the
-/// UberSDR screen is showing, so it offers the Flex).
-fn rows(s: &Prefs, uber: bool) -> [Row<'static>; 12] {
-    core::array::from_fn(|i| Row {
-        icon: match i {
-            BACK if uber => "\u{f1eb}",
-            BACK => "\u{f293}",
-            _ => ITEMS[i].0,
-        },
-        title: match i {
-            BACK if !uber => "UberSDR",
-            _ => ITEMS[i].1,
-        },
-        value: match i {
-            CLOSE => None,
-            RESTART => Some("choose the mode"),
-            BACK => Some("switch the dial"),
-            _ => current(i, s).map(|c| choices(i)[c]),
-        },
+/// Where the menu is: 0 the Flex, 1 UberSDR controller, 2 UberSDR receiver.
+fn where_now() -> u8 {
+    match (radio::uber_active(), radio::receiver_on()) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+    }
+}
+
+/// The two switch rows: (icon, title, value, mode it starts). From the Flex
+/// they are Controller and Receiver; from UberSDR, the Flex and the other
+/// UberSDR mode.
+fn switch_row(item: usize, at: u8) -> (&'static str, &'static str, &'static str, u8) {
+    const FLEX: (&str, &str, &str, u8) = ("\u{f1eb}", "Flex radio", "switch the dial", 0);
+    const CTRL: (&str, &str, &str, u8) = ("\u{f293}", "Controller", "UberSDR page", 1);
+    const RECV: (&str, &str, &str, u8) = ("\u{f028}", "Receiver", "UberSDR on Wi-Fi", 2);
+    match (item, at) {
+        (BACK, 0) => CTRL,
+        (_, 0) => RECV,
+        (BACK, _) => FLEX,
+        (_, 1) => RECV,
+        _ => CTRL,
+    }
+}
+
+/// The list; its first two rows switch the dial (see [`switch_row`]).
+fn rows(s: &Prefs, at: u8) -> [Row<'static>; N_ITEMS] {
+    core::array::from_fn(|i| {
+        if i == BACK || i == SWITCH {
+            let (icon, title, value, _) = switch_row(i, at);
+            return Row { icon, title, value: Some(value) };
+        }
+        Row {
+            icon: ITEMS[i].0,
+            title: ITEMS[i].1,
+            value: match i {
+                CLOSE => None,
+                RESTART => Some("choose the mode"),
+                _ => current(i, s).map(|c| choices(i)[c]),
+            },
+        }
     })
 }
 
@@ -270,7 +296,7 @@ impl Ui {
         match self.menu {
             Menu::Off => return,
             Menu::List => {
-                let r = rows(&self.cfg(), radio::uber_active());
+                let r = rows(&self.cfg(), where_now());
                 let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
                 self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, max);
             }
@@ -290,7 +316,7 @@ impl Ui {
     /// A swipe drags the list with the finger.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
         if self.menu == Menu::List {
-            let r = rows(&self.cfg(), radio::uber_active());
+            let r = rows(&self.cfg(), where_now());
             let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
             self.m_scroll = (self.m_scroll - dy).clamp(0, max);
             self.m_dirty = true;
@@ -302,11 +328,13 @@ impl Ui {
         match self.menu {
             Menu::Off => return,
             Menu::List => {
-                let r = rows(&self.cfg(), radio::uber_active());
+                let r = rows(&self.cfg(), where_now());
                 match m::row_at(&r, self.m_scroll, x, y) {
-                    Some(BACK) => {
+                    Some(i @ (BACK | SWITCH)) => {
+                        let mode = switch_row(i, where_now()).3;
+                        log::info!("menu: switch to {}", ["radio", "UberSDR controller", "UberSDR receiver"][mode as usize]);
                         self.menu_close();
-                        radio::set_uber(!radio::uber_active());
+                        radio::start(mode);
                         return;
                     }
                     Some(CLOSE) => {
@@ -370,13 +398,9 @@ impl Ui {
         match self.menu {
             Menu::Off => return (0, 0),
             Menu::List => {
-                let uber = radio::uber_active();
-                let title = match (uber, radio::receiver_on()) {
-                    (false, _) => TITLE_FLEX,
-                    (true, false) => TITLE,
-                    (true, true) => TITLE_RX,
-                };
-                m::list(fb, title, if uber { ACCENT2 } else { ACCENT }, &rows(&s, uber), self.m_scroll)
+                let at = where_now();
+                let title = [TITLE_FLEX, TITLE, TITLE_RX][at as usize];
+                m::list(fb, title, if at > 0 { ACCENT2 } else { ACCENT }, &rows(&s, at), self.m_scroll)
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Sheet(i) => m::sheet(fb, ITEMS[i].1, ACCENT2, choices(i), current(i, &s)),

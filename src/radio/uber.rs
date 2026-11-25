@@ -520,12 +520,15 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
             log::info!("uber: page gone");
             UBER_UP.store(false, Ordering::Relaxed);
             USE_UBER.store(STAY_UBER.load(Ordering::Relaxed), Ordering::Relaxed);
-            update_uber(|s| s.link = Link::Connecting);
-            set(|s| {
-                s.connected = false;
-                s.valid = false;
-                s.name.clear();
-            });
+            // In Receiver mode the screen's state is the receiver's.
+            if !super::receiver::LOCAL.load(Ordering::Relaxed) {
+                update_uber(|s| s.link = Link::Connecting);
+                set(|s| {
+                    s.connected = false;
+                    s.valid = false;
+                    s.name.clear();
+                });
+            }
         }
     }
 }

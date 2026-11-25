@@ -418,7 +418,8 @@ fn main() {
         use dial_view::uber_menu::{self as m, Choice, Row};
         use dial_view::uber_view::{ACCENT, ACCENT2};
         let rows = [
-            Row { icon: "\u{f053}", title: "Flex radio", value: Some("switch the dial") },
+            Row { icon: "\u{f1eb}", title: "Flex radio", value: Some("switch the dial") },
+            Row { icon: "\u{f028}", title: "Receiver", value: Some("UberSDR on Wi-Fi") },
             Row { icon: "\u{f03e}", title: "Background", value: Some("Both") },
             Row { icon: "\u{f0e7}", title: "Background speed", value: Some("Battery\n5/s") },
             Row { icon: "\u{f06e}", title: "Centre readout", value: Some("SNR") },
@@ -446,7 +447,16 @@ fn main() {
                 Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "web page", colour: ACCENT2 },
                 Choice { icon: "\u{f028}", title: "RECEIVER", sub: "Wi-Fi", colour: ACCENT2 },
             ], 2))),
-            ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| m::list(f, "R E C E I V E R", ACCENT2, &rows, 0))),
+            ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| {
+                let mut r = rows;
+                r[1] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };
+                m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
+            })),
+            ("m10-flex-menu.png", "Menu on the Flex screen", Box::new(|f: &mut Canvas| {
+                let mut r = rows;
+                r[0] = Row { icon: "\u{f293}", title: "Controller", value: Some("UberSDR page") };
+                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+            })),
         ];
         let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, draw)) in shots.iter().enumerate() {
