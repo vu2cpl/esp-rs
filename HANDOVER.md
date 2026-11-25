@@ -482,6 +482,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     boot stack and overflowed it ("stack guard on ProCpu" right after
     PSRAM init): zero them in place. Core 0 `.stack` 21.4 KB; the Flex
     link's 8 KB of buffers are in PSRAM now (`flex::LinkMem`).
+  - Log reader: `python3 tools/logser.py <out file> <seconds>` reads the
+    dial's USB log on /dev/cu.usbmodem13301 (check `lsof` first; kill it
+    before flashing). `tools/ubersdr/spectest.py` is the Mac-side test of
+    UberSDR's spectrum WebSocket that Receiver mode was built from (needs
+    `websockets`).
   - Probe scripts (Mac, `tools/flex/`, see its README): `gui.py` (the prototype),
     `state.py` (read-only state), `cleanup.py` (remove orphan slices),
     `sink.py` (counts the dry test's packets).
