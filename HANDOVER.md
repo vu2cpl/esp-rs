@@ -138,7 +138,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   and HA ran `script.antenna_toggle` (the antenna outlet went off, as he
   meant). Screen look and ring not yet reported by Manoj.
 
-- **HA pages from HA labels (2026-11-25, flashed; waiting on an admin token):**
+- **HA pages from HA labels (2026-11-25, flashed; Lights page confirmed on the board):**
   Manoj chose: several HA pages, a confirm tap for risky entities only, the
   knob for rotator heading and light brightness, and entities picked **in
   HA**. So the dial's entity list (`ha_entities`) is gone. Every HA label
@@ -167,7 +167,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   user's: HA answers 401 before reading the body and resets the
   connection, and smoltcp loses the 401 (a read error at 0 ms). The dial
   then checks `GET /api/` and shows "HA: token not admin". The Mac reads
-  the same request fine with the admin shack token.
+  the same request fine with the admin shack token. Manoj then saved a
+  token from his admin user and the pages loaded: the log shows him
+  toggling Foyer, Porch, Bedroom and Living from the Lights page
+  (all back off afterwards). Shack/Status pages, confirm taps, rotator
+  and dimming not yet reported.
 
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
@@ -237,8 +241,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA pages: label-driven pages flashed; needs an admin token on the
-   dial, then checklist item 11 on the board. Manoj still to report how the
+7. HA pages: label-driven pages work with Manoj's admin token (Lights
+   page toggles confirmed); rest of checklist item 11 still to check. Manoj still to report how the
    pages and ring look. Idea: HA WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
