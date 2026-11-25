@@ -125,7 +125,12 @@ fn kind_of(domain: &str) -> Kind {
 fn ascii<const N: usize>(v: &str) -> String<N> {
     let mut out: String<N> = String::new();
     for c in v.trim().chars() {
-        let c = if c.is_ascii() && !c.is_ascii_control() { c } else { '-' };
+        let c = match c {
+            // "27 °C" -> "27 C", "313 °" -> "313": the font has no degree sign.
+            '°' => continue,
+            c if c.is_ascii() && !c.is_ascii_control() => c,
+            _ => '-',
+        };
         if out.push(c).is_err() {
             break;
         }
