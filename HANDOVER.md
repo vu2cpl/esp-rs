@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page flashed, settings save fixed (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed (2026-11-25)
 
 ---
 
@@ -123,7 +123,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   battery/IP line stay put. With no entities listed the dial checks
   `GET /api/` so the title still shows whether address and token work.
   **Confirmed 2026-11-25:** Manoj saved address + token from the LAN page;
-  the dial logged `link Up` against <ha-host>. Entities not yet entered.
+  the dial logged `link Up` against <ha-host>. Then 12 shack entities
+  (Flex, SPE, SWR, rotator, lightning, ant/bypass scripts, Monitor,
+  battery, grid V) saved and polled with no errors; Manoj tapped Antenna
+  and HA ran `script.antenna_toggle` (the antenna outlet went off, as he
+  meant). Screen look and ring not yet reported by Manoj.
 
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
@@ -191,7 +195,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA page: flash and run checklist item 11. Ideas: knob sets light
+7. HA page: polling and taps confirmed; Manoj still to report how the
+   page and ring look (checklist item 11). Ideas: knob sets light
    brightness after a long press; HA WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
