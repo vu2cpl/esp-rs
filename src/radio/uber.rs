@@ -286,8 +286,8 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
                     s.usb = !ble;
                 });
                 // Waterfall lines a second (his Battery setting). Over
-                // Bluetooth fewer, so tuning isn't queued behind them.
-                send(INPUT, &[96, if ble { 2 } else { 5 }]);
+                // Bluetooth the page skips lines while the link is busy.
+                send(INPUT, &[96, 5]);
             }
         }
         STATE if p.len() >= 20 && p[0] == 1 => {

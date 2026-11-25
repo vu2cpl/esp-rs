@@ -330,8 +330,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     as madpsy's dial does at connect; Bluetooth gets coex priority
     (`coex_preference_set`) while the page is connected;
   - logs `ble: 5 s: N state, N spec writes (B), ATT MTU` while connected.
-  Open: find why Chrome on macOS refuses the whole-line write (madpsy's
-  NimBLE dial for comparison; `chrome://bluetooth-internals`).
+  **Waterfall fixed the same day:** the cause was the characteristic
+  properties. Ours had WRITE only; madpsy's have WRITE | WRITE_NR (input
+  READ | NOTIFY). With WRITE alone, Chrome on macOS failed each 172-byte
+  `writeValueWithResponse` before sending it (seen with a write logger
+  injected into the page via Claude in Chrome). Now the same properties
+  as his; whole lines go (~90 ms a write, ~4 lines/s; the page skips
+  lines while the link is busy), and the dial asks for 5 lines/s again.
+  The BLE address's low byte was bumped (+2) so macOS drops its cached
+  GATT table: bump it again whenever the table changes.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
   pages) are indigo `P_INDIGO` 0x818cf8 (was green), Manoj's pick from
   rendered candidates.
@@ -492,8 +499,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    do.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). Still to do:
    drag pan and squelch drag (touch-move events), his menu, band/mode
-   pickers; Bluetooth works (quick tuning) but the waterfall comes in
-   8-point pieces over BLE (see the 2026-11-25 entry); maybe faster `line()` (~12 ms) and column-clipped
+   pickers; Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.

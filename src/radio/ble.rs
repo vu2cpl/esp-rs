@@ -39,13 +39,17 @@ struct Server {
 
 #[gatt_service(uuid = "89540001-8c77-4d5f-9411-e7534b50c873")]
 struct DialService {
-    #[characteristic(uuid = "89540002-8c77-4d5f-9411-e7534b50c873", notify)]
+    // The same properties as madpsy's dial (input READ | NOTIFY, records
+    // WRITE | WRITE_NR). With WRITE alone, Chrome on macOS failed every
+    // 172-byte waterfall line before sending it, and the page fell back to
+    // 20-byte pieces (<1 line/s). With WRITE_NR whole lines go (2026-11-25).
+    #[characteristic(uuid = "89540002-8c77-4d5f-9411-e7534b50c873", read, notify)]
     input: Vec<u8, 40>,
-    #[characteristic(uuid = "89540003-8c77-4d5f-9411-e7534b50c873", write)]
+    #[characteristic(uuid = "89540003-8c77-4d5f-9411-e7534b50c873", write, write_without_response)]
     state: Vec<u8, 32>,
-    #[characteristic(uuid = "89540004-8c77-4d5f-9411-e7534b50c873", write)]
+    #[characteristic(uuid = "89540004-8c77-4d5f-9411-e7534b50c873", write, write_without_response)]
     name: Vec<u8, 32>,
-    #[characteristic(uuid = "89540005-8c77-4d5f-9411-e7534b50c873", write)]
+    #[characteristic(uuid = "89540005-8c77-4d5f-9411-e7534b50c873", write, write_without_response)]
     spec: Vec<u8, 176>,
 }
 
@@ -85,10 +89,12 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
     };
     let controller: ExternalController<_, 4> = ExternalController::new(connector);
     let mut resources: HostResources<_, DefaultPacketPool, 1, 2> = HostResources::new();
-    // A static random address from the chip's MAC (top two bits set).
+    // A static random address from the chip's MAC (top two bits set). The
+    // low byte is bumped when the GATT table changes: macOS caches a
+    // device's table by address (2 = write-without-response added).
     let mac = esp_hal::efuse::base_mac_address();
     let m = mac.as_bytes();
-    let addr = Address::random([m[5], m[4], m[3], m[2], m[1], m[0] | 0xc0]);
+    let addr = Address::random([m[5].wrapping_add(2), m[4], m[3], m[2], m[1], m[0] | 0xc0]);
     let stack = trouble_host::new(controller, &mut resources).set_random_address(addr).build();
     let mut runner = stack.runner();
     let mut peripheral = stack.peripheral();
