@@ -36,7 +36,7 @@ use esp_hal::{
 use esp_hal_smartled::{RmtSmartLeds, WS2812_TIMING, buffer_size, color_order};
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config as WifiConfig, Interface, WifiController, ap::AccessPointConfig,
-    sta::StationConfig,
+    sta::{ScanMethod, StationConfig},
 };
 use esp_storage::FlashStorage;
 use knob_dial::{
@@ -187,7 +187,12 @@ async fn main(spawner: Spawner) -> ! {
         ui::setup_screen(panel, fb).await;
     }
 
+    // Scan every channel and join the strongest AP with this SSID. The
+    // default fast scan took the first one heard: on 2026-11-25 that was a
+    // far AP at -89 dBm, and HA, the rotator GO and the meter feeds kept
+    // failing while the dial felt sluggish.
     let sta = StationConfig::default()
+        .with_scan_method(ScanMethod::AllChannels)
         .with_ssid(st.ssid.as_str().try_into().unwrap_or_default())
         .with_authentication(if st.pass.is_empty() {
             AuthenticationMethodConfig::Open
@@ -282,10 +287,12 @@ async fn wifi_task(mut controller: WifiController<'static>) {
             }
         });
         match controller.connect_async().await {
-            Ok(_) => {
-                info!("wifi: connected");
-                let _ = controller.wait_for_disconnect_async().await;
-                warn!("wifi: disconnected");
+            Ok(c) => {
+                info!("wifi: connected to {:02x?} ch {}", c.bssid, c.channel);
+                match controller.wait_for_disconnect_async().await {
+                    Ok(d) => warn!("wifi: disconnected from {:02x?}: {:?}, rssi {}", d.bssid, d.reason, d.rssi),
+                    Err(e) => warn!("wifi: disconnected: {e:?}"),
+                }
                 radio::update(|s| s.link = radio::Link::NoWifi);
             }
             Err(e) => {

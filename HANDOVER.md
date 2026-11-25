@@ -238,6 +238,21 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   likely a Wi-Fi drop): feed timeout is now 10 s (was 30 s), reconnect
   pause 1..10 s (was 2..30 s), and each connect is logged.
 
+- **Wi-Fi joins the strongest AP (2026-11-25, flashed):** the rotator GO
+  failed and the dial felt sluggish. The log showed the GO sent but every
+  HA call failing with `Connect`, and both meter feeds resetting. Cause:
+  the default fast scan joined the first `<home-wifi>` AP it heard, at
+  -89 dBm. `StationConfig` now uses `ScanMethod::AllChannels` (esp-radio
+  then sorts by signal); after the flash it joined another AP (ch 7) and
+  a minute of log had no errors. Connect logs the AP's BSSID and channel;
+  a drop logs the reason and RSSI. It does not roam while connected: if a
+  far AP is kept after a move, a reboot picks again. The dial does not
+  answer ping (don't use ping to judge its link; use the serial log).
+- **Page arrows inside the bezel (2026-11-25, flashed):** the top arrows
+  sat ~189 px from the centre and the round glass cut them off. Now at
+  x 90 / 270, 16 px below the title line, about 14 px inside the edge; the
+  title gets up to 156 px, so LIGHTNING and READINGS fit in full.
+
 - **Pills layout on the HA pages (2026-11-25, flashed):** Manoj's chosen
   concept, built in `view/src/ha_view.rs`: coloured pill rows (solid = on,
   dark fill + coloured outline = off), white ring on the knob's row, grey

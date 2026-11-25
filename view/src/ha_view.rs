@@ -198,20 +198,22 @@ fn header<D: Target>(fb: &mut D, name: &str, pos: Option<(usize, usize)>, col: R
     let cy = 40;
     if back {
         // Kept inside the light's brightness arc.
-        chevron_big(fb, 106, cy + 6, -1, P_DIM);
+        chevron_big(fb, 106, cy + 6, -1, P_TXT);
         let n = fit(&F_PAGE, name, 120);
         text(fb, &F_PAGE, &n, 186, cy + 13, col);
         return;
     }
-    chevron_big(fb, 72, cy, -1, P_DIM);
-    chevron_big(fb, 288, cy, 1, P_DIM);
+    chevron_big(fb, 90, cy + 16, -1, P_TXT);
+    chevron_big(fb, 270, cy + 16, 1, P_TXT);
     let mut up: String<52> = String::new();
     for c in name.chars().take(48) {
         let _ = up.push(c.to_ascii_uppercase());
     }
     // One title size on every HA view (Manoj: same size, a bit bigger
     // than the old 12 pt, smaller than 24 pt).
-    let up = fit(&F_PAGE, &up, 186);
+    // Between the arrows, which sit well inside the glass's edge (at the
+    // edge the bezel cut them off).
+    let up = fit(&F_PAGE, &up, 156);
     text(fb, &F_PAGE, &up, 180, cy + 7, col);
     if let Some((cur, n)) = pos {
         let gap = 14;
@@ -225,9 +227,10 @@ fn header<D: Target>(fb: &mut D, name: &str, pos: Option<(usize, usize)>, col: R
 
 /// A big `<` or `>` for the header.
 fn chevron_big<D: Target>(fb: &mut D, x: i32, y: i32, dir: i32, c: Rgb565) {
-    let s = PrimitiveStyle::with_stroke(c, 4);
-    let _ = Line::new(Point::new(x - 5 * dir, y - 10), Point::new(x + 5 * dir, y)).into_styled(s).draw(fb);
-    let _ = Line::new(Point::new(x + 5 * dir, y), Point::new(x - 5 * dir, y + 10)).into_styled(s).draw(fb);
+    // White, 5 px: grey 4 px arrows were barely seen on the panel.
+    let s = PrimitiveStyle::with_stroke(c, 5);
+    let _ = Line::new(Point::new(x - 6 * dir, y - 12), Point::new(x + 6 * dir, y)).into_styled(s).draw(fb);
+    let _ = Line::new(Point::new(x + 6 * dir, y), Point::new(x - 6 * dir, y + 12)).into_styled(s).draw(fb);
 }
 
 /// Text with a drawn degree ring after it (the fonts have no '°'),
