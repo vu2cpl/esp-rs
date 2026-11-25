@@ -1,5 +1,7 @@
 //! Render the dial's screens to PNGs (see README.md).
 
+mod concepts;
+
 use std::{fs, path::Path};
 
 use dial_view::{
@@ -106,12 +108,12 @@ fn main() {
         Shot { file: "02-shack-scrolled.png", caption: "Shack, knob on Rotator", ui: ui(0, 7), tweak: none },
         Shot {
             file: "03-prompt.png",
-            caption: "Tap Flex Radio: asks first",
+            caption: "Tap a switch: asks first",
             ui: HaUi {
                 prompt: Some(Prompt {
                     id: id("switch.radio_power"),
                     ask: Ask::Tap,
-                    title: "Flex Radio".try_into().unwrap(),
+                    title: "4 Relay Board Tasmota".try_into().unwrap(),
                     question: "turn OFF?".try_into().unwrap(),
                     yes: false,
                 }),
@@ -172,7 +174,7 @@ fn main() {
                 prompt: Some(Prompt {
                     id: id("script.antenna_toggle"),
                     ask: Ask::Tap,
-                    title: "Antenna".try_into().unwrap(),
+                    title: "Power Strip 1 Antenna".try_into().unwrap(),
                     question: "turn OFF?".try_into().unwrap(),
                     yes: true,
                 }),
@@ -225,4 +227,43 @@ fn main() {
     }
     save(&sheet, &out.join("sheet.png"), false);
     println!("sheet.png");
+
+    // Second-round concepts (UberSDR-dial style).
+    use concepts as c;
+    type Draw = Box<dyn Fn(&mut Canvas)>;
+    let b = base.clone();
+    let p1 = b.clone();
+    let p2 = b.clone();
+    let tx = |t: c::Tx<'static>| -> Draw {
+        Box::new(move |f: &mut Canvas| {
+            c::clear(f);
+            c::tx(f, &t);
+            c::page_bar(f, 0);
+        })
+    };
+    let ideas: Vec<(&str, &str, Draw)> = vec![
+        ("c4-pills-shack.png", "2 Pills: Shack", Box::new(move |f| { c::clear(f); c::ha_pills(f, &p1, 0, 0); c::page_bar(f, 4); })),
+        ("c5-pills-lights.png", "2 Pills: Lights", Box::new(move |f| { c::clear(f); c::ha_pills(f, &p2, 3, 0); c::page_bar(f, 4); })),
+        ("c6-tx-barefoot.png", "TX: 95 W, amp standby", tx(c::Tx { avg: 95.0, peak: 131.0, range: 200.0, swr: 1.06, band: "20m", spe_oper: false, spe_out: 0.0, spe_swr: 1.0, spe_temp: 31, alarm: None })),
+        ("c7-tx-amp.png", "TX: 980 W through the SPE", tx(c::Tx { avg: 980.0, peak: 1240.0, range: 2000.0, swr: 1.32, band: "40m", spe_oper: true, spe_out: 965.0, spe_swr: 1.3, spe_temp: 48, alarm: None })),
+        ("c8-tx-alarm.png", "TX: high SWR alarm", tx(c::Tx { avg: 410.0, peak: 520.0, range: 2000.0, swr: 2.6, band: "15m", spe_oper: true, spe_out: 400.0, spe_swr: 2.6, spe_temp: 55, alarm: Some("HIGH SWR") })),
+    ];
+    let rows = ideas.len().div_ceil(cols);
+    let mut sheet = Canvas::new(cols * tw, rows * th, Rgb565::new(3, 6, 4));
+    for (i, (file, cap, draw)) in ideas.iter().enumerate() {
+        let mut cv = Canvas::new(D, D, BG);
+        draw(&mut cv);
+        save(&cv, &out.join(file), true);
+        let (ox, oy) = ((i % cols) * tw + 12, (i / cols) * th + 8);
+        for y in 0..D {
+            for x in 0..D {
+                if inside(x, y) {
+                    sheet.px[(oy + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                }
+            }
+        }
+        theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (oy + D + 26) as i32, MUTED);
+    }
+    save(&sheet, &out.join("concepts.png"), false);
+    println!("concepts.png");
 }

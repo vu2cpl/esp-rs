@@ -52,8 +52,8 @@ pub struct Num {
 #[derive(Clone, Debug)]
 pub struct Entity {
     pub id: String<64>,
-    /// HA's name, without a "Shack " prefix and a "(...)" tail.
-    pub name: String<32>,
+    /// HA's friendly name, unchanged (only non-ASCII characters replaced).
+    pub name: String<48>,
     /// HA's state ("on", "off", "21.5", "unavailable"...).
     pub state: String<16>,
     pub unit: String<8>,
@@ -180,18 +180,6 @@ pub fn ascii<const N: usize>(v: &str) -> String<N> {
     out
 }
 
-/// "rotator target" -> "Rotator target".
-fn cap<const N: usize>(s: &mut String<N>) {
-    if let Some(c) = s.chars().next()
-        && c.is_ascii_lowercase()
-    {
-        let rest: String<N> = ascii(&s[1..]);
-        s.clear();
-        let _ = s.push(c.to_ascii_uppercase());
-        let _ = s.push_str(&rest);
-    }
-}
-
 /// Parse the template's output: `P|<page>` starts a page, then
 /// `E|<id>|<name>|<state>|<unit>|<extra>` per entity. `extra` is the
 /// brightness of a dimmable light, or `min,max,step,go,stop` of an
@@ -215,8 +203,8 @@ pub fn parse(body: &str, st: &mut HaState) {
             Some("E") => {
                 let Some(page) = st.pages.last_mut() else { continue };
                 let id = f.next().unwrap_or("");
-                let mut name: String<32> = ascii(f.next().unwrap_or(id));
-                cap(&mut name);
+                // HA's name as it is: never reworded (Manoj, 2026-11-25).
+                let name: String<48> = ascii(f.next().unwrap_or(id));
                 let state = ascii(f.next().unwrap_or(""));
                 let raw_unit = f.next().unwrap_or("");
                 let deg = raw_unit.contains('°') || raw_unit.trim().eq_ignore_ascii_case("deg");

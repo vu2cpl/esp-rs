@@ -128,13 +128,15 @@ impl HaUi {
             let l = lightning(h, page);
             let which = if (160..250).contains(&y) { usize::from(x >= 180) } else { self.sel.min(1) };
             self.sel = which;
-            let (act, state, title) = if which == 0 { (l.ant_act, l.ant, "Antenna") } else { (l.byp_act, l.byp, "Bypass") };
+            let (act, state) = if which == 0 { (l.ant_act, l.ant) } else { (l.byp_act, l.byp) };
             let act = act?;
             let on = state.is_some_and(|e| e.is_on());
+            // HA's own name for what is switched (never one of ours).
+            let title = state.map(|e| e.name.clone()).unwrap_or_else(|| act.name.clone());
             self.prompt = Some(Prompt {
                 id: act.id.clone(),
                 ask: Ask::Tap,
-                title: title.try_into().unwrap_or_default(),
+                title,
                 question: (if on { "turn OFF?" } else { "turn ON?" }).try_into().unwrap_or_default(),
                 yes: false,
             });

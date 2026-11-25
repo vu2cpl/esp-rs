@@ -87,7 +87,8 @@ Pick one on the settings page.
    label to entities (an entity's settings, or select several in
    **Settings → Devices & services → Entities** and use **Add label**). Up
    to 6 pages and 40 entities, pages in label order, entities by name. The
-   dial drops a leading "Shack", a trailing "Socket" and "(...)" from names.
+   dial shows each entity's HA name exactly as HA has it (cut with ".." if
+   it doesn't fit); it never shortens or rewords names.
 5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.

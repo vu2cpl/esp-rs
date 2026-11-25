@@ -66,15 +66,15 @@ pub fn width(font: &FontRenderer, s: &str) -> i32 {
 }
 
 /// `s` cut down (with "..") until it is at most `max` px wide.
-pub fn fit(font: &FontRenderer, s: &str, max: i32) -> String<36> {
-    let mut out: String<36> = String::new();
-    let _ = out.push_str(&s[..s.len().min(32)]);
+pub fn fit(font: &FontRenderer, s: &str, max: i32) -> String<52> {
+    let mut out: String<52> = String::new();
+    let _ = out.push_str(&s[..s.len().min(48)]);
     if width(font, &out) <= max {
         return out;
     }
     while !out.is_empty() {
         out.pop();
-        let mut t: String<36> = out.clone();
+        let mut t: String<52> = out.clone();
         let _ = t.push_str("..");
         if width(font, &t) <= max {
             return t;

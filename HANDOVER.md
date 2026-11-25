@@ -218,6 +218,27 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **HA names shown as HA has them (2026-11-25, flashed):** Manoj: "you
+  cannot rename anything. you are giving misleading names". The template no
+  longer drops "Shack", "(...)" or "Socket", and the parser no longer
+  capitalises: every row shows `friendly_name` unchanged (non-ASCII becomes
+  "-", too-long names end in ".."). Names now hold 48 characters. Lightning
+  prompts title with the entity's HA name, not "Antenna" / "Bypass". Never
+  rename entities in HA for the dial (he stopped a registry rename of
+  `switch.radio_power` to "Flex Radio": it would show everywhere).
+  **HA labels now (partial, Manoj said stop):** old `Dial: Lights`,
+  `Dial: Shack`, `Dial: Status` plus new `Dial: 1 Shack` (his 6 items +
+  `sensor.rotator_heading`) and `Dial: 2 Lightning` (5 items; the
+  `script.antenna_toggle` / `script.bypass_toggle` it needs for ANT /
+  BYPASS are **not** labelled, so those buttons don't act). Readings, Lights,
+  Home labels not created. His chosen items per page are in the session of
+  2026-11-25; backup of the touched labels/names:
+  `/Volumes/HUB_NVME/claude-scratch/esp-rs/ha/dial_backup_2026-11-25.json`.
+  **Layout:** Manoj picked the "Pills" concept (`tools/render/src/concepts.rs`,
+  UberSDR-dial style: coloured pills, page bar pills, chip in the rim gap)
+  and the TX screen concept (LP-700 power on the rim, SWR bar, SPE row); not
+  yet in the firmware.
+
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
   (`OtherCoreRunning`), so saving from the LAN settings page showed "Could
@@ -286,9 +307,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA pages: redesigned screens flashed and working. Still to do: the new
-   labels and dashboard names in HA (needs Manoj's OK); then check the
-   Lightning page and compass with the real labels. Next per plan: TX
+7. HA pages: finish the labels only on Manoj's word (see the 2026-11-25
+   names entry; no renames ever); build the chosen Pills layout and the TX
+   screen into the firmware; check Lightning and the compass on the board. Next per plan: TX
    screen (LP-700 + SPE meters), then UberSDR over Bluetooth. Idea: HA
    WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

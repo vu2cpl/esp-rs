@@ -13,3 +13,4 @@ dial-view         = { path = "../../view" }
 embedded-graphics = "0.8.2"
 heapless          = "0.9.4"
 png               = "0.17"
+u8g2-fonts        = { version = "0.9.1", features = ["embedded_graphics_textstyle"] }

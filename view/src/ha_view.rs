@@ -72,7 +72,7 @@ pub struct Prompt {
     pub id: String<64>,
     pub ask: Ask,
     /// What the question says, e.g. "Flex Radio" / "turn OFF?".
-    pub title: String<32>,
+    pub title: String<48>,
     pub question: String<24>,
     /// YES is highlighted (NO is the default).
     pub yes: bool,
