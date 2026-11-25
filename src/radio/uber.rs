@@ -218,6 +218,7 @@ pub static US: Mutex<CriticalSectionRawMutex, RefCell<UberState>> = Mutex::new(R
     connected: false,
     valid: false,
     usb: true,
+    wifi: false,
     name: String::new(),
     freq: 0,
     mode: 255,
@@ -241,7 +242,7 @@ pub fn state() -> UberState {
     US.lock(|s| s.borrow().clone())
 }
 
-fn set(f: impl FnOnce(&mut UberState)) {
+pub(crate) fn set(f: impl FnOnce(&mut UberState)) {
     US.lock(|s| f(&mut s.borrow_mut()));
     super::CHANGED.signal(());
 }
@@ -262,7 +263,9 @@ pub static RAW: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
 
 /// Queue one input record (dropped while the page isn't connected).
 pub fn input(code: u8, value: i8) {
-    if UBER_UP.load(Ordering::Relaxed) {
+    if super::receiver::LOCAL.load(Ordering::Relaxed) {
+        let _ = super::receiver::IN.try_send((code, value));
+    } else if UBER_UP.load(Ordering::Relaxed) {
         let _ = RAW.try_send((code, value));
     }
 }
@@ -297,6 +300,7 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
                 set(|s| {
                     s.connected = true;
                     s.usb = !ble;
+                    s.wifi = false;
                 });
                 // Waterfall lines a second (his Battery 5 / Smooth 10). Over
                 // Bluetooth the page skips lines while the link is busy.
@@ -453,7 +457,9 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
                             // Copy out: `on_frame` may send, which doesn't touch `dec`.
                             let mut pl: Vec<u8, 256> = Vec::new();
                             let _ = pl.extend_from_slice(&dec[1..k - 2]);
-                            on_frame(dec[0], &pl, &mut up, &mut last, &mut line);
+                            if !super::receiver::LOCAL.load(Ordering::Relaxed) {
+                                on_frame(dec[0], &pl, &mut up, &mut last, &mut line);
+                            }
                         } else {
                             ct[2] += 1;
                         }
@@ -491,7 +497,11 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) -> ! {
                     send(INPUT, &out);
                 }
             }
-            Either4::Fourth(Either::First((t, p))) => on_frame(t, &p, &mut up, &mut last, &mut line),
+            Either4::Fourth(Either::First((t, p))) => {
+                if !super::receiver::LOCAL.load(Ordering::Relaxed) {
+                    on_frame(t, &p, &mut up, &mut last, &mut line)
+                }
+            }
             Either4::Fourth(Either::Second(())) => {}
         }
         // Bluetooth has no HELLO beat: the connection is the link.

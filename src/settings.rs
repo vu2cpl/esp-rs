@@ -67,8 +67,14 @@ pub struct Settings {
     /// Deep sleep after this many idle minutes (no page connected, not
     /// transmitting); 0 = never. The knob wakes it.
     pub sleep_mins: u16,
-    /// The start-up chooser's last pick: 0 radio, 1 UberSDR.
+    /// The start-up chooser's last pick: 0 radio, 1 UberSDR controller
+    /// (the web page drives it), 2 UberSDR receiver (the dial on Wi-Fi).
     pub start_mode: u8,
+    /// Receiver mode's last tuning: Hz, mode (v2 index), zoom step, volume.
+    pub rx_hz: u32,
+    pub rx_mode: u8,
+    pub rx_zoom: u8,
+    pub rx_vol: u8,
 }
 
 impl Default for Settings {
@@ -98,6 +104,10 @@ impl Default for Settings {
             saver_off_secs: 0,
             sleep_mins: 0,
             start_mode: 0,
+            rx_hz: 14_074_000,
+            rx_mode: 1,
+            rx_zoom: 9,
+            rx_vol: 50,
         }
     }
 }
@@ -144,7 +154,11 @@ impl Settings {
                 "saver_secs" => st.saver_secs = v.parse().unwrap_or(120),
                 "saver_off_secs" => st.saver_off_secs = v.parse().unwrap_or(0),
                 "sleep_mins" => st.sleep_mins = v.parse().unwrap_or(0),
-                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(1),
+                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(2),
+                "rx_hz" => st.rx_hz = v.parse().unwrap_or(14_074_000),
+                "rx_mode" => st.rx_mode = v.parse().unwrap_or(1).min(7),
+                "rx_zoom" => st.rx_zoom = v.parse().unwrap_or(9).min(10),
+                "rx_vol" => st.rx_vol = v.parse().unwrap_or(50).min(100),
                 _ => {}
             }
         }
@@ -156,7 +170,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -179,6 +193,10 @@ impl Settings {
             self.saver_off_secs,
             self.sleep_mins,
             self.start_mode,
+            self.rx_hz,
+            self.rx_mode,
+            self.rx_zoom,
+            self.rx_vol,
         );
         out
     }

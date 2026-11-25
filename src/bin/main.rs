@@ -155,6 +155,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // Receiver mode's spectrum socket and its inflate state (~31 KB), after HA's.
+    let recv_mem: &'static mut knob_dial::radio::receiver::RecvMem = {
+        use knob_dial::radio::receiver::RecvMem;
+        let at = (ha_buf.as_ptr() as usize + ha::REPLY_BYTES).next_multiple_of(core::mem::align_of::<RecvMem>());
+        assert!(at + core::mem::size_of::<RecvMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; the inflate state is written
+            // properly, the byte buffers may start zeroed.
+            let p = at as *mut RecvMem;
+            p.write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*p).inflate).write(miniz_oxide::inflate::core::DecompressorOxide::new());
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -248,7 +263,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut controller = WifiController::new(peripherals.WIFI, Default::default()).expect("wifi init");
     let rng = esp_hal::rng::Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    let resources = mk_static!(StackResources<14>, StackResources::new());
+    let resources = mk_static!(StackResources<16>, StackResources::new());
 
     if setup {
         info!("setup mode: AP {}", portal::AP_SSID);
@@ -307,6 +322,8 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(ble_task(peripherals.BT).unwrap());
     // UberSDR audio on the dial's speaker (PCM5100A on I2S0) while the page is connected.
     spawner.spawn(audio_net_task(stack, audio_mem).unwrap());
+    // Receiver mode: the dial as its own UberSDR client (spectrum + state).
+    spawner.spawn(receiver_task(stack, recv_mem).unwrap());
     spawner.spawn(
         audio_play_task(
             peripherals.I2S0,
@@ -422,6 +439,11 @@ async fn uber_task(rx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx<'static, e
 #[embassy_executor::task]
 async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
     knob_dial::radio::ble::run(bt).await
+}
+
+#[embassy_executor::task]
+async fn receiver_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::receiver::RecvMem) {
+    knob_dial::radio::receiver::run(stack, mem).await
 }
 
 #[embassy_executor::task]

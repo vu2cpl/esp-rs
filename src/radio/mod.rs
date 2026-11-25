@@ -14,6 +14,7 @@ pub mod flex;
 pub mod tci;
 pub mod uber;
 pub mod ble;
+pub mod receiver;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -233,7 +234,7 @@ pub fn uber_active() -> bool {
 
 /// Switch between UberSDR and the radio link (only while the page is up).
 pub fn toggle_uber() {
-    if !UBER_UP.load(Ordering::Relaxed) {
+    if !UBER_UP.load(Ordering::Relaxed) || receiver_on() {
         return;
     }
     let on = !uber_active();
@@ -242,8 +243,27 @@ pub fn toggle_uber() {
     CHANGED.signal(());
 }
 
+/// Which UberSDR the dial uses when it shows UberSDR: 1 the controller
+/// (the web page drives it), 2 the receiver (the dial on Wi-Fi itself).
+pub static LAST_UBER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(1);
+
+/// Start in a start-up choice: 0 the radio, 1 UberSDR controller, 2 receiver.
+pub fn start(mode: u8) {
+    if mode >= 1 {
+        LAST_UBER.store(mode.min(2), Ordering::Relaxed);
+    }
+    set_uber(mode >= 1);
+}
+
+/// Receiver mode is on.
+pub fn receiver_on() -> bool {
+    receiver::LOCAL.load(Ordering::Relaxed)
+}
+
 /// Show UberSDR (and keep its screen without a page), or go to the radio.
 pub fn set_uber(on: bool) {
+    let local = on && LAST_UBER.load(Ordering::Relaxed) == 2;
+    receiver::LOCAL.store(local, Ordering::Relaxed);
     STAY_UBER.store(on, Ordering::Relaxed);
     WANT_UBER.store(on, Ordering::Relaxed);
     USE_UBER.store(on, Ordering::Relaxed);

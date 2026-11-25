@@ -77,6 +77,8 @@ pub struct UberState {
     pub connected: bool,
     pub valid: bool,
     pub usb: bool,
+    /// Receiver mode: the dial is its own client over Wi-Fi (no page).
+    pub wifi: bool,
     pub name: String<32>,
     pub freq: u32,
     /// Index into the page's modes, 255 = unknown.
@@ -758,7 +760,7 @@ fn header<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi) {
     } else {
         WARN
     };
-    let sym = if st.usb { "\u{f287}" } else { "\u{f293}" };
+    let sym = if st.wifi { "\u{f1eb}" } else if st.usb { "\u{f287}" } else { "\u{f293}" };
     let mut t: String<48> = String::new();
     let _ = write!(t, "{sym} ");
     if !st.connected {

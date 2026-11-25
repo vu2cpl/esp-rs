@@ -1,0 +1,834 @@
+//! UberSDR Receiver mode: the dial is its own UberSDR client over Wi-Fi, no
+//! web page in the loop (madpsy's Receiver mode, ubersdr_dial
+//! `src/app/sdr.cpp` + `local_radio.cpp`).
+//!
+//! - The UberSDR screen's input records (the codes it sends a page:
+//!   [`super::uber::input`]) come here while [`LOCAL`] is set. This module
+//!   keeps the receiver's frequency, mode, filter, zoom, step, volume and
+//!   squelch, and publishes them as the screen's [`UberState`], so the
+//!   screen and the audio session ([`crate::audio`]) follow as they follow
+//!   the page.
+//! - Spectrum: `POST /connection`, then the WebSocket
+//!   `/ws/user-spectrum?user_session_id=..&mode=binary8&version=2`. Frames:
+//!   `SPEC`, version 2, flags 0x05 (full: ref i16 centi-dB, step u8 centi-dB,
+//!   one code per bin) or 0x06 (delta: a change mask, LSB first, then the
+//!   changed codes); centre u64 at 16. The view is set with
+//!   `{"type":"zoom","frequency":..,"binBandwidth":..}`; the server answers
+//!   with a gzipped JSON `config` whose binBandwidth it may have rounded
+//!   (asked 195.3, got 200), so the lines use the config's figure.
+//! - Each waterfall line: 160 columns over the view, the strongest bin under
+//!   each (interpolated when zoomed in past the FFT), smoothed 1-2-1, as his.
+
+use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use dial_view::uber_view::UberState;
+use embassy_futures::select::{Either, select};
+use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack, tcp::TcpSocket};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_time::{Duration, Instant, Timer};
+use embedded_io_async::{Read, Write};
+use heapless::String;
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
+
+use super::{Link, uber};
+use crate::{audio, shared};
+
+/// Receiver mode is on (the dial is its own UberSDR client).
+pub static LOCAL: AtomicBool = AtomicBool::new(false);
+/// The screen's input records while [`LOCAL`].
+pub static IN: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
+
+/// Big buffers, in PSRAM (main.rs places them).
+pub struct RecvMem {
+    pub rx: [u8; 4096],
+    pub tx: [u8; 512],
+    pub frame: [u8; 8320],
+    pub codes: [u8; 8192],
+    pub json: [u8; 2048],
+    pub inflate: DecompressorOxide,
+}
+
+// v2's demodulator modes, in the page's order (UberState::mode): default
+// passband and the widest filter. side: b'u' upper, b'l' lower, b'b' both.
+struct ModeDef {
+    lo: i32,
+    hi: i32,
+    side: u8,
+    max_w: i32,
+}
+const MODES: [ModeDef; 8] = [
+    ModeDef { lo: -2700, hi: -50, side: b'l', max_w: 5950 },  // LSB
+    ModeDef { lo: 50, hi: 2700, side: b'u', max_w: 5950 },    // USB
+    ModeDef { lo: -5000, hi: 5000, side: b'b', max_w: 12000 }, // AM
+    ModeDef { lo: -5000, hi: 5000, side: b'b', max_w: 12000 }, // SAM
+    ModeDef { lo: -5000, hi: 5000, side: b'b', max_w: 12000 }, // NFM
+    ModeDef { lo: -8000, hi: 8000, side: b'b', max_w: 16000 }, // FM
+    ModeDef { lo: -200, hi: 200, side: b'b', max_w: 1000 },    // CW-L
+    ModeDef { lo: -200, hi: 200, side: b'b', max_w: 1000 },    // CW-U
+];
+const BW_MIN: i32 = 100;
+/// Zoom ladder (Hz), widest first; index 0 = the receiver's whole span.
+const SPANS: [u32; 11] = [30_000_000, 10_000_000, 5_000_000, 2_000_000, 1_000_000, 500_000, 200_000, 100_000, 50_000, 20_000, 10_000];
+/// v2's TUNING_STEPS.
+const STEPS: [u32; 9] = [1, 10, 100, 500, 1000, 5000, 9000, 10000, 100000];
+/// v2's bands (controls/dial.js), with a first-visit frequency.
+const BANDS: [(u32, u32, u32); 11] = [
+    (1_810_000, 2_000_000, 1_840_000),
+    (3_500_000, 4_000_000, 3_700_000),
+    (5_250_000, 5_450_000, 5_357_000),
+    (7_000_000, 7_300_000, 7_150_000),
+    (10_100_000, 10_150_000, 10_136_000),
+    (14_000_000, 14_350_000, 14_200_000),
+    (18_068_000, 18_168_000, 18_130_000),
+    (21_000_000, 21_450_000, 21_250_000),
+    (24_890_000, 24_990_000, 24_950_000),
+    (28_000_000, 29_700_000, 28_500_000),
+    (50_000_000, 52_000_000, 50_150_000),
+];
+const MIN_HZ: u32 = 10_000;
+const MAX_HZ: u32 = 30_000_000;
+/// Squelch: at or below this it is off (v2).
+const SQL_FLOOR: i32 = -10;
+const SQL_MAX: i32 = 46;
+const COLS: usize = 160;
+
+/// The receiver as the dial runs it.
+struct Rx {
+    tune: u32,
+    center: u32,
+    zoom: usize,
+    follow: bool,
+    mode: u8,
+    /// Filter width per mode (0 = the mode's default).
+    bw: [i32; 8],
+    /// Fixed step, 0 = from the span.
+    step: u32,
+    volume: u8,
+    muted: bool,
+    locked: bool,
+    /// Squelch threshold (dB SNR), None = off; the last one used.
+    sql: Option<i32>,
+    sql_last: Option<i32>,
+    band_mem: [u32; 11],
+    /// Lines a second the screen wants.
+    rate: u8,
+    /// Something to save (and since when).
+    dirty_at: Option<Instant>,
+    /// The view changed: send a zoom.
+    view_sent: bool,
+    /// Which receiver: its callsign (/api/description `receiver.callsign`).
+    name: String<32>,
+}
+
+impl Rx {
+    fn span(&self) -> u32 {
+        SPANS[self.zoom]
+    }
+
+    fn width(&self) -> i32 {
+        let w = self.bw[self.mode as usize];
+        let m = &MODES[self.mode as usize];
+        if w > 0 { w } else { m.hi - m.lo }
+    }
+
+    fn edges(&self) -> (i32, i32) {
+        let m = &MODES[self.mode as usize];
+        let w = self.width();
+        match m.side {
+            b'u' => (m.lo, m.lo + w),
+            b'l' => (m.hi - w, m.hi),
+            _ => (-w / 2, w / 2),
+        }
+    }
+
+    /// The fixed step, or a 1/2/5 value near span / 100 (his tune_step).
+    fn tune_step(&self) -> u32 {
+        if self.step > 0 {
+            return self.step;
+        }
+        let raw = self.span() / 100;
+        let mut p = 1;
+        while p * 10 <= raw {
+            p *= 10;
+        }
+        if raw >= 5 * p {
+            5 * p
+        } else if raw >= 2 * p {
+            2 * p
+        } else {
+            p.max(10)
+        }
+    }
+
+    fn clamp_view(&mut self) {
+        let half = self.span() / 2;
+        self.center = self.center.clamp(MIN_HZ.max(half), MAX_HZ.saturating_sub(half).max(half));
+    }
+
+    /// Tuning, filter or zoom changed: place the view, remember the band.
+    fn changed(&mut self) {
+        self.tune = self.tune.clamp(MIN_HZ, MAX_HZ);
+        if !self.follow {
+            let lo = self.center as i64 - self.span() as i64 / 2;
+            if (self.tune as i64) < lo || self.tune as i64 >= lo + self.span() as i64 {
+                self.follow = true;
+            }
+        }
+        if self.follow {
+            self.center = self.tune;
+        }
+        self.clamp_view();
+        if let Some(b) = BANDS.iter().position(|b| (b.0..=b.1).contains(&self.tune)) {
+            self.band_mem[b] = self.tune;
+        }
+        self.view_sent = false;
+        self.touched();
+    }
+
+    fn touched(&mut self) {
+        self.dirty_at = Some(Instant::now());
+    }
+
+    fn set_sql(&mut self, db: i32) {
+        self.sql = if db <= SQL_FLOOR { None } else { Some(db.min(SQL_MAX)) };
+        if self.sql.is_some() {
+            self.sql_last = self.sql;
+        }
+        audio::set_squelch(self.sql);
+    }
+
+    /// v2's auto squelch: the SNR now plus 3 dB.
+    fn auto_sql(&mut self) {
+        if let Some(s) = audio::snr() {
+            self.set_sql(((s + 3.0) as i32).max(SQL_FLOOR + 1));
+        }
+    }
+
+    /// One input record from the screen (his lr_send).
+    fn input(&mut self, code: u8, v: i8) {
+        let v = v as i32;
+        match code {
+            1 if !self.locked && v != 0 => {
+                let step = self.tune_step() as i64;
+                let c = (self.tune as i64 + step / 2) / step * step + v as i64 * step;
+                self.tune = c.max(0) as u32;
+                self.changed();
+            }
+            2 => {
+                self.volume = (self.volume as i32 + v * 2).clamp(0, 100) as u8;
+                if self.muted && v > 0 {
+                    self.muted = false;
+                }
+                self.touched();
+            }
+            3 => self.set_zoom(self.zoom as i32 + v),
+            4 => self.set_sql(self.sql.unwrap_or(SQL_FLOOR) + v),
+            5 => {
+                let m = &MODES[self.mode as usize];
+                let step = if m.max_w > 6000 { 500 } else { 50 };
+                self.bw[self.mode as usize] = (self.width() + v * step).clamp(BW_MIN, m.max_w);
+                self.changed();
+            }
+            6 => {
+                let cur = self.tune_step();
+                let k = STEPS.iter().rposition(|s| *s <= cur).unwrap_or(0) as i32;
+                self.step = STEPS[(k + v).clamp(0, STEPS.len() as i32 - 1) as usize];
+                self.touched();
+            }
+            16 | 17 if !self.locked => {
+                let dir = if code == 16 { 1 } else { -1 };
+                self.mode = (self.mode as i32 + dir).rem_euclid(8) as u8;
+                self.changed();
+            }
+            18 | 22 => {
+                self.follow = true;
+                self.changed();
+            }
+            20 => {
+                self.muted = !self.muted;
+                self.touched();
+            }
+            80 => {
+                self.locked = !self.locked;
+                self.touched();
+            }
+            81 => {
+                if self.sql.is_some() {
+                    self.set_sql(-999);
+                } else if let Some(l) = self.sql_last {
+                    self.set_sql(l);
+                } else {
+                    self.auto_sql();
+                }
+            }
+            82 => self.auto_sql(),
+            83 => self.set_zoom(self.zoom as i32 + 1),
+            84 => self.set_zoom(self.zoom as i32 - 1),
+            85 => self.set_zoom(0),
+            96 => self.rate = (v as u8).clamp(1, 30),
+            97 => {
+                let c = self.center as i64 - v as i64 * self.span() as i64 / 360;
+                self.center = c.max(0) as u32;
+                self.follow = false;
+                self.clamp_view();
+                self.view_sent = false;
+            }
+            98 if !self.locked => {
+                let f = (self.center as i64 + v as i64 * self.span() as i64 / 256).max(0);
+                let step = self.tune_step() as i64;
+                self.tune = ((f + step / 2) / step * step) as u32;
+                self.changed();
+            }
+            99 => {
+                self.step = 0;
+                self.touched();
+            }
+            32..=39 if !self.locked => {
+                self.mode = code - 32;
+                self.changed();
+            }
+            48..=58 if !self.locked => {
+                let b = (code - 48) as usize;
+                self.tune = if self.band_mem[b] != 0 { self.band_mem[b] } else { BANDS[b].2 };
+                // The smallest span that shows the whole band.
+                let need = (BANDS[b].1 - BANDS[b].0) * 23 / 20;
+                self.zoom = SPANS.iter().rposition(|s| *s >= need).unwrap_or(0);
+                self.follow = true;
+                self.changed();
+            }
+            64..=72 => {
+                self.step = STEPS[(code - 64) as usize];
+                self.touched();
+            }
+            _ => {}
+        }
+    }
+
+    fn set_zoom(&mut self, z: i32) {
+        self.zoom = z.clamp(0, SPANS.len() as i32 - 1) as usize;
+        self.changed();
+    }
+
+    /// Publish to the screen (and so to the audio session).
+    fn publish(&self, live: bool) {
+        let (lo, hi) = self.edges();
+        let snr = audio::snr();
+        let sql = self.sql;
+        uber::set(|s: &mut UberState| {
+            s.connected = true;
+            s.valid = true;
+            s.usb = false;
+            s.wifi = true;
+            let name = if self.name.is_empty() { NAME } else { self.name.as_str() };
+            if s.name.as_str() != name {
+                s.name.clear();
+                let _ = s.name.push_str(name);
+            }
+            s.freq = self.tune;
+            s.mode = self.mode;
+            s.snr = snr;
+            s.dbfs = audio::dbfs();
+            s.audio_up = audio::live() && live;
+            s.sql_on = sql.is_some();
+            s.sql_db = sql.map(|d| d as f32);
+            s.sql_open = match (sql, snr) {
+                (Some(t), Some(v)) => v >= t as f32,
+                (Some(_), None) => false,
+                _ => true,
+            };
+            s.muted = self.muted;
+            s.locked = self.locked;
+            s.volume = self.volume;
+            s.bw_lo = lo;
+            s.bw_hi = hi;
+            s.step = self.tune_step();
+            s.min_hz = MIN_HZ;
+            s.max_hz = MAX_HZ;
+        });
+        super::update_uber(|s| {
+            s.link = Link::Up;
+            s.set_freq(self.tune);
+            s.volume = self.volume;
+        });
+    }
+
+    /// Save the tuning a few seconds after the last change.
+    fn maybe_save(&mut self) {
+        if let Some(at) = self.dirty_at
+            && at.elapsed() > Duration::from_secs(5)
+        {
+            self.dirty_at = None;
+            let mut st = shared::settings();
+            if (st.rx_hz, st.rx_mode, st.rx_zoom, st.rx_vol) != (self.tune, self.mode, self.zoom as u8, self.volume) {
+                (st.rx_hz, st.rx_mode, st.rx_zoom, st.rx_vol) = (self.tune, self.mode, self.zoom as u8, self.volume);
+                shared::save_soon(st, false);
+            }
+        }
+    }
+}
+
+/// Shown until the receiver's own name is known.
+const NAME: &str = "UberSDR";
+
+/// The spectrum as the server last sent it.
+struct Spec {
+    bins: usize,
+    ref_db: f32,
+    step_db: f32,
+    /// Centre and bin width of the codes (from the config; the centre per frame).
+    center: u64,
+    bin_bw: f32,
+    /// New data since the last line.
+    fresh: bool,
+    have: bool,
+}
+
+#[derive(Debug)]
+enum End {
+    Off,
+    Refused,
+    Closed,
+    Silent,
+    #[allow(dead_code)]
+    Tcp(embassy_net::tcp::Error),
+}
+
+impl From<embassy_net::tcp::Error> for End {
+    fn from(e: embassy_net::tcp::Error) -> Self {
+        End::Tcp(e)
+    }
+}
+
+impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
+    fn from(e: embedded_io_async::ReadExactError<embassy_net::tcp::Error>) -> Self {
+        match e {
+            embedded_io_async::ReadExactError::UnexpectedEof => End::Closed,
+            embedded_io_async::ReadExactError::Other(e) => End::Tcp(e),
+        }
+    }
+}
+
+pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
+    let st = shared::settings();
+    let mut rx = Rx {
+        tune: st.rx_hz.clamp(MIN_HZ, MAX_HZ),
+        center: st.rx_hz,
+        zoom: (st.rx_zoom as usize).min(SPANS.len() - 1),
+        follow: true,
+        mode: st.rx_mode.min(7),
+        bw: [0; 8],
+        step: 0,
+        volume: st.rx_vol.min(100),
+        muted: false,
+        locked: false,
+        sql: None,
+        sql_last: None,
+        band_mem: [0; 11],
+        rate: 5,
+        dirty_at: None,
+        view_sent: false,
+        name: String::new(),
+    };
+    drop(st);
+    let ip = Ipv4Address::new(audio::SERVER.0[0], audio::SERVER.0[1], audio::SERVER.0[2], audio::SERVER.0[3]);
+    let mut pause = 1u64;
+    loop {
+        // Off: forward nothing, wait for Receiver mode.
+        while !LOCAL.load(Ordering::Relaxed) {
+            while IN.try_receive().is_ok() {}
+            Timer::after(Duration::from_millis(200)).await;
+        }
+        log::info!("receiver: on, {} Hz", rx.tune);
+        rx.changed();
+        rx.dirty_at = None;
+        rx.publish(false);
+        stack.wait_config_up().await;
+        let r = session(stack, ip, &mut rx, mem).await;
+        if !LOCAL.load(Ordering::Relaxed) {
+            log::info!("receiver: off");
+            uber::set(|s| {
+                s.connected = false;
+                s.valid = false;
+                s.wifi = false;
+                s.name.clear();
+            });
+            pause = 1;
+            continue;
+        }
+        log::warn!("receiver: spectrum ended: {r:?}");
+        // Keep answering the knob (and the audio keeps playing) meanwhile.
+        let until = Instant::now() + Duration::from_secs(pause);
+        while Instant::now() < until && LOCAL.load(Ordering::Relaxed) {
+            if let Either::First((c, v)) = select(IN.receive(), Timer::after(Duration::from_millis(100))).await {
+                rx.input(c, v);
+            }
+            rx.publish(false);
+            rx.maybe_save();
+        }
+        pause = (pause * 2).min(30);
+    }
+}
+
+async fn session(stack: Stack<'static>, ip: Ipv4Address, rx: &mut Rx, mem: &mut RecvMem) -> Result<(), End> {
+    let RecvMem { rx: rbuf, tx: tbuf, frame, codes, json, inflate } = mem;
+    if rx.name.is_empty()
+        && let Some(n) = describe(stack, ip, rbuf, tbuf, codes).await
+    {
+        log::info!("receiver: {n}");
+        rx.name = n;
+        rx.publish(false);
+    }
+    let sid = audio::new_session_id();
+    if !audio::register_id(stack, ip, &sid, rbuf, tbuf).await {
+        return Err(End::Refused);
+    }
+    let mut sock = TcpSocket::new(stack, &mut rbuf[..], &mut tbuf[..]);
+    sock.set_timeout(Some(Duration::from_secs(10)));
+    sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), audio::SERVER.1)).await.map_err(|_| End::Closed)?;
+    let mut req: String<320> = String::new();
+    let _ = write!(
+        req,
+        "GET /ws/user-spectrum?user_session_id={sid}&mode=binary8&version=2 HTTP/1.1\r\n\
+         Host: {ip}:{}\r\nUser-Agent: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLXNwZWN0cg==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        audio::SERVER.1,
+        audio::UA
+    );
+    sock.write_all(req.as_bytes()).await?;
+    let mut head: heapless::Vec<u8, 512> = heapless::Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        sock.read_exact(&mut b).await?;
+        if head.push(b[0]).is_err() {
+            return Err(End::Refused);
+        }
+    }
+    if !head.starts_with(b"HTTP/1.1 101") {
+        log::warn!("receiver: upgrade refused: {:?}", core::str::from_utf8(&head).unwrap_or("?"));
+        return Err(End::Refused);
+    }
+    log::info!("receiver: spectrum socket open");
+
+    let mut spec = Spec { bins: 0, ref_db: 0.0, step_db: 0.0, center: 15_000_000, bin_bw: 30_000_000.0 / 1024.0, fresh: false, have: false };
+    let mut bin_count = 1024usize;
+    rx.view_sent = false;
+    let mut sent_rate = 0u8;
+    let mut last_cmd = Instant::from_ticks(0);
+    let mut last_ping = Instant::now();
+    let mut last_frame = Instant::now();
+    let mut last_line = Instant::from_ticks(0);
+    let mut last_pub = Instant::from_ticks(0);
+    let (mut frames, mut stat_at) = (0u32, Instant::now());
+    let res = loop {
+        if !LOCAL.load(Ordering::Relaxed) {
+            let _ = ws_send(&mut sock, 0x8, &[]).await;
+            break Err(End::Off);
+        }
+        // Inputs first: the knob must feel immediate.
+        while let Ok((c, v)) = IN.try_receive() {
+            rx.input(c, v);
+            last_pub = Instant::from_ticks(0);
+        }
+        // The view and the rate.
+        if !rx.view_sent && last_cmd.elapsed() >= Duration::from_millis(120) {
+            let bw = rx.span() as f32 / bin_count as f32;
+            let mut m: String<96> = String::new();
+            let _ = write!(m, "{{\"type\":\"zoom\",\"frequency\":{},\"binBandwidth\":{:.4}}}", rx.center, bw);
+            ws_send(&mut sock, 0x1, m.as_bytes()).await?;
+            rx.view_sent = true;
+            last_cmd = Instant::now();
+        }
+        let want_rate = uber::WF_RATE.load(Ordering::Relaxed).max(rx.rate.min(10));
+        if want_rate != sent_rate && last_cmd.elapsed() >= Duration::from_millis(120) {
+            // The server sends ~10 frames a second; its divisor thins them.
+            let div = (10 / want_rate.max(1)).clamp(1, 8);
+            let mut m: String<48> = String::new();
+            let _ = write!(m, "{{\"type\":\"set_rate\",\"divisor\":{div}}}");
+            ws_send(&mut sock, 0x1, m.as_bytes()).await?;
+            sent_rate = want_rate;
+            last_cmd = Instant::now();
+        }
+        if last_ping.elapsed() >= Duration::from_secs(20) {
+            ws_send(&mut sock, 0x1, b"{\"type\":\"ping\"}").await?;
+            last_ping = Instant::now();
+        }
+
+        // A frame, or 30 ms passing.
+        let mut first = [0u8; 1];
+        if let Either::First(r) = select(sock.read(&mut first), Timer::after(Duration::from_millis(30))).await {
+            if r? == 0 {
+                break Err(End::Closed);
+            }
+            let mut h = [0u8; 1];
+            sock.read_exact(&mut h).await?;
+            let opcode = first[0] & 0x0f;
+            let mut len = (h[0] & 0x7f) as usize;
+            if len == 126 {
+                let mut l = [0u8; 2];
+                sock.read_exact(&mut l).await?;
+                len = u16::from_be_bytes(l) as usize;
+            } else if len == 127 {
+                let mut l = [0u8; 8];
+                sock.read_exact(&mut l).await?;
+                len = u64::from_be_bytes(l) as usize;
+            }
+            let keep = len.min(frame.len());
+            sock.read_exact(&mut frame[..keep]).await?;
+            let mut left = len - keep;
+            while left > 0 {
+                let mut skip = [0u8; 64];
+                let n = left.min(skip.len());
+                sock.read_exact(&mut skip[..n]).await?;
+                left -= n;
+            }
+            let m = &frame[..keep];
+            match opcode {
+                0x2 if keep == len && m.starts_with(b"SPEC") => {
+                    if on_spec(m, codes, &mut spec) {
+                        frames += 1;
+                        last_frame = Instant::now();
+                    }
+                }
+                0x2 if m.starts_with(&[0x1f, 0x8b]) => {
+                    if let Some(n) = gunzip(m, json, inflate) {
+                        on_json(&json[..n], &mut spec, &mut bin_count, rx);
+                    }
+                }
+                0x1 => on_json(m, &mut spec, &mut bin_count, rx),
+                0x8 => {
+                    log::warn!("receiver: close frame: {:?}", core::str::from_utf8(&m[2.min(keep)..]).unwrap_or("?"));
+                    break Err(End::Closed);
+                }
+                0x9 => ws_send(&mut sock, 0xA, &m[..keep.min(125)]).await?,
+                _ => {}
+            }
+        }
+
+        // A line, at the rate the screen wants.
+        let gap = Duration::from_millis(1000 / want_rate.max(1) as u64);
+        if spec.fresh && spec.have && last_line.elapsed() + Duration::from_millis(15) >= gap {
+            spec.fresh = false;
+            last_line = Instant::now();
+            let _ = uber::LINES.try_send(line(rx, &spec, codes));
+            super::CHANGED.signal(());
+        }
+        if last_pub.elapsed() >= Duration::from_millis(100) {
+            rx.publish(true);
+            last_pub = Instant::now();
+        }
+        rx.maybe_save();
+        if last_frame.elapsed() > Duration::from_secs(10) {
+            break Err(End::Silent);
+        }
+        if stat_at.elapsed() >= Duration::from_secs(10) {
+            log::info!("receiver: {frames} spectrum frames in 10 s, {} bins", spec.bins);
+            frames = 0;
+            stat_at = Instant::now();
+        }
+    };
+    sock.abort();
+    res
+}
+
+/// The receiver's callsign from `/api/description` (HTTP/1.0: no chunks).
+async fn describe(stack: Stack<'static>, ip: Ipv4Address, rbuf: &mut [u8], tbuf: &mut [u8], body: &mut [u8]) -> Option<String<32>> {
+    let mut sock = TcpSocket::new(stack, rbuf, tbuf);
+    sock.set_timeout(Some(Duration::from_secs(10)));
+    sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), audio::SERVER.1)).await.ok()?;
+    let mut req: String<160> = String::new();
+    let _ = write!(req, "GET /api/description HTTP/1.0\r\nHost: {ip}:{}\r\nUser-Agent: {}\r\n\r\n", audio::SERVER.1, audio::UA);
+    sock.write_all(req.as_bytes()).await.ok()?;
+    let mut n = 0;
+    while n < body.len() {
+        match sock.read(&mut body[n..]).await {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    sock.close();
+    let b = &body[..n];
+    let at = b.windows(11).position(|w| w == b"\"receiver\":")?;
+    let k = b"\"callsign\":\"";
+    let from = at + b[at..].windows(k.len()).position(|w| w == k)? + k.len();
+    let len = b[from..].iter().position(|c| *c == b'"')?;
+    let text = core::str::from_utf8(&b[from..from + len]).ok()?;
+    let mut out: String<32> = String::new();
+    for c in text.chars().filter(|c| c.is_ascii()) {
+        if out.push(c).is_err() {
+            break;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// One SPEC frame into `codes`. False if it wasn't one we can use.
+fn on_spec(m: &[u8], codes: &mut [u8], s: &mut Spec) -> bool {
+    if m.len() < 24 || m[4] != 2 {
+        return false;
+    }
+    let flags = m[5];
+    let center = u64::from_le_bytes(m[16..24].try_into().unwrap_or([0; 8]));
+    let body = &m[24..];
+    match flags {
+        0x05 => {
+            if body.len() < 3 || body[2] == 0 {
+                return false;
+            }
+            let n = (body.len() - 3).min(codes.len());
+            codes[..n].copy_from_slice(&body[3..3 + n]);
+            s.bins = n;
+            s.ref_db = i16::from_le_bytes([body[0], body[1]]) as f32 / 100.0;
+            s.step_db = body[2] as f32 / 100.0;
+            s.have = true;
+        }
+        0x06 => {
+            if !s.have || s.bins == 0 {
+                return false;
+            }
+            let ml = s.bins.div_ceil(8);
+            if body.len() < ml {
+                return false;
+            }
+            let set: usize = body[..ml].iter().map(|b| b.count_ones() as usize).sum();
+            if body.len() != ml + set {
+                return false;
+            }
+            let mut v = ml;
+            for (i, &mb) in body[..ml].iter().enumerate() {
+                let mut b = mb;
+                while b != 0 {
+                    let idx = i * 8 + b.trailing_zeros() as usize;
+                    if idx < s.bins {
+                        codes[idx] = body[v];
+                    }
+                    v += 1;
+                    b &= b - 1;
+                }
+            }
+        }
+        _ => return false,
+    }
+    s.center = center;
+    s.fresh = true;
+    true
+}
+
+/// A number after `"key":` in a small JSON text.
+fn num(j: &[u8], key: &str) -> Option<f32> {
+    let k = key.as_bytes();
+    let at = j.windows(k.len() + 3).position(|w| w[0] == b'"' && &w[1..=k.len()] == k && w[k.len() + 1] == b'"' && w[k.len() + 2] == b':')?;
+    let rest = &j[at + k.len() + 3..];
+    let end = rest.iter().position(|c| !(c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'e' | b'E' | b'+'))).unwrap_or(rest.len());
+    core::str::from_utf8(&rest[..end]).ok()?.parse().ok()
+}
+
+fn on_json(j: &[u8], s: &mut Spec, bin_count: &mut usize, rx: &mut Rx) {
+    if j.windows(8).any(|w| w == b"\"config\"") || j.windows(8).any(|w| w == b"\"status\"") {
+        if let Some(n) = num(j, "binCount") {
+            *bin_count = (n as usize).clamp(16, 8192);
+        }
+        if let Some(bw) = num(j, "binBandwidth")
+            && bw > 0.0
+        {
+            s.bin_bw = bw;
+        }
+    } else if j.windows(7).any(|w| w == b"\"error\"") {
+        log::warn!("receiver: {:?}", core::str::from_utf8(&j[..j.len().min(160)]).unwrap_or("?"));
+        // An expired session: start a fresh one.
+        rx.view_sent = false;
+    }
+}
+
+/// A gzip member (one JSON message) into `out`; its length.
+fn gunzip(p: &[u8], out: &mut [u8], inf: &mut DecompressorOxide) -> Option<usize> {
+    if p.len() < 18 || p[2] != 8 {
+        return None;
+    }
+    let flg = p[3];
+    let mut off = 10;
+    if flg & 0x04 != 0 {
+        off += 2 + u16::from_le_bytes([p[off], p[off + 1]]) as usize;
+    }
+    for bit in [0x08, 0x10] {
+        if flg & bit != 0 {
+            while off < p.len() && p[off] != 0 {
+                off += 1;
+            }
+            off += 1;
+        }
+    }
+    if flg & 0x02 != 0 {
+        off += 2;
+    }
+    if off + 8 > p.len() {
+        return None;
+    }
+    inf.init();
+    let (st, _, n) = decompress(inf, &p[off..p.len() - 8], out, 0, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    (st == miniz_oxide::inflate::TINFLStatus::Done).then_some(n)
+}
+
+/// One waterfall line over the receiver's view, as the page sends them
+/// (dB = byte / 2 - 160).
+fn line(rx: &Rx, s: &Spec, codes: &[u8]) -> uber::Line {
+    let span = rx.span() as f32;
+    let bins = s.bins as i32;
+    let frame_lo = s.center as f32 - s.bins as f32 * s.bin_bw / 2.0;
+    let view_lo = rx.center as f32 - span / 2.0;
+    let per = span / COLS as f32;
+    let bpc = per / s.bin_bw;
+    let mut raw = [-200f32; COLS];
+    for (x, r) in raw.iter_mut().enumerate() {
+        let b0 = (view_lo + x as f32 * per - frame_lo) / s.bin_bw;
+        if bpc < 1.0 {
+            let c = b0 + bpc / 2.0 - 0.5;
+            let i0 = libm::floorf(c) as i32;
+            if i0 < 0 || i0 + 1 >= bins {
+                continue;
+            }
+            let t = c - i0 as f32;
+            let v = codes[i0 as usize] as f32 * (1.0 - t) + codes[i0 as usize + 1] as f32 * t;
+            *r = s.ref_db + v * s.step_db;
+        } else {
+            let mut i0 = libm::floorf(b0) as i32;
+            let mut i1 = libm::ceilf(b0 + bpc) as i32;
+            if i1 <= i0 {
+                i1 = i0 + 1;
+            }
+            if i1 <= 0 || i0 >= bins {
+                continue;
+            }
+            i0 = i0.max(0);
+            i1 = i1.min(bins);
+            let m = codes[i0 as usize..i1 as usize].iter().copied().max().unwrap_or(0);
+            *r = s.ref_db + m as f32 * s.step_db;
+        }
+    }
+    let mut pts = [0u8; COLS];
+    for x in 0..COLS {
+        let c = raw[x];
+        if c <= -200.0 {
+            continue;
+        }
+        let l = if x > 0 && raw[x - 1] > -200.0 { raw[x - 1] } else { c };
+        let r = if x + 1 < COLS && raw[x + 1] > -200.0 { raw[x + 1] } else { c };
+        let db = (l + 2.0 * c + r) * 0.25;
+        pts[x] = ((db + 160.0) * 2.0).clamp(1.0, 255.0) as u8;
+    }
+    uber::Line { pts, center: rx.center, span: rx.span() }
+}
+
+/// Send one masked frame.
+async fn ws_send(sock: &mut TcpSocket<'_>, opcode: u8, data: &[u8]) -> Result<(), End> {
+    let mask = (Instant::now().as_ticks() as u32).wrapping_mul(2_654_435_761).to_le_bytes();
+    let mut out: heapless::Vec<u8, 140> = heapless::Vec::new();
+    let n = data.len().min(125);
+    let _ = out.push(0x80 | opcode);
+    let _ = out.push(0x80 | n as u8);
+    let _ = out.extend_from_slice(&mask);
+    for (i, b) in data[..n].iter().enumerate() {
+        let _ = out.push(b ^ mask[i % 4]);
+    }
+    sock.write_all(&out).await?;
+    Ok(())
+}

@@ -331,6 +331,7 @@ fn main() {
             ("u3-vol.png", "VOL page", st.clone(), ui(Page::Vol, 15.0)),
             ("u4-digit.png", "Digit tuning: 1 kHz digit lit", st.clone(), UberUi { digit: Some(3), ..ui(Page::Tune, 9.0) }),
         ];
+        shots.push(("u6-receiver.png", "Receiver mode (dial on Wi-Fi)", { let mut s = st.clone(); s.wifi = true; s.usb = false; s.name = "UberSDR (Wi-Fi)".try_into().unwrap(); s }, ui(Page::Tune, 12.0)));
         st.connected = false;
         st.valid = false;
         shots.push(("u5-waiting.png", "Waiting for the page (USB)", st.clone(), ui(Page::Tune, -5.0)));
@@ -442,8 +443,10 @@ fn main() {
             ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart"], None))),
             ("m6-start.png", "Start-up: choose the mode", Box::new(|f: &mut Canvas| m::chooser(f, "VU2CPL Knob Dial", &[
                 Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
-                Choice { icon: "\u{f293}", title: "UBERSDR", sub: "web page", colour: ACCENT2 },
-            ], 1))),
+                Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "web page", colour: ACCENT2 },
+                Choice { icon: "\u{f028}", title: "RECEIVER", sub: "Wi-Fi", colour: ACCENT2 },
+            ], 2))),
+            ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| m::list(f, "R E C E I V E R", ACCENT2, &rows, 0))),
         ];
         let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, draw)) in shots.iter().enumerate() {

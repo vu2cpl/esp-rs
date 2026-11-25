@@ -21,7 +21,7 @@
 //!   stream's rate. A ~300 ms buffer rides over Wi-Fi gaps.
 
 use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 use embassy_futures::select::{Either, select};
 use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack, tcp::TcpSocket};
@@ -43,7 +43,7 @@ pub const SERVER: ([u8; 4], u16) = ([0, 0, 0, 0], 8080);
 
 /// Sent with /connection and the WebSocket: the server refuses a session
 /// whose /connection carried no User-Agent ("Invalid session", websocket.go).
-const UA: &str = "VU2CPL-Knob-Dial/0.1";
+pub const UA: &str = "VU2CPL-Knob-Dial/0.1";
 
 /// A server text message that is worth a log line.
 const ERR: &[u8] = b"\"type\":\"error\"";
@@ -72,6 +72,39 @@ static RD: AtomicUsize = AtomicUsize::new(0);
 static RATE: AtomicU32 = AtomicU32::new(12_000);
 /// A session is streaming.
 static LIVE: AtomicBool = AtomicBool::new(false);
+/// SNR and baseband power (dB, f32 bits; NaN = none) from the v3 header.
+static SNR: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+static DBFS: AtomicU32 = AtomicU32::new(0x7fc0_0000);
+/// Squelch threshold (dB SNR; -999 = off) and whether the session has it.
+static SQUELCH: AtomicI32 = AtomicI32::new(-999);
+static SQUELCH_SENT: AtomicBool = AtomicBool::new(false);
+
+fn opt(a: &AtomicU32) -> Option<f32> {
+    let v = f32::from_bits(a.load(Ordering::Relaxed));
+    (!v.is_nan()).then_some(v)
+}
+
+/// The stream's SNR now (Receiver mode shows it and auto squelch uses it).
+pub fn snr() -> Option<f32> {
+    if LIVE.load(Ordering::Relaxed) { opt(&SNR) } else { None }
+}
+
+pub fn dbfs() -> Option<f32> {
+    if LIVE.load(Ordering::Relaxed) { opt(&DBFS) } else { None }
+}
+
+/// A session is streaming.
+pub fn live() -> bool {
+    LIVE.load(Ordering::Relaxed)
+}
+
+/// The server's audio gate (Receiver mode's squelch): None = open.
+pub fn set_squelch(db: Option<i32>) {
+    let v = db.unwrap_or(-999);
+    if SQUELCH.swap(v, Ordering::Relaxed) != v {
+        SQUELCH_SENT.store(false, Ordering::Relaxed);
+    }
+}
 
 fn level() -> usize {
     WR.load(Ordering::Acquire).wrapping_sub(RD.load(Ordering::Acquire))
@@ -323,7 +356,7 @@ fn wanted() -> Option<Tune> {
     Some((s.freq, mode, s.bw_lo, s.bw_hi))
 }
 
-fn new_session_id() -> String<36> {
+pub fn new_session_id() -> String<36> {
     let rng = esp_hal::rng::Rng::new();
     let mut b = [0u8; 16];
     for c in b.chunks_mut(4) {
@@ -377,6 +410,11 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
             }
         }
     }
+}
+
+/// `POST /connection` for another socket of the same session (the spectrum).
+pub async fn register_id(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u8], tx: &mut [u8]) -> bool {
+    register(stack, ip, sid, rx, tx).await.is_ok()
 }
 
 /// `POST /connection`: registers the session id; the server says if we may listen.
@@ -443,7 +481,11 @@ async fn session(
     }
     log::info!("audio: streaming {} Hz {}", tuned.0, tuned.1);
     flush();
+    SNR.store(f32::NAN.to_bits(), Ordering::Relaxed);
+    DBFS.store(f32::NAN.to_bits(), Ordering::Relaxed);
     LIVE.store(true, Ordering::Relaxed);
+    // A new session starts ungated.
+    SQUELCH_SENT.store(SQUELCH.load(Ordering::Relaxed) == -999, Ordering::Relaxed);
 
     let started = Instant::now();
     let mut last_audio = Instant::now();
@@ -524,11 +566,18 @@ async fn session(
             tuned = want;
             last_tune = Instant::now();
         }
+        if !SQUELCH_SENT.swap(true, Ordering::Relaxed) {
+            let mut m: String<64> = String::new();
+            let _ = write!(m, "{{\"type\":\"set_audio_gate\",\"min_snr\":{}}}", SQUELCH.load(Ordering::Relaxed));
+            send(sock, 0x1, m.as_bytes()).await?;
+        }
         if last_ping.elapsed() >= Duration::from_secs(20) {
             send(sock, 0x1, b"{\"type\":\"ping\"}").await?;
             last_ping = Instant::now();
         }
-        if last_audio.elapsed() >= Duration::from_secs(3) {
+        // A closed squelch gate may stop the frames: allow a long quiet then.
+        let quiet = if SQUELCH.load(Ordering::Relaxed) == -999 { 3 } else { 60 };
+        if last_audio.elapsed() >= Duration::from_secs(quiet) {
             return Err(End::Silent);
         }
         if stat_at.elapsed() >= Duration::from_secs(10) {
@@ -557,6 +606,13 @@ fn on_audio(dec: &mut ruzstd::decoding::FrameDecoder, z: &[u8], pcm: &mut [u8]) 
             let hl = if p[2] >= 2 { 37 } else { 29 };
             if p.len() < hl {
                 return false;
+            }
+            if hl == 37 {
+                let f = |a: usize| f32::from_le_bytes([p[a], p[a + 1], p[a + 2], p[a + 3]]);
+                let (pw, nz) = (f(25), f(29));
+                let snr = if pw > -900.0 && nz > -900.0 { pw - nz } else { f32::NAN };
+                SNR.store(snr.to_bits(), Ordering::Relaxed);
+                DBFS.store(if pw > -900.0 { pw } else { f32::NAN }.to_bits(), Ordering::Relaxed);
             }
             let rate = u32::from_le_bytes([p[20], p[21], p[22], p[23]]);
             if rate != 0 {

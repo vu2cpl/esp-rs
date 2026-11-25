@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page (2026-11-25)
 
 ---
 
@@ -395,6 +395,33 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   - Taps are logged (`tap x,y: ...`, `menu: tap ...`), swipes too
     (`Event::Swipe`, from `hw::i2c_task`; a moving finger is never a long
     press).
+- **Receiver mode (2026-11-25, flashed, Manoj: "works"):** third start-up
+  choice RECEIVER (RADIO / CONTROLLER / RECEIVER, `start_mode` 0/1/2). The
+  dial is its own UberSDR client over Wi-Fi, no Chrome page, no BLE:
+  `src/radio/receiver.rs`, after madpsy's `sdr.cpp` + `local_radio.cpp`.
+  - The UberSDR screen's input codes go to `receiver::IN` while
+    `receiver::LOCAL` (`uber::input` routes; page frames ignored). It keeps
+    tune / mode / filter / zoom / step / volume / squelch / lock / band
+    memory and publishes `UberState` (new `wifi` flag: Wi-Fi icon), so the
+    screen and `audio.rs` follow as with the page.
+  - Spectrum: own session, `POST /connection`, then
+    `/ws/user-spectrum?...&mode=binary8&version=2`; `zoom` / `set_rate` /
+    `ping` messages; gzip JSON config inflated with miniz_oxide (gzip header
+    skipped by hand); SPEC full (0x05) and delta (0x06) frames -> 160-column
+    lines (max of bins, interpolated, 1-2-1 smoothed) onto `uber::LINES`.
+    The server rounds binBandwidth (195.3 -> 200): use its config.
+  - Top line shows the receiver's callsign (`receiver.callsign` from
+    `/api/description`, HTTP/1.0 so no chunks), Manoj's ask.
+  - Squelch = the server's audio gate (`set_audio_gate`, -999 off); SNR
+    and dBFS from the pcm-zstd v3 header (power f32 at 25, noise at 29).
+  - Tuning saved (`rx_hz/rx_mode/rx_zoom/rx_vol`) 5 s after the last change.
+  - `RecvMem` (~31 KB) in PSRAM after HA's buffer; StackResources 16;
+    core 0 `.stack` now 29.0 KB (was 32.4).
+  - Gotcha: a Sec-WebSocket-Key must decode to 16 bytes, else UberSDR
+    answers 400.
+  - Switching Controller <-> Receiver: menu Restart, pick at start-up
+    (`radio::LAST_UBER` decides which the "UberSDR" row returns to).
+  - A few audio underruns seen right after start; watch for crackles.
 - **madpsy's dial, audio (2026-11-25):** his firmware plays audio only in
   **Receiver** mode (chosen at start-up), not in Controller mode.
 - **Switch colour (2026-11-25, flashed):** HA switches (Shack and Home
@@ -552,12 +579,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    DMA send; rolling digits.
 5. Audio: UberSDR audio done (2026-11-25). Still open: the UberSDR server
    address on the settings page (fixed <ubersdr-host>:8080 in
-   `src/audio.rs`); Flex / TCI audio if Manoj wants it.
+   `src/audio.rs`, also used by Receiver mode); Flex / TCI audio if Manoj
+   wants it; occasional underruns in Receiver mode to look at.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
 7. UberSDR screen: rebuilt and working over USB (2026-11-25). His menu
    and the options Manoj listed are done (2026-11-25). Still to do: drag
-   pan and squelch drag (touch-move events), band/mode pickers; deep sleep
+   pan and squelch drag (touch-move events), band/mode pickers (Receiver
+   mode handles the codes already); Controller <-> Receiver switch in the
+   menu without a restart; Receiver's choice of server (madpsy's instance list); deep sleep
    not yet tried on the board (opt-in, default Never); Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA

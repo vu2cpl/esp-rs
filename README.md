@@ -112,11 +112,26 @@ start-up or in the menu: then its screen stays up, waiting for the page. The
 protocol is madpsy's (see Credits). While Chrome has the USB port open,
 nothing else can read the log or flash the dial.
 
+## Receiver mode (UberSDR without a page)
+
+Chosen at start-up, the dial is its own UberSDR client over Wi-Fi, as
+madpsy's dial is in its Receiver mode: no computer or Chrome page needed.
+It opens a session with the UberSDR server (<ubersdr-host>:8080, fixed for
+now), streams the spectrum (`/ws/user-spectrum`) for the waterfall and the
+audio for the speaker, and handles the knob and the screen itself: tuning
+with auto or fixed step, mode, filter width, zoom, volume, mute, squelch
+(the server's audio gate, auto squelch too), lock and bands. The top line
+shows a Wi-Fi icon and the receiver's callsign (e.g. VU2CPL). The tuning
+is remembered across restarts.
+
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
-- **Start-up:** "How shall we start?" with **RADIO** (Flex) or **UBERSDR**.
-  Turn the knob to choose, tap to start; untouched, the last choice starts
-  after 10 s. After deep sleep the dial goes straight back to it.
+- **Start-up:** "How shall we start?" with **RADIO** (Flex),
+  **CONTROLLER** (UberSDR, driven by its web page over USB or Bluetooth) or
+  **RECEIVER** (UberSDR on the dial alone, over Wi-Fi). Turn the knob to
+  choose, tap to start; untouched, the last choice starts after 10 s. After
+  deep sleep the dial goes straight back to it. To change between
+  Controller and Receiver, use Restart in the menu.
 - **Menu:** the cog at the bottom right of the UberSDR screen, or the
   bottom status line (with its cog) on the Flex and HA pages. Swipe or turn
   the knob to scroll; tap a row for its choices (the knob steps through
@@ -215,6 +230,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/radio/uber.rs` | UberSDR web page over USB (framed records beside the log) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
+| `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
@@ -239,7 +255,10 @@ The board pin map, ST77916 init table and haptic settings come from
 from the UberSDR v2 page (ka9q_ubersdr), decoded with
 [ruzstd](https://github.com/KillingSpark/zstd-rs). The UberSDR screen copies his dial's layout,
 colours and drawing, and the menu, its options and the start-up choice
-follow his `menu.cpp` and `screen_mode_select.cpp`. Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
+follow his `menu.cpp` and `screen_mode_select.cpp`. Receiver mode follows his
+`sdr.cpp` and `local_radio.cpp` (spectrum session, modes, filters, zoom
+steps, bands, squelch); its config messages are inflated with
+[miniz_oxide](https://github.com/Frommi/miniz_oxide). Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,
 Julieta Ulanovsky) with FontAwesome symbols (SIL OFL 1.1), as LVGL ships
 them. Pin checks against the schematic come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API

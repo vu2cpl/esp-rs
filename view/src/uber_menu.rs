@@ -177,9 +177,10 @@ pub struct Choice<'a> {
     pub colour: u32,
 }
 
-/// Where the chooser's buttons sit (centre x), 100 px apart per 110.
+/// Where the chooser's buttons sit (centre x): 120 px apart for two, 110
+/// for three.
 pub fn chooser_x(n: usize, i: usize) -> i32 {
-    180 + (2 * i as i32 - (n as i32 - 1)) * 60
+    180 + (2 * i as i32 - (n as i32 - 1)) * if n >= 3 { 55 } else { 60 }
 }
 pub const CHOOSER_Y: i32 = 186;
 
@@ -190,7 +191,12 @@ pub fn chooser<S: Surface + ?Sized>(fb: &mut S, name: &str, choices: &[Choice], 
     centre(fb, &M14, "How shall we start?", 180, 86, DIM);
     for (i, c) in choices.iter().enumerate() {
         let on = i == sel;
-        let size = if on { 106 } else { 92 };
+        let size = match (choices.len() >= 3, on) {
+            (false, true) => 106,
+            (false, false) => 92,
+            (true, true) => 104,
+            (true, false) => 88,
+        };
         let cx = chooser_x(choices.len(), i);
         rbox(fb, cx - size / 2, CHOOSER_Y - size / 2, size, size, size / 2, c.colour, if on { 77 } else { 25 }, Some(if on { c.colour } else { EDGE }), if on { 4 } else { 2 });
         let h = M40.line_height + 3 + 2 * M12.line_height + 3;

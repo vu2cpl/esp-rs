@@ -304,7 +304,7 @@ impl Ui {
         panel.brightness(lit);
         if hw::woke_from_sleep() {
             // The knob woke the dial: straight back to what it was on.
-            radio::set_uber(shared::settings().start_mode == 1);
+            radio::start(shared::settings().start_mode);
         } else {
             self.chooser(&mut panel, &mut fb).await;
         }

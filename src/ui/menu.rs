@@ -194,6 +194,13 @@ impl Prefs {
 }
 
 const TITLE: &str = "C O N T R O L L E R";
+const TITLE_RX: &str = "R E C E I V E R";
+/// The start-up choices (madpsy's screen_mode_select, plus the Flex).
+pub(crate) const CHOICES: [Choice<'static>; 3] = [
+    Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
+    Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "web page", colour: ACCENT2 },
+    Choice { icon: "\u{f028}", title: "RECEIVER", sub: "Wi-Fi", colour: ACCENT2 },
+];
 const TITLE_FLEX: &str = "S E T T I N G S";
 /// Knob step in the list (px).
 const SCROLL: i32 = 50;
@@ -364,7 +371,12 @@ impl Ui {
             Menu::Off => return (0, 0),
             Menu::List => {
                 let uber = radio::uber_active();
-                m::list(fb, if uber { TITLE } else { TITLE_FLEX }, if uber { ACCENT2 } else { ACCENT }, &rows(&s, uber), self.m_scroll)
+                let title = match (uber, radio::receiver_on()) {
+                    (false, _) => TITLE_FLEX,
+                    (true, false) => TITLE,
+                    (true, true) => TITLE_RX,
+                };
+                m::list(fb, title, if uber { ACCENT2 } else { ACCENT }, &rows(&s, uber), self.m_scroll)
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Sheet(i) => m::sheet(fb, ITEMS[i].1, ACCENT2, choices(i), current(i, &s)),
@@ -467,11 +479,8 @@ impl Ui {
     /// starts by itself after 10 s untouched.
     pub(super) async fn chooser(&mut self, panel: &mut Panel, fb: &mut Frame) {
         let saved = shared::settings().start_mode;
-        let mut sel = saved.min(1) as usize;
-        let list = [
-            Choice { icon: "\u{f1eb}", title: "RADIO", sub: "Flex", colour: ACCENT },
-            Choice { icon: "\u{f293}", title: "UBERSDR", sub: "web page", colour: ACCENT2 },
-        ];
+        let mut sel = saved.min(2) as usize;
+        let list = CHOICES;
         let mut at = Instant::now();
         let mut drawn = usize::MAX;
         loop {
@@ -483,12 +492,12 @@ impl Ui {
             match select(EVENTS.receive(), Timer::at(at + Duration::from_secs(10))).await {
                 Either::First(Event::Knob { dir, .. }) => {
                     hw::HAPTIC.signal(hw::Buzz::Tick);
-                    sel = (sel as i32 + dir as i32).clamp(0, 1) as usize;
+                    sel = (sel as i32 + dir as i32).clamp(0, 2) as usize;
                     at = Instant::now();
                 }
                 Either::First(Event::Tap { x, y }) => {
                     hw::HAPTIC.signal(hw::Buzz::Click);
-                    if let Some(i) = (0..2).find(|&i| (x as i32 - m::chooser_x(2, i)).abs() < 55 && (y as i32 - m::CHOOSER_Y).abs() < 55) {
+                    if let Some(i) = (0..3).find(|&i| (x as i32 - m::chooser_x(3, i)).abs() < 55 && (y as i32 - m::CHOOSER_Y).abs() < 55) {
                         sel = i;
                     }
                     break;
@@ -497,12 +506,12 @@ impl Ui {
                 Either::Second(()) => break,
             }
         }
-        log::info!("start: {}", if sel == 1 { "UberSDR" } else { "radio" });
+        log::info!("start: {}", ["radio", "UberSDR controller", "UberSDR receiver"][sel]);
         if sel as u8 != saved {
             let mut s = shared::settings();
             s.start_mode = sel as u8;
             shared::save_soon(s, false);
         }
-        radio::set_uber(sel == 1);
+        radio::start(sel as u8);
     }
 }
