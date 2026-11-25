@@ -12,6 +12,7 @@ Run it from **outside** the repo folder, so the firmware's
 cd /Volumes/HUB_NVME/claude-scratch/esp-rs && RUSTFLAGS="" CARGO_TARGET_DIR=/Volumes/HUB_NVME/claude-scratch/esp-rs/render-target cargo +stable run --release --manifest-path ~/projects/esp-rs/tools/render/Cargo.toml -- out
 ```
 
-It writes one PNG per screen plus `sheet.png` (all of them with captions)
+It writes one PNG per screen plus `sheet.png` (all HA screens with captions)
+and `tx.png` (the TX screen with four sample transmissions)
 into the folder given (default `out`). The HA content is sample data in
 `src/sample.txt`, in the format HA's template returns (`src/ha_pages.j2`).

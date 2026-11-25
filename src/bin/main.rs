@@ -210,6 +210,8 @@ async fn main(spawner: Spawner) -> ! {
         Backend::Tci => spawner.spawn(tci_task(stack, st.clone()).unwrap()),
     }
     spawner.spawn(ha_task(stack, st.clone()).unwrap());
+    spawner.spawn(lp700_task(stack).unwrap());
+    spawner.spawn(spe_task(stack).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw).unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -296,6 +298,16 @@ async fn wifi_task(mut controller: WifiController<'static>) {
 }
 
 /// Holds the AP controller for setup mode (dropping it would stop the AP).
+#[embassy_executor::task]
+async fn lp700_task(stack: Stack<'static>) {
+    knob_dial::meters::run_lp700(stack).await
+}
+
+#[embassy_executor::task]
+async fn spe_task(stack: Stack<'static>) {
+    knob_dial::meters::run_spe(stack).await
+}
+
 #[embassy_executor::task]
 async fn ap_keep(_controller: WifiController<'static>) {
     loop {

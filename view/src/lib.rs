@@ -11,3 +11,4 @@ pub mod ha_view;
 pub mod icons;
 pub mod model;
 pub mod theme;
+pub mod tx_view;

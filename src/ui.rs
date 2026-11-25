@@ -25,6 +25,7 @@ use embassy_time::{Duration, Instant, Timer};
 use dial_view::{
     ha_input::Action,
     ha_view::{self, BAR_H, BAR_Y, BTN_PITCH, BTN_W, BTN_X0, Bat, HaUi},
+    tx_view,
     theme::*,
 };
 use embedded_graphics::{
@@ -40,7 +41,7 @@ use crate::{
     display::{Frame, Panel},
     ha::{self, HaLink, HaState},
     hw::{self, Buzz, EVENTS, Event, RING, RING_LEDS},
-    portal,
+    meters, portal,
     radio::{self, BANDS, CMDS, Cmd, Link, Mode, band_of},
     shared,
 };
@@ -100,6 +101,10 @@ pub struct Ui {
     prompt_at: Instant,
     /// Last knob or tap on the HA page (an opened item closes after OPEN_IDLE).
     ha_touch: Instant,
+    /// The TX screen is up (LP-700 sees power or the SPE says TX).
+    tx_on: bool,
+    /// TX screen full scale (W): only grows during one transmission.
+    tx_scale: f32,
 }
 
 /// The yes/no prompt closes as NO after this.
@@ -122,6 +127,8 @@ impl Ui {
             hui: HaUi::default(),
             prompt_at: Instant::from_ticks(0),
             ha_touch: Instant::from_ticks(0),
+            tx_on: false,
+            tx_scale: 0.0,
         }
     }
 
@@ -137,6 +144,10 @@ impl Ui {
         }
         if self.auto_hz > 10 {
             t = t.min(self.last_detent + AUTO_IDLE);
+        }
+        if self.tx_on {
+            // Check again when the TX screen's hold may have run out.
+            t = t.min(Instant::now() + Duration::from_millis(500));
         }
         t.max(Instant::now() + Duration::from_millis(50))
     }
@@ -210,12 +221,13 @@ impl Ui {
                 ha::read_into(self.ha);
             }
             self.expire();
+            self.tx_check();
             last = Instant::now();
             self.glide();
             // Tuning only changes the top of the screen: redraw and send just
             // that unless something below it changed (or the dot pulses).
             let key = self.bottom_key();
-            let full = key != bottom_key || connecting || self.page == Page::Ha;
+            let full = key != bottom_key || connecting || self.page == Page::Ha || self.tx_on;
             bottom_key = key;
             let a = Instant::now();
             self.draw(&mut fb, !full);
@@ -257,7 +269,7 @@ impl Ui {
             Link::NoWifi => 2,
         };
         let (bp, bc) = crate::battery::get().map(|b| (b.percent, b.charging as u8)).unwrap_or((255, 0));
-        mix(&[page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
+        mix(&[self.tx_on as u8, page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
         h
@@ -398,6 +410,11 @@ impl Ui {
     }
 
     fn tap(&mut self, x: i32, y: i32) {
+        // While transmitting, taps above the page bar do nothing (the TX
+        // screen covers what they would hit).
+        if self.tx_on && y < BAR_Y {
+            return;
+        }
         if (BAR_Y..BAR_Y + BAR_H as i32).contains(&y) {
             for (i, (p, _)) in PAGES.iter().enumerate() {
                 let x0 = BTN_X0 + i as i32 * BTN_PITCH;
@@ -425,8 +442,48 @@ impl Ui {
 
     /// Draw the frame. `top_only` redraws just the rows above SCALE_ROWS
     /// (scale, pills, frequency), for frames where nothing below changed.
+    /// Show or drop the TX screen; keep its scale for the transmission.
+    fn tx_check(&mut self) {
+        let m = meters::snapshot();
+        let on = meters::transmitting(&m);
+        if on != self.tx_on {
+            log::info!("ui: TX screen {}", if on { "on" } else { "off" });
+        }
+        self.tx_on = on;
+        self.tx_scale = if on { self.tx_scale.max(tx_view::scale_for(m.peak.max(m.avg))) } else { 0.0 };
+    }
+
+    /// The TX screen's data from the meter and amp links.
+    fn tx_data(&self, st: &radio::RadioState) -> tx_view::Tx {
+        let m = meters::snapshot();
+        let mut band: String<8> = String::new();
+        if m.spe_up && !m.band.is_empty() {
+            let _ = band.push_str(&m.band);
+        } else if let Some(b) = band_of(st.freq_hz) {
+            let _ = band.push_str(BANDS[b].name);
+        }
+        tx_view::Tx {
+            lp: m.lp_up.then(|| tx_view::Lp {
+                avg: m.avg,
+                peak: m.peak,
+                swr: m.swr,
+                scale: self.tx_scale.max(10.0),
+                alarm: m.alarm.clone(),
+            }),
+            spe: m.spe_up.then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone() }),
+            band,
+        }
+    }
+
     fn draw(&self, fb: &mut Frame, top_only: bool) {
         let st = radio::snapshot();
+        if self.tx_on {
+            // Over every page while transmitting; the page bar stays.
+            let _ = fb.clear(BG);
+            tx_view::draw(fb, &self.tx_data(&st));
+            self.draw_bottom(fb, &st);
+            return;
+        }
         if top_only && self.page != Page::Ha {
             let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, SCALE_ROWS as u32)), BG);
         } else {

@@ -228,6 +228,37 @@ fn main() {
     save(&sheet, &out.join("sheet.png"), false);
     println!("sheet.png");
 
+    // TX screen (view/src/tx_view.rs) with sample transmissions.
+    {
+        use dial_view::tx_view::{self, Lp, Spe, Tx};
+        let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { avg, peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
+        let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap() });
+        let txs: Vec<(&str, &str, Tx)> = vec![
+            ("t1-barefoot.png", "95 W, amp in standby", Tx { lp: lp(95.0, 131.0, 1.06, ""), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap() }),
+            ("t2-amp.png", "980 W through the SPE", Tx { lp: lp(980.0, 1240.0, 1.32, ""), spe: spe(true, 965.0, 48, ""), band: "40m".try_into().unwrap() }),
+            ("t3-swr.png", "SWR 1.7, amp hot", Tx { lp: lp(610.0, 720.0, 1.7, ""), spe: spe(true, 600.0, 62, ""), band: "15m".try_into().unwrap() }),
+            ("t4-alarm.png", "High SWR alarm", Tx { lp: lp(410.0, 520.0, 2.6, "HIGH SWR"), spe: spe(true, 400.0, 55, ""), band: "10m".try_into().unwrap() }),
+        ];
+        let mut sheet = Canvas::new(cols * tw, th, Rgb565::new(3, 6, 4));
+        for (i, (file, cap, t)) in txs.iter().enumerate() {
+            let mut cv = Canvas::new(D, D, BG);
+            tx_view::draw(&mut cv, t);
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            save(&cv, &out.join(file), true);
+            let ox = i * tw + 12;
+            for y in 0..D {
+                for x in 0..D {
+                    if inside(x, y) {
+                        sheet.px[(8 + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                    }
+                }
+            }
+            theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (8 + D + 26) as i32, MUTED);
+        }
+        save(&sheet, &out.join("tx.png"), false);
+        println!("tx.png");
+    }
+
     // Second-round concepts (UberSDR-dial style).
     use concepts as c;
     type Draw = Box<dyn Fn(&mut Canvas)>;

@@ -56,6 +56,16 @@ Embassy, `no_std`).
 
     The LED ring follows: one LED per row, the brightness bar while
     dimming, heading and target on the compass.
+- **TX screen:** while you transmit, the area above the page bar (on any
+  page) shows the LP-700 wattmeter and the SPE amplifier: average power
+  big, avg / peak, a power arc round the rim with a peak tick, the SWR bar,
+  and the amp's OPER / STBY, output and PA temperature; a meter or amp
+  alarm shows as a red bar. It comes up when the LP-700 sees more than
+  2 W or the amp reports TX, and goes 3 s after. Colours follow the
+  LP-700 app and MacExpert (avg cyan, peak orange, SWR green / yellow /
+  red at 1.5 and 2.0). The dial only listens to both servers on
+  the Node-RED Pi (LP-700-Server `:8089/ws`, spe-remote `:8888/ws`; addresses
+  fixed in `src/meters.rs` for now) and never sends them a command.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -149,6 +159,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/flex.rs` | Flex SmartSDR API link |
 | `src/radio/tci.rs` | AetherSDR TCI link |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
+| `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
+| `view/src/tx_view.rs` | The TX screen |
 | `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
@@ -162,4 +174,6 @@ The board pin map, ST77916 init table and haptic settings come from
 (GPL-3.0) for the same board. Pin checks against the schematic come from
 **M0LTE**'s [esp32-knob](https://github.com/M0LTE/esp32-knob). The Flex API
 approach follows this shack's own esp32-vukeyer, and the TCI verbs follow
-aethersdr-ulanzi-plugin.
+aethersdr-ulanzi-plugin. The TX screen reads **Vinod VU3ESV**'s LP-700
+server (LP-700-Server, which this shack forks) and **OH2GEK**'s
+[spe-remote](https://github.com/oh2gek/spe-remote) server for the SPE amp.

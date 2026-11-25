@@ -218,6 +218,23 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Radio) were blocked by the permission check; Manoj to approve or do them
   in HA. Until then the dial shows the old Lights / Shack / Status labels.
 
+- **TX screen (2026-11-25, flashed, seen working on his FT8 TX ~365 W):**
+  `src/meters.rs` keeps two listen-only WebSocket feeds (LP-700-Server
+  `<meters-host>:8089/ws` telemetry; spe-remote `<meters-host>:8888/ws`
+  JSON, its binary screen frames skipped). TX = LP-700 avg or peak > 2 W,
+  or SPE `tx_status` TX; the screen holds 3 s after. `view/src/tx_view.rs`
+  draws it over any page above the page bar (taps above the bar ignored
+  during TX). Colours copied from his LP-700-App (avg cyan, peak orange,
+  SWR green < 1.5, yellow < 2, red) and MacExpert (grey panels, white big
+  number, power ramp cyan->green->yellow->orange->red, cyan chips); Apple
+  dark system colours. Full scale picks 10..2000 W from the peak and only
+  grows during one transmission. **Rim drawn as radial strokes:** 90
+  embedded-graphics Arcs took ~1 s a frame (each scans its bounding
+  square); strokes draw in ~20-35 ms. Core-0 stack 21.5 KB after the two
+  tasks (socket buffers 1 KB rx / 128 B tx). Open: server addresses are
+  constants (add to the settings page); SPE `warnings` codes are shown
+  raw; LED ring does nothing special during TX.
+
 - **Pills layout on the HA pages (2026-11-25, flashed):** Manoj's chosen
   concept, built in `view/src/ha_view.rs`: coloured pill rows (solid = on,
   dark fill + coloured outline = off), white ring on the knob's row, grey
@@ -368,9 +385,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    radio audio over TCI) if Manoj wants it.
 6. Setup hotspot captive-portal fix and the Wi-Fi scan list: still to test /
    do.
-7. HA pages: finish the labels only on Manoj's word (see the 2026-11-25
-   names entry; no renames ever); build the chosen Pills layout and the TX
-   screen into the firmware; check Lightning and the compass on the board. Next per plan: TX
+7. HA pages: Pills and TX screen are in. Next per plan: UberSDR over
+   Bluetooth; LP-700 / SPE addresses on the settings page. Next per plan: TX
    screen (LP-700 + SPE meters), then UberSDR over Bluetooth. Idea: HA
    WebSocket push instead of polling.
 8. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

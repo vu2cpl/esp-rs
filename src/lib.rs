@@ -4,6 +4,7 @@ pub mod battery;
 pub mod display;
 pub mod ha;
 pub mod hw;
+pub mod meters;
 pub mod portal;
 pub mod radio;
 pub mod settings;
