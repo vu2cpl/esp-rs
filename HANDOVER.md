@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page built, not yet flashed (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page flashed, settings save fixed (2026-11-25)
 
 ---
 
@@ -104,7 +104,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `read-flash` leaves it in the bootloader (page unreachable) until
   `espflash reset`. Don't poke it over USB while Manoj is testing.
 
-- **HA page (2026-11-25, built, not flashed):** fifth page-bar button
+- **HA page (2026-11-25, flashed; boot, Wi-Fi, Flex and the settings page checked, HA page itself not yet):** fifth page-bar button
   **HA**. The bar is now five 48 px buttons, pitch 52, x 52..308 (was four
   60 px buttons), the same on every page. `src/ha.rs` polls
   `GET /api/states/<id>` per entity (works with a non-admin token;
@@ -121,6 +121,13 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   the dial on Trusted should too. On the HA page the scale, pills and
   frequency give way to the entity list; the page bar, link line and
   battery/IP line stay put.
+
+- **Saving was broken since the second-core change (fixed 2026-11-25):**
+  esp-storage's default refuses flash writes while the other core runs
+  (`OtherCoreRunning`), so saving from the LAN settings page showed "Could
+  not save" and the 5 s hold did nothing. `FlashStorage` now uses
+  `.multicore_auto_park()` (the other core pauses for the write). Setup-mode
+  saves always worked: there the second core is never started.
 
 ## Bring-up checklist (do in order, on hardware)
 

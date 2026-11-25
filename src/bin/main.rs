@@ -72,7 +72,10 @@ async fn main(spawner: Spawner) -> ! {
     info!("knob-dial {} starting", env!("CARGO_PKG_VERSION"));
 
     // ---- settings
-    let st = shared::init(FlashStorage::new(peripherals.FLASH));
+    // The UI runs on the second core, and esp-storage refuses to write flash
+    // while the other core runs (OtherCoreRunning: "Could not save" on the
+    // settings page, and the 5 s hold did nothing). Park it for the write.
+    let st = shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park());
 
     // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
     let psram = mk_static!(Psram, Psram::new(peripherals.PSRAM, Default::default()));

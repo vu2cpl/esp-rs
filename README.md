@@ -7,8 +7,8 @@ Embassy, `no_std`).
 
 > **Status:** runs on the board: screen, Wi-Fi, settings page, Flex
 > tuning and the LED ring work. Touch pages and the TCI link are not yet
-> confirmed. The **HA page** (2026-11-25) builds and its parsing is checked
-> against the shack's HA, but it is not yet flashed.
+> confirmed. The **HA page** (2026-11-25) is flashed; its parsing is checked
+> against the shack's HA, the page itself not yet on the board.
 > See HANDOVER.md for the bring-up checklist.
 
 ## What it does
