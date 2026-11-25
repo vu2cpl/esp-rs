@@ -204,7 +204,23 @@ enum Fail {
 impl Ha<'_> {
     async fn poll_all(&self) {
         let n = STATE.lock(|s| s.borrow().entities.len());
-        let mut any_ok = n == 0;
+        if n == 0 {
+            // No entities yet: still check the address and token, so the
+            // title says whether the link works ("API running." on 200).
+            let mut buf = [0u8; 512];
+            let link = match self.request("GET", "/api/", "", &mut buf).await {
+                Ok(_) => HaLink::Up,
+                Err(Fail::Status(401)) => HaLink::BadToken,
+                Err(e) => {
+                    log::warn!("ha: /api/: {e:?}");
+                    HaLink::Down
+                }
+            };
+            log::debug!("ha: no entities; link {link:?}");
+            update(|s| s.link = link);
+            return;
+        }
+        let mut any_ok = false;
         for i in 0..n {
             let Some(id) = STATE.lock(|s| s.borrow().entities.get(i).map(|e| e.id.clone())) else { break };
             let mut path: String<96> = String::new();

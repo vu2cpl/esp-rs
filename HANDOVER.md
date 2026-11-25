@@ -120,7 +120,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   HA is `<ha-host>:8123` (another VLAN); the Mac on Trusted reaches it, so
   the dial on Trusted should too. On the HA page the scale, pills and
   frequency give way to the entity list; the page bar, link line and
-  battery/IP line stay put.
+  battery/IP line stay put. With no entities listed the dial checks
+  `GET /api/` so the title still shows whether address and token work.
+  **Confirmed 2026-11-25:** Manoj saved address + token from the LAN page;
+  the dial logged `link Up` against <ha-host>. Entities not yet entered.
 
 - **Saving was broken since the second-core change (fixed 2026-11-25):**
   esp-storage's default refuses flash writes while the other core runs
