@@ -611,6 +611,34 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `ConnectionReset`; the driver runs out of TX buffers, error 257).
     **On the dial now (flashed 2026-11-26 evening):** this state: Wi-Fi
     signal on every screen, the AUDIO SENT counter fix, no watchdog.
+  - **2026-11-26 late, third freeze, the cause narrowed (fix built, NOT
+    flashed):** frozen ~5 min after a flash, nobody reading the USB log,
+    dial untouched. Debugger again (same two-core picture), plus two
+    breakpoints: **`__level_1_interrupt` is reached (interrupts work),
+    `esp_rtos::timer::timer_tick_handler` is never reached**. TIMG0 timer
+    0 (the scheduler's single-shot timer): enabled, alarm enabled, alarm
+    value 0xC6507604, interrupt enabled, raw interrupt 0: armed and never
+    firing. So the scheduler's wake-up timer is lost and nothing that
+    waits on time runs again (embassy timers included); the Wi-Fi task's
+    spin is a consequence. esp-rtos 0.4.0 `timer/mod.rs`
+    `arm_next_wakeup` arms for `next_wakeup - now` and skips re-arming
+    while `next_wakeup` is unchanged: a wake-up already past when armed
+    looks like the way to lose it (not proven). **Trigger suspected:**
+    esp-println's USB writer waits for the FIFO *inside its lock with
+    interrupts off* (50 000 polls) whenever the FIFO is full, i.e.
+    whenever no host reads; all three freezes came minutes after the Mac
+    stopped reading, and 25 min with a reader had none.
+    **Fix built:** `shared::log_init` / `UsbLog` / `usb_write`: our own
+    USB log writer (same look), turn-taking by an atomic flag, waits for
+    the FIFO with interrupts as the caller has them, gives up after one
+    short wait until the host reads again. `uber.rs` frames use it too.
+    esp-println stays only for panics (esp-backtrace). **To confirm:**
+    flash it, leave the dial running with nobody reading the log for an
+    hour. No newer esp-rtos / esp-radio exists on crates.io (0.4.0 /
+    1.0.0-beta.1 are the latest), so there is no upstream fix to take.
+    **Antenna (Manoj opened the second dial):** a ceramic chip antenna
+    marked "C3" at the board's edge, on the side opposite the microSD
+    slot, inside the knob's metal ring. That is the ~20 dB.
   - **2026-11-26, dial lock (flashed; approved from the render):** a
     padlock button left of TALK on the TUNE page of both Flex screens
     (`flex_view::LOCK`, `LOCK_ZONE`, `lock_button`; `Ui::locked`, RAM

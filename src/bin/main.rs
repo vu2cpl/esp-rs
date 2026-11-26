@@ -61,7 +61,8 @@ macro_rules! mk_static {
 #[allow(clippy::large_stack_frames, reason = "one-off setup in main")]
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
-    esp_println::logger::init_logger_from_env();
+    // Our own log writer: esp-println's waits with interrupts off (see shared.rs).
+    shared::log_init();
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 73744);

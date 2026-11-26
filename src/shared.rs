@@ -81,3 +81,133 @@ pub fn set_ip(ip: &str) {
 pub fn ip() -> String<16> {
     IP.lock(|s| s.borrow().clone())
 }
+
+// ---- The USB log, written without ever waiting with interrupts off -------
+//
+// esp-println's USB writer waits for the port's 64-byte FIFO inside its lock,
+// with interrupts disabled (50 000 polls, several ms) whenever the FIFO is
+// full, i.e. whenever nobody reads the port. On 2026-11-26 the dial froze
+// three times, each a few minutes after the Mac stopped reading its log: the
+// scheduler's timer (TIMG0) was armed with its alarm never firing, so nothing
+// that waits on time ran again (read with a debugger: `timer_tick_handler`
+// never reached, core 0 spinning in the Wi-Fi task's semaphore wait, core 1
+// idle). esp-rtos 0.4.0 arms that timer for "next wake-up minus now"; a
+// wake-up that is already past when it is armed (after a long interrupt-free
+// stretch) is the likely way it is lost. So here the waiting is done with
+// interrupts as the caller has them (normally on), and a full FIFO costs one
+// short wait and then nothing until the host reads again.
+
+const USB_FIFO: *mut u32 = 0x6003_8000 as *mut u32;
+const USB_CONF: *mut u32 = 0x6003_8004 as *mut u32;
+/// One writer at a time (both cores log; UberSDR frames share the port).
+static USB_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The host is not reading: don't wait for it again until the FIFO has room.
+static USB_STUCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn usb_full() -> bool {
+    // SERIAL_IN_EP_DATA_FREE (bit 1) clear = no room.
+    unsafe { USB_CONF.read_volatile() & 0b10 == 0 }
+}
+
+fn usb_flush() {
+    unsafe { USB_CONF.write_volatile(0b1) };
+}
+
+/// Bytes into the FIFO; false = the host is not taking them (the rest of
+/// this write is dropped).
+fn usb_put(bytes: &[u8]) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    for &b in bytes {
+        if usb_full() {
+            usb_flush();
+            if USB_STUCK.load(Relaxed) {
+                return false;
+            }
+            // A reading host empties the FIFO within a USB frame (1 ms).
+            let mut n = 0u32;
+            while usb_full() {
+                n += 1;
+                if n > 30_000 {
+                    USB_STUCK.store(true, Relaxed);
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        USB_STUCK.store(false, Relaxed);
+        unsafe { USB_FIFO.write_volatile(b as u32) };
+    }
+    true
+}
+
+/// Take the port (false = busy too long: the caller drops its output. A
+/// writer that interrupted the holder on its own core would wait for ever).
+fn usb_take() -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    let mut n = 0u32;
+    while USB_BUSY.swap(true, Acquire) {
+        n += 1;
+        if n > 5_000 {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
+}
+
+fn usb_release() {
+    usb_flush();
+    USB_BUSY.store(false, core::sync::atomic::Ordering::Release);
+}
+
+/// Write raw bytes to the USB port in one piece (the UberSDR frames).
+pub fn usb_write(bytes: &[u8]) {
+    if usb_take() {
+        usb_put(bytes);
+        usb_release();
+    }
+}
+
+struct UsbLine(bool);
+
+impl core::fmt::Write for UsbLine {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        if self.0 {
+            self.0 = usb_put(s.as_bytes());
+        }
+        Ok(())
+    }
+}
+
+struct UsbLog;
+
+impl log::Log for UsbLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Info
+    }
+
+    fn log(&self, r: &log::Record) {
+        use core::fmt::Write as _;
+        if !self.enabled(r.metadata()) || !usb_take() {
+            return;
+        }
+        // The same look as esp-println's logger: colour, level, text.
+        let (colour, name) = match r.level() {
+            log::Level::Error => ("\x1b[31m", "ERROR"),
+            log::Level::Warn => ("\x1b[33m", "WARN"),
+            _ => ("\x1b[32m", "INFO"),
+        };
+        let mut w = UsbLine(true);
+        let _ = write!(w, "{colour}{name} - {}\x1b[0m\r\n", r.args());
+        usb_release();
+    }
+
+    fn flush(&self) {}
+}
+
+/// Send `log`'s output to the USB port (instead of esp-println's logger).
+pub fn log_init() {
+    static LOG: UsbLog = UsbLog;
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Info);
+}

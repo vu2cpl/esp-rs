@@ -188,7 +188,8 @@ pub fn encode_frame<const N: usize>(t: u8, payload: &[u8], out: &mut Vec<u8, N>)
     Some(())
 }
 
-/// Send one frame. esp-println's lock keeps log lines from landing inside it.
+/// Send one frame. The port's turn-taking (shared.rs) keeps log lines from
+/// landing inside it.
 /// With the page on Bluetooth, input records go out as notifications and
 /// nothing goes to USB.
 fn send(t: u8, payload: &[u8]) {
@@ -202,7 +203,7 @@ fn send(t: u8, payload: &[u8]) {
     }
     let mut f: Vec<u8, 80> = Vec::new();
     if encode_frame(t, payload, &mut f).is_some() {
-        esp_println::Printer::write_bytes(&f);
+        crate::shared::usb_write(&f);
     }
 }
 
