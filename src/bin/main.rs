@@ -399,10 +399,11 @@ async fn main(spawner: Spawner) -> ! {
     // inside the Wi-Fi driver's own task (ppTask, spinning in its queue's
     // semaphore wait: read with a debugger) and every other task starved.
     // TIMG1's watchdog (6 s, ResetSystem, fed every 0.5 s from `lag_task`)
-    // was tried the same day: with it enabled the dial got its IP address
-    // and then no TCP connection ever completed (three starts); with only
-    // `enable()` left out it connected at once. Why is not known, so it is
-    // out. To try next: the RTC watchdog, or a reset from core 1.
+    // was tried the same day and taken out again, unproven either way:
+    // three starts with it enabled never completed a TCP connection, but a
+    // start without it failed the same way for two minutes before it got
+    // through (the signal was -75 to -78 dBm at all of them). Try it again
+    // with a good signal before judging it.
     spawner.spawn(lag_task().unwrap());
     spawner.spawn(save_task().unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());

@@ -592,17 +592,23 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     embassy executor on core 0 never runs again. Why it starts is not
     known (the USB log with no reader? weak signal and `esp_wifi_internal_tx
     error 257`?). Not something in this repo's code path.
-    **Watchdog tried and taken out the same evening:** TIMG1's MWDT (6 s,
-    ResetSystem, fed every 0.5 s by `lag_task`) never fired, but with it
-    enabled the dial got its IP and then **no TCP connection completed**
-    (three starts, up to 130 s; connects "reset", the Flex connect hung);
-    the same build with only `wdt.enable()` left out connected at once.
-    Cause unknown. So there is **no watchdog**: a freeze still needs a
-    restart by hand (USB: `espflash board-info`; or power). To try: the
-    RTC watchdog (LPWR is with `knob_task` for deep sleep), or a software
-    reset from core 1. `reset reason:` is logged at start. **If the dial
-    hangs while it holds PTT, the radio stays keyed** until its session
-    to the dial ends: unkey from AetherSDR or the radio.
+    **Watchdog tried and taken out the same evening, verdict open:**
+    TIMG1's MWDT (6 s, ResetSystem, fed every 0.5 s by `lag_task`) never
+    fired. Three starts with it enabled got an IP and then no TCP
+    connection in 75-130 s; two of three starts without it connected
+    within a minute, **but the third without it also failed for about two
+    minutes** (16 `esp_wifi_internal_tx error 257`, feeds reset) and then
+    came up. All six starts read the AP at -75 to -78 dBm. So "the
+    watchdog breaks networking" (what the commit message of fb1aede says)
+    is **not proven**: start-up at that signal is hit and miss by itself.
+    Test it again where the dial reads -65 or better. Until then there is
+    **no watchdog**: a freeze needs a restart by hand (USB: `espflash
+    board-info`; or power). `reset reason:` is logged at start. **If the
+    dial hangs while it holds PTT, the radio stays keyed** until its
+    session to the dial ends: unkey from AetherSDR or the radio.
+    **Slow starts:** at -75 to -78 dBm a start can take 2 minutes to get
+    its connections (SYNs time out: embassy-net reports that as
+    `ConnectionReset`; the driver runs out of TX buffers, error 257).
     **On the dial now (flashed 2026-11-26 evening):** this state: Wi-Fi
     signal on every screen, the AUDIO SENT counter fix, no watchdog.
   - **2026-11-26, Wi-Fi signal on every screen (flashed that evening
@@ -883,8 +889,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    WebSocket push instead of polling.
 8. **The freeze** (Wi-Fi task busy-waiting, see the Flex TRX entry of
    2026-11-26): find what starts it (test: run with nobody reading the
-   USB log; try a newer esp-radio / esp-rtos), and a watchdog that works
-   (TIMG1's broke networking).
+   USB log; try a newer esp-radio / esp-rtos), and test the watchdog
+   again at a good signal (its first try was inconclusive).
    Manoj's next asks: try the dial over a **mobile network**, and
    whether **SmartLink** is possible.
    **Flex TRX transmit audio: good on the air when the signal holds
