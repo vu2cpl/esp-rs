@@ -123,6 +123,10 @@ it its own slice, the knob tunes that slice, and the radio's receive audio
 AetherSDR does not need to run; the dial takes one of the 6600's two
 client seats.
 
+**Dial lock:** the padlock left of TALK on the TUNE page (both Flex
+screens) stops the knob from tuning and the frequency tap from changing
+the step; TALK still works. Tap it again to unlock.
+
 **Transmit:** on the TUNE page, in LSB / USB / AM / SAM / FM, tap **TALK**
 to key the radio and tap **STOP** (or anywhere above the page bar) to
 unkey; take your hand off the dial while you talk, it shadows the

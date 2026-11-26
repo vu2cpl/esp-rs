@@ -330,7 +330,7 @@ fn main() {
         let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, bool)> = vec![
             ("f1-ssb.png", "Flex TRX, USB: tap TALK to transmit", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, true),
             ("f2-cw.png", "Flex TRX, CW (no TALK)", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, false),
-            ("f3-spec.png", "Background: Spectrum", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, true),
+            ("f3-spec.png", "Dial locked (TALK still works)", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, true),
             ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, false),
         ];
         let mut sheet = Canvas::new(shots.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
@@ -347,7 +347,7 @@ fn main() {
             uber_view::picture(&mut cv, &mut wf, true, *hz, filter.0, filter.1);
             flex_view::top_bg(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
             if *page == 0 {
-                flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", *talk);
+                flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", *talk, i == 2);
             } else {
                 flex_view::control_plate(&mut cv);
                 theme::rbox(&mut cv, 90, 222, 180, 12, 6, theme::TRACK);
@@ -373,6 +373,7 @@ fn main() {
         let mut cv = Canvas::new(D, D, BG);
         flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
         theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
+        flex_view::lock_button(&mut cv, false);
         ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
         ha_view::menu_cog(&mut cv);
         save(&cv, &out.join("flex-controller.png"), true);

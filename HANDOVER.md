@@ -611,6 +611,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `ConnectionReset`; the driver runs out of TX buffers, error 257).
     **On the dial now (flashed 2026-11-26 evening):** this state: Wi-Fi
     signal on every screen, the AUDIO SENT counter fix, no watchdog.
+  - **2026-11-26, dial lock (flashed; approved from the render):** a
+    padlock button left of TALK on the TUNE page of both Flex screens
+    (`flex_view::LOCK`, `LOCK_ZONE`, `lock_button`; `Ui::locked`, RAM
+    only). Locked: the knob does not tune on the TUNE page and a tap on
+    the frequency does not change the step; "LOCKED" replaces the step
+    text. TALK / STOP, the page bar and the VOL / BAND / MODE pages work
+    as always (Manoj: "ptt should work"). The UberSDR screens keep their
+    own padlock.
   - **2026-11-26, Wi-Fi signal on every screen (flashed that evening
     with his OK):** `flexaudio::RSSI` (read every 2 s
     in `wifi_task`, 0 = no Wi-Fi, signals `CHANGED` when it moves). Flex

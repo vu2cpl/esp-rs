@@ -162,6 +162,9 @@ pub struct Ui {
     pan_seq: u32,
     /// The frame holds a whole Flex TRX picture screen (partial redraws ok).
     bg_ok: bool,
+    /// Dial lock (Flex screens): the knob does not tune, a tap on the
+    /// frequency does not change the step. Not kept over a restart.
+    locked: bool,
     /// The LP-700's peak hold: the highest peak, and when it was set.
     pk_hold: f32,
     pk_at: Instant,
@@ -232,6 +235,7 @@ impl Ui {
             pan: [0; flex_view::PAN_W],
             pan_seq: 0,
             bg_ok: false,
+            locked: false,
             pk_hold: 0.0,
             pk_at: Instant::from_ticks(0),
             scale_low: None,
@@ -458,7 +462,7 @@ impl Ui {
         mix(&[self.tx_on as u8, self.ptt.is_some() as u8, radio::mode_now(), page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
-        mix(&[rssi().unwrap_or(0) as u8]);
+        mix(&[rssi().unwrap_or(0) as u8, self.locked as u8]);
         h
     }
 
@@ -608,7 +612,7 @@ impl Ui {
         let st = radio::snapshot();
         match self.page {
             Page::Tune => {
-                if st.freq_hz == 0 {
+                if st.freq_hz == 0 || self.locked {
                     return;
                 }
                 let (step, count) = if STEPS[self.step_idx] == 0 {
@@ -711,6 +715,13 @@ impl Ui {
             }
             return;
         }
+        // The dial lock (TUNE page).
+        let (zx, zy, zw, zh) = flex_view::LOCK_ZONE;
+        if !self.tx_on && self.page == Page::Tune && (zx..zx + zw).contains(&x) && (zy..zy + zh).contains(&y) {
+            self.locked = !self.locked;
+            log::info!("ui: dial {}", if self.locked { "locked" } else { "unlocked" });
+            return;
+        }
         // TALK (Flex TRX, TUNE page, a voice mode).
         if !self.tx_on {
             self.ptt_start(x, y);
@@ -747,7 +758,7 @@ impl Ui {
         } else if self.page == Page::Ha && y < HA_Y1 {
             let a = self.hui.tap(&self.ha, x, y);
             self.send(a);
-        } else if self.freq_zone().contains(&y) && self.page == Page::Tune {
+        } else if self.freq_zone().contains(&y) && self.page == Page::Tune && !self.locked {
             self.step_idx = (self.step_idx + 1) % STEPS.len();
         }
     }
@@ -916,7 +927,7 @@ impl Ui {
             flex_view::top_bg(fb, &top);
             if self.page == Page::Tune {
                 let l = self.step_label();
-                flex_view::notes_bg(fb, &l, Self::ptt_allowed(&st));
+                flex_view::notes_bg(fb, &l, Self::ptt_allowed(&st), self.locked);
             } else {
                 flex_view::control_plate(fb);
             }
@@ -929,6 +940,7 @@ impl Ui {
             if Self::ptt_allowed(&st) {
                 flex_view::talk_button(fb, false);
             }
+            flex_view::lock_button(fb, self.locked);
             if top_only {
                 return Some((0, PAN_END));
             }
@@ -944,13 +956,15 @@ impl Ui {
             Page::Tune if behind => {}
             Page::Tune => {
                 let l = self.step_label();
+                let (t, c) = if self.locked { ("LOCKED", P_SKY) } else { (l.as_str(), MUTED) };
                 if Self::ptt_allowed(&st) {
                     // Flex TRX, a voice mode: the TALK button, the step over it.
-                    text(fb, &F_SMALL, &l, 180, 212, MUTED);
+                    text(fb, &F_SMALL, t, 180, 212, c);
                     flex_view::talk_button(fb, false);
                 } else {
-                    text(fb, &F_SMALL, &l, 180, 236, MUTED);
+                    text(fb, &F_SMALL, t, 180, 236, c);
                 }
+                flex_view::lock_button(fb, self.locked);
             }
             Page::Volume => {
                 let (x0, w) = (90i32, 180u32);

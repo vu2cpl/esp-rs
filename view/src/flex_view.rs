@@ -245,12 +245,41 @@ pub fn talk_button<D: Target>(fb: &mut D, stop: bool) {
     }
 }
 
-/// The TUNE page over the waterfall: the step on a dark plate, and the
-/// TALK button where the mic may key the radio.
-pub fn notes_bg<D: Target>(fb: &mut D, step: &str, talk: bool) {
-    let w = width(&F_SMALL, step) + 24;
+/// The dial lock (TUNE page, both Flex screens): centre x, y and radius.
+/// Left of TALK, on the same line. Locked, the knob does not tune and a
+/// tap on the frequency does not change the step; TALK, the page bar and
+/// the other pages work as always (Manoj, 2026-11-26: "a dial lock to
+/// avoid accidental tuning; ptt should work").
+pub const LOCK: (i32, i32, i32) = (74, 239, 19);
+/// Where a tap counts as the lock (his touches land low and wide).
+pub const LOCK_ZONE: (i32, i32, i32, i32) = (44, 208, 58, 58);
+
+/// The lock button: a padlock in a ring; closed and sky blue when locked.
+pub fn lock_button<D: Target>(fb: &mut D, locked: bool) {
+    use embedded_graphics::primitives::{Arc, Circle};
+    let (cx, cy, r) = LOCK;
+    let (ring, ink) = if locked { (P_SKY, P_DARK) } else { (P_EDGE, TEXT2) };
+    let fill = if locked { P_SKY } else { P_DARK };
+    let _ = Circle::with_center(Point::new(cx, cy), (r * 2) as u32).into_styled(PrimitiveStyle::with_fill(fill)).draw(fb);
+    let _ = Circle::with_center(Point::new(cx, cy), (r * 2) as u32).into_styled(PrimitiveStyle::with_stroke(if locked { P_SKY } else { ring }, 2)).draw(fb);
+    // Shackle: a half ring over the body; swung open to the right when
+    // unlocked.
+    let sx = if locked { cx } else { cx + 5 };
+    let _ = Arc::with_center(Point::new(sx, cy - 3), 11, 0.0.deg(), -180.0.deg()).into_styled(PrimitiveStyle::with_stroke(ink, 2)).draw(fb);
+    let _ = Rectangle::new(Point::new(sx - 6, cy - 3), Size::new(2, if locked { 3 } else { 1 })).into_styled(PrimitiveStyle::with_fill(ink)).draw(fb);
+    let _ = Rectangle::new(Point::new(sx + 4, cy - 3), Size::new(2, 3)).into_styled(PrimitiveStyle::with_fill(ink)).draw(fb);
+    // Body.
+    rbox(fb, cx - 8, cy, 16, 11, 2, ink);
+}
+
+/// The TUNE page over the waterfall: the step (or LOCKED) on a dark plate,
+/// the lock button, and the TALK button where the mic may key the radio.
+pub fn notes_bg<D: Target>(fb: &mut D, step: &str, talk: bool, locked: bool) {
+    let (t, c) = if locked { ("LOCKED", P_SKY) } else { (step, TEXT2) };
+    let w = width(&F_SMALL, t) + 24;
     plate(fb, 180, 186, w, 24);
-    text(fb, &F_SMALL, step, 180, 203, TEXT2);
+    text(fb, &F_SMALL, t, 180, 203, c);
+    lock_button(fb, locked);
     if talk {
         talk_button(fb, false);
     }
