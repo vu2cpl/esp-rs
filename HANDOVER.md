@@ -710,6 +710,31 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     and Manoj expects the same: "if selected rx is not available, it
     should show all available rx". I wrongly assumed he was testing Flex
     over WireGuard: ask what he is testing before explaining a failure.
+  - **2026-11-26 night, ALL SETTINGS LOST, and the two-copy store
+    (flashed, verified):** after an evening of resets and one crash
+    (both cores in `_DoubleExceptionVector`, last log line `receiver:
+    on`, while reconnecting over the tunnel) the dial came up in setup
+    mode: the whole `dialcfg` area read back 0xFF. `Settings::save` was
+    one copy, erase then write (`FlashStorage::write`); a reset between
+    the two loses everything, and Receiver mode saves its state often.
+    Which reset did it is not known. Manoj re-entered Wi-Fi, radio IP
+    and the HA token by hand through the setup hotspot (so setup mode
+    with AP + station and the scan list **works**); menu choices (start
+    mode, brightness, saver, background) are back at defaults.
+    **Now:** `settings.rs` keeps two copies, one 4 KB sector each
+    (0x800000, 0x801000): header `KD2\n`, number (u32), length, CRC-32,
+    then the old text. `save` writes the slot that does not hold the
+    newest copy, reads it back, then counts it as newest; `load` takes
+    the valid copy with the highest number; a slot-0 `KD1\n` text (the
+    old format) counts as number 0. Verified on the dial by reading the
+    flash: slot 0 old format intact, slot 1 number 1, CRC good.
+    **Before experiments that reset the dial a lot:** `espflash
+    read-flash 0x800000 0x2000 <file>` is a backup of both copies (it
+    holds the Wi-Fi password and the HA token: chmod 600, delete after).
+    **The crash itself is open** (suspects: heap exhaustion or
+    fragmentation from a TLS reconnect every ~20 s, each boxing a
+    `TlsConnection` and its handshake future; or stack). HA address was
+    left blank after his re-setup; set to <ha-host> from the Mac.
   - **2026-11-26 night, HTTPS first test (flashed):** the handshake with
     `vu2cpl.tunnel.ubersdr.org` works (620-850 ms, ~85 ms of it blocking
     core 0: the speaker underruns twice at each handshake), the callsign
@@ -1007,8 +1032,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   secrets). The DHCP, DNS and HTTP servers are written by hand on
   `embassy-net` rather than pulling in edge-net/picoserve, to avoid
   version-matching another crate family.
-- **Settings stored as `key=value` text** in a 64 KB `dialcfg` partition at
-  0x800000 (`partitions.csv`, subtype `undefined`; espflash rejects custom
+- **Settings stored as `key=value` text, in two checked copies** (since
+  2026-11-26, see the entry on the lost settings) in a 64 KB `dialcfg`
+  partition at 0x800000 (`partitions.csv`, subtype `undefined`; espflash rejects custom
   numeric subtypes).
 - **No `client bind` by default** on the Flex link: esp32-vukeyer found it
   can wedge the radio after a GUI client restarts.

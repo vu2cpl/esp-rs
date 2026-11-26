@@ -6,6 +6,8 @@
 //! from the setup portal (shack rule: captive portal, never compile-time
 //! secrets).
 
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
 use esp_storage::FlashStorage;
 use heapless::String;
 
@@ -208,32 +210,115 @@ impl Settings {
         out
     }
 
+    /// The newest valid copy (see [`SLOTS`]); the defaults if there is none.
     pub fn load(flash: &mut FlashStorage<'_>) -> Self {
-        let mut buf = [0u8; MAX];
-        if let Err(e) = flash.read(SETTINGS_OFFSET, &mut buf) {
-            log::warn!("settings read: {e:?}");
-            return Settings::default();
+        let mut best: Option<(u32, usize, Settings)> = None;
+        for slot in 0..SLOTS {
+            if let Some((seq, st)) = read_slot(flash, slot)
+                && best.as_ref().is_none_or(|b| seq > b.0)
+            {
+                best = Some((seq, slot, st));
+            }
         }
-        let len = buf.iter().position(|&b| b == 0 || b == 0xFF).unwrap_or(MAX);
-        match core::str::from_utf8(&buf[..len]) {
-            Ok(t) if t.starts_with(MAGIC) => Settings::parse(&t[MAGIC.len()..]),
-            _ => Settings::default(),
+        match best {
+            Some((seq, slot, st)) => {
+                log::info!("settings: copy {slot}, number {seq}");
+                NEWEST.store(seq, Ordering::Relaxed);
+                NEWEST_SLOT.store(slot as u8, Ordering::Relaxed);
+                st
+            }
+            None => {
+                log::warn!("settings: no valid copy, defaults");
+                NEWEST_SLOT.store(u8::MAX, Ordering::Relaxed);
+                Settings::default()
+            }
         }
     }
 
+    /// Write a new copy into the slot that does NOT hold the newest one,
+    /// read it back, and only then count it as the newest. A restart at
+    /// any point leaves the previous copy valid.
     pub fn save(&self, flash: &mut FlashStorage<'_>) -> bool {
         let text = self.to_text();
-        let mut buf = [0u8; MAX];
-        buf[..text.len()].copy_from_slice(text.as_bytes());
-        // FlashStorage::write does read-modify-write and erases as needed.
-        match flash.write(SETTINGS_OFFSET, &buf) {
-            Ok(()) => true,
-            Err(e) => {
-                log::warn!("settings write: {e:?}");
+        let newest = NEWEST_SLOT.load(Ordering::Relaxed) as usize;
+        let slot = if newest < SLOTS { (newest + 1) % SLOTS } else { 0 };
+        let seq = NEWEST.load(Ordering::Relaxed).wrapping_add(1);
+        let mut buf = [0u8; HEAD + MAX];
+        buf[..4].copy_from_slice(MAGIC2);
+        buf[4..8].copy_from_slice(&seq.to_le_bytes());
+        buf[8..12].copy_from_slice(&(text.len() as u32).to_le_bytes());
+        buf[12..16].copy_from_slice(&crc32(text.as_bytes()).to_le_bytes());
+        buf[HEAD..HEAD + text.len()].copy_from_slice(text.as_bytes());
+        // FlashStorage::write does read-modify-write and erases as needed;
+        // only this slot's sector is touched.
+        if let Err(e) = flash.write(slot_at(slot), &buf[..HEAD + text.len()]) {
+            log::warn!("settings write: {e:?}");
+            return false;
+        }
+        match read_slot(flash, slot) {
+            Some((s, _)) if s == seq => {
+                NEWEST.store(seq, Ordering::Relaxed);
+                NEWEST_SLOT.store(slot as u8, Ordering::Relaxed);
+                true
+            }
+            _ => {
+                log::warn!("settings: copy {slot} did not read back, the old copy stays");
                 false
             }
         }
     }
+}
+
+/// Two copies of the settings, one flash sector each. Until 2026-11-26 there
+/// was one, saved by erase-then-write: a restart between the two (the dial
+/// was reset and crashed many times that evening, in Receiver mode, which
+/// saves its state often) left the area blank and every setting was lost.
+const SLOTS: usize = 2;
+const SLOT_BYTES: u32 = 0x1000;
+/// A copy's header: magic, number (newest = highest), text length, CRC-32.
+const MAGIC2: &[u8; 4] = b"KD2\n";
+const HEAD: usize = 16;
+static NEWEST: AtomicU32 = AtomicU32::new(0);
+/// The slot holding the newest valid copy (255 = none).
+static NEWEST_SLOT: AtomicU8 = AtomicU8::new(u8::MAX);
+
+fn slot_at(slot: usize) -> u32 {
+    SETTINGS_OFFSET + slot as u32 * SLOT_BYTES
+}
+
+/// A slot's copy if it is whole: its number and the settings. Slot 0 may
+/// still hold the old single-copy format (number 0).
+fn read_slot(flash: &mut FlashStorage<'_>, slot: usize) -> Option<(u32, Settings)> {
+    let mut buf = [0u8; HEAD + MAX];
+    if let Err(e) = flash.read(slot_at(slot), &mut buf) {
+        log::warn!("settings read: {e:?}");
+        return None;
+    }
+    if &buf[..4] == MAGIC2 {
+        let seq = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+        let len = u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]) as usize;
+        let crc = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        if len > MAX || crc32(&buf[HEAD..HEAD + len]) != crc {
+            return None;
+        }
+        let t = core::str::from_utf8(&buf[HEAD..HEAD + len]).ok()?;
+        return t.strip_prefix(MAGIC).map(|t| (seq, Settings::parse(t)));
+    }
+    let len = buf.iter().position(|&b| b == 0 || b == 0xFF).unwrap_or(buf.len());
+    let t = core::str::from_utf8(&buf[..len]).ok()?;
+    t.strip_prefix(MAGIC).map(|t| (0, Settings::parse(t)))
+}
+
+/// CRC-32 (IEEE), bit by bit: a few kilobytes a few times a day.
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
 }
 
 /// Decode one `application/x-www-form-urlencoded` value.
