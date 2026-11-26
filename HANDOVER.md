@@ -861,6 +861,39 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-26 late, receiver list (BUILT, NOT FLASHED, not tested on
+    the dial):** Receiver mode's menu has a second row "Choose receiver"
+    (`menu.rs`: item `RECV`, shown only in mode 2 through `order()`); it
+    opens `Menu::Receivers`: Back, "VU2CPL  home" (= setting blank), the
+    public receivers **closest first**, and a "Public list" row (fetching
+    / tap to refresh). A row is `CALL` with free/places (or "in use" /
+    "full") at its right, over "km  place". Tap = `instances::choose(url)`:
+    saves `uber_server` (core 0 does the write) and reconnects both links
+    without a restart. `src/radio/instances.rs` fetches
+    `https://instances.ubersdr.org/api/instances?online_only=true&
+    minimal=true` over `net::Conn` (TLS 1.3 AES-128-GCM OK; **HTTP/1.1
+    only**, 1.0 answers 426; body chunked, 28 KB, 75 receivers), un-chunks
+    and cuts it into objects as it arrives (never held whole), keeps
+    `Inst` x 120 in PSRAM (`InstMem`, ~60 KB with its own `TlsMem`).
+    **Closest first** needs no location setting: the directory's
+    `distance` field is km from the caller's address (at home VU2CPL is
+    first at 23 km; elsewhere whatever is near), and the list is sorted on
+    it. **Heap:** a third TLS link is not safe with ~22 KB free, so when
+    the heap is under 40 KB the audio and spectrum links are stopped for
+    the fetch (`instances::hold()`, checked in `audio::wanted` and
+    `receiver.rs`): the sound stops a few seconds while the list loads
+    over the tunnel. **Unreachable receiver:** two short failed attempts
+    in a row set `instances::OFFER` and the UI opens the list by itself
+    (Back then closes the menu). List text is now clipped inside its row
+    (`uber_menu::ListClip`), and a title "left\tright" puts the right
+    part at the row's edge. The parser was run on the Mac against the
+    real chunked reply (75 of 75 parsed, sorted, accents to plain
+    letters). `.stack` 18.5 KB. Left out of v1: favourites, LAN
+    discovery, typing an address (the setup page does that). Renders:
+    `m13`, `m14`, `m15`, `m16`. **To test on the dial:** list loads,
+    scroll with knob and finger, choose a far receiver and hear it,
+    choose home again, set a dead address on the setup page and see the
+    list open by itself.
   - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
     `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
     drop back to receive and took it for a watchdog: it was the 60 s

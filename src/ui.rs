@@ -145,6 +145,11 @@ pub struct Ui {
     m_scroll: i32,
     m_dirty: bool,
     m_edit: Option<menu::Prefs>,
+    /// The receiver list: opened by itself (Back closes the menu), the
+    /// menu's scroll to go back to, and the list version drawn.
+    m_auto: bool,
+    m_keep: i32,
+    m_seen: u32,
     /// Backlight percent (menu: Brightness) and the level last set.
     bright: u8,
     /// Screen saver state, last input, and its settings (mode, saver s,
@@ -225,6 +230,9 @@ impl Ui {
             m_scroll: 0,
             m_dirty: false,
             m_edit: None,
+            m_auto: false,
+            m_keep: 0,
+            m_seen: 0,
             bright: 100,
             saver: Saver::Awake,
             idle_at: Instant::now(),
@@ -829,6 +837,8 @@ impl Ui {
         let st = radio::snapshot();
         // The last frame was Flex TRX's picture layout, whole (see below).
         let bg_ok = core::mem::take(&mut self.bg_ok);
+        // The receiver in use was not reached: show the others.
+        self.receivers_offer();
         if self.menu != Menu::Off && self.tx_on {
             self.menu_close();
         }

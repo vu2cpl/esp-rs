@@ -32,7 +32,7 @@ use embassy_time::{Duration, Instant, Timer};
 use heapless::String;
 use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 
-use super::{Link, uber};
+use super::{Link, instances, uber};
 use crate::{audio, shared};
 
 /// Receiver mode is on (the dial is its own UberSDR client).
@@ -431,11 +431,17 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
     let mut pause = 1u64;
     // The server the receiver's name was read from (another server, another name).
     let mut named: Option<Server> = None;
+    // Attempts in a row that did not last (the receiver is down or full).
+    let mut fails = 0u8;
     loop {
         // Off: forward nothing, wait for Receiver mode.
         while !LOCAL.load(Ordering::Relaxed) {
             while IN.try_receive().is_ok() {}
             Timer::after(Duration::from_millis(200)).await;
+        }
+        // The receiver list is being fetched, or another receiver chosen.
+        while instances::hold() {
+            Timer::after(Duration::from_millis(100)).await;
         }
         log::info!("receiver: on, {} Hz", rx.tune);
         rx.changed();
@@ -448,8 +454,16 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
             rx.name.clear();
             named = Some(srv.clone());
         }
+        let began = Instant::now();
         let r = session(stack, &srv, &mut rx, mem).await;
+        if instances::hold() && LOCAL.load(Ordering::Relaxed) {
+            log::info!("receiver: links closed for the receiver list");
+            pause = 1;
+            fails = 0;
+            continue;
+        }
         if !LOCAL.load(Ordering::Relaxed) {
+            fails = 0;
             log::info!("receiver: off");
             uber::set(|s| {
                 s.connected = false;
@@ -461,9 +475,14 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
             continue;
         }
         log::warn!("receiver: spectrum ended: {r:?}");
+        // Twice in a row without getting anywhere: offer the other receivers.
+        fails = if began.elapsed() < Duration::from_secs(20) { fails.saturating_add(1) } else { 0 };
+        if fails == 2 {
+            instances::OFFER.store(true, Ordering::Relaxed);
+        }
         // Keep answering the knob (and the audio keeps playing) meanwhile.
         let until = Instant::now() + Duration::from_secs(pause);
-        while Instant::now() < until && LOCAL.load(Ordering::Relaxed) {
+        while Instant::now() < until && LOCAL.load(Ordering::Relaxed) && !instances::hold() {
             if let Either::First((c, v)) = select(IN.receive(), Timer::after(Duration::from_millis(100))).await {
                 rx.input(c, v);
             }
@@ -489,7 +508,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         if let Some(s) = audio::current_session() {
             break s;
         }
-        if !LOCAL.load(Ordering::Relaxed) {
+        if !LOCAL.load(Ordering::Relaxed) || instances::hold() {
             return Err(End::Off);
         }
         if t0.elapsed() > Duration::from_secs(8) {
@@ -533,7 +552,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
     let (mut frames, mut stat_at) = (0u32, Instant::now());
     let (mut dbg_n, mut dbg_bytes, mut dbg_last) = (0u32, 0u32, (0u8, 0u32, 0u8, 0u8));
     let res = loop {
-        if !LOCAL.load(Ordering::Relaxed) {
+        if !LOCAL.load(Ordering::Relaxed) || instances::hold() {
             let _ = ws_send(&mut sock, 0x8, &[]).await;
             break Err(End::Off);
         }

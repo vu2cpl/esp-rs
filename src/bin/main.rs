@@ -239,6 +239,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The public receiver list and its fetch buffers (~60 KB), after those.
+    let inst_mem: &'static mut radio::instances::InstMem = {
+        use radio::instances::InstMem;
+        let at = (link_mem as *mut radio::flex::LinkMem as usize + core::mem::size_of::<radio::flex::LinkMem>())
+            .next_multiple_of(core::mem::align_of::<InstMem>());
+        assert!(at + core::mem::size_of::<InstMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses. All-zero is a valid InstMem: an
+            // empty heapless Vec is length 0 over uninitialised entries.
+            let p = at as *mut InstMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -403,6 +418,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(audio_net_task(stack, audio_mem).unwrap());
     // Receiver mode: the dial as its own UberSDR client (spectrum + state).
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
+    spawner.spawn(instances_task(stack, inst_mem).unwrap());
     // The speaker's player runs on its own executor at interrupt priority,
     // so it refills the DMA buffer even while the main executor is busy:
     // decrypting one 16 KB TLS record (UberSDR through its tunnel sends the
@@ -598,6 +614,11 @@ async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
 #[embassy_executor::task]
 async fn receiver_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::receiver::RecvMem) {
     knob_dial::radio::receiver::run(stack, mem).await
+}
+
+#[embassy_executor::task]
+async fn instances_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::instances::InstMem) {
+    knob_dial::radio::instances::run(stack, mem).await
 }
 
 #[embassy_executor::task]

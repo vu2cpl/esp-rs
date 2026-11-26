@@ -16,6 +16,7 @@ pub mod tci;
 pub mod uber;
 pub mod ble;
 pub mod receiver;
+pub mod instances;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 

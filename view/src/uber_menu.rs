@@ -78,15 +78,16 @@ fn lines<S: Surface + ?Sized>(fb: &mut S, f: &LvFont, s: &str, cx: i32, cy: i32,
     }
 }
 
-/// Clip to the list box.
-struct ListClip<'a, S: Surface + ?Sized>(&'a mut S);
+/// Clip to the list box, and to the left of x = `.1` (text stays inside
+/// its row).
+struct ListClip<'a, S: Surface + ?Sized>(&'a mut S, i32);
 
 impl<S: Surface + ?Sized> Surface for ListClip<'_, S> {
     fn get(&self, x: i32, y: i32) -> u16 {
         self.0.get(x, y)
     }
     fn set(&mut self, x: i32, y: i32, c: u16) {
-        if (LIST_Y0..LIST_Y1).contains(&y) {
+        if (LIST_Y0..LIST_Y1).contains(&y) && x < self.1 {
             self.0.set(x, y, c);
         }
     }
@@ -100,20 +101,34 @@ impl<S: Surface + ?Sized> Surface for ListClip<'_, S> {
 pub fn list<S: Surface + ?Sized>(fb: &mut S, title: &str, title_col: u32, rows: &[Row], scroll: i32) {
     fill(fb);
     centre(fb, &M14, title, 180, 26, title_col);
-    let mut c = ListClip(fb);
+    let mut c = ListClip(fb, i32::MAX);
     let mut top = LIST_Y0 - scroll;
+    // Text ends this far inside the row.
+    let text_x1 = ROW_X + ROW_W - 10;
     for r in rows {
         let h = row_h(r);
         if top + h > LIST_Y0 && top < LIST_Y1 {
+            c.1 = i32::MAX;
             // A 1 px border on the bottom side only (the theme's list button).
             rbox(&mut c, ROW_X, top, ROW_W, h, 12, EDGE, 255, None, 0);
             rbox(&mut c, ROW_X, top, ROW_W, h - 1, 12, PANEL, 255, None, 0);
             // Icons in a fixed column, so the titles line up.
             centre(&mut c, &M16, r.icon, ROW_X + 15 + 9, top + h / 2 - M16.line_height / 2, TEXT);
             let tx = ROW_X + 15 + 18 + 12;
+            c.1 = text_x1;
+            // A title "left\tright": the right part sits at the row's right
+            // edge, dimmed (the receiver list's free places).
+            let (title, right) = r.title.split_once('\t').unwrap_or((r.title, ""));
+            if !right.is_empty() {
+                let w = M14.width(right);
+                M14.draw(&mut c, right, text_x1 - w, top + 11, hex565(DIM), 255);
+                c.1 = text_x1 - w - 6;
+            }
+            let r = &Row { icon: r.icon, title, value: r.value };
             match r.value {
                 Some(v) => {
                     M16.draw(&mut c, r.title, tx, top + 10, hex565(TEXT), 255);
+                    c.1 = text_x1;
                     let mut one: heapless::String<32> = heapless::String::new();
                     for ch in v.chars() {
                         let _ = one.push(if ch == '\n' { ' ' } else { ch });

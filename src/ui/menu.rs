@@ -28,6 +28,8 @@ pub(super) enum Menu {
     Sheet(usize),
     /// The mic test.
     Mic,
+    /// Receiver mode: the receivers to choose from.
+    Receivers,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -56,7 +58,9 @@ const SLEEP: usize = 11;
 const MIC: usize = 12;
 const RESTART: usize = 13;
 const CLOSE: usize = 14;
-const N_ITEMS: usize = 15;
+/// Receiver mode only (shown second, see [`order`]).
+const RECV: usize = 15;
+const N_ITEMS: usize = 16;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -74,6 +78,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f095}", "Mic test"),
     ("\u{f021}", "Restart"),
     ("\u{f00d}", "Close"),
+    ("\u{f028}", "Choose receiver"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -159,24 +164,146 @@ fn switch_row(item: usize, at: u8) -> (&'static str, &'static str, &'static str,
     }
 }
 
-/// The list; its first three rows switch the dial (see [`switch_row`]).
-fn rows(s: &Prefs, at: u8) -> [Row<'static>; N_ITEMS] {
-    core::array::from_fn(|i| {
-        if i <= SWITCH2 {
-            let (icon, title, value, _) = switch_row(i, at);
-            return Row { icon, title, value: Some(value) };
+/// The items in the order the list shows them: "Choose receiver" second,
+/// in Receiver mode only.
+fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
+    let mut v = heapless::Vec::new();
+    for i in 0..RECV {
+        let _ = v.push(i);
+        if i == BACK && at == 2 {
+            let _ = v.push(RECV);
         }
-        Row {
-            icon: ITEMS[i].0,
-            title: ITEMS[i].1,
-            value: match i {
-                CLOSE => None,
-                RESTART => Some("choose the mode"),
-                MIC => Some("level and playback"),
-                _ => current(i, s).map(|c| choices(i)[c]),
-            },
+    }
+    v
+}
+
+/// The list; three of its rows switch the dial (see [`switch_row`]).
+/// `recv` = the receiver in use, for the "Choose receiver" row.
+fn rows<'a>(s: &Prefs, at: u8, recv: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
+    order(at)
+        .into_iter()
+        .map(|i| {
+            if i <= SWITCH2 {
+                let (icon, title, value, _) = switch_row(i, at);
+                return Row { icon, title, value: Some(value) };
+            }
+            Row {
+                icon: ITEMS[i].0,
+                title: ITEMS[i].1,
+                value: match i {
+                    CLOSE => None,
+                    RESTART => Some("choose the mode"),
+                    MIC => Some("level and playback"),
+                    RECV => Some(recv),
+                    _ => current(i, s).map(|c| choices(i)[c]),
+                },
+            }
+        })
+        .collect()
+}
+
+/// The receiver in use, as the menu names it.
+fn recv_name() -> heapless::String<64> {
+    let srv = shared::settings().uber_server;
+    let mut s = heapless::String::new();
+    if srv.trim().is_empty() {
+        let _ = s.push_str(HOME_NAME);
+    } else {
+        // UberSDR's own names are "<call>.tunnel.ubersdr.org": the call says it.
+        let host = crate::net::Server::parse(&srv).host;
+        let _ = s.push_str(host.strip_suffix(".ubersdr.org").and_then(|h| h.rsplit_once('.')).map_or(host.as_str(), |(call, _)| call));
+    }
+    s
+}
+
+/// The home receiver (the setting left blank) in the receiver list.
+const HOME_NAME: &str = "VU2CPL  home";
+/// Rows of the receiver list before the public ones: Back, home.
+const RECV_HEAD: usize = 2;
+/// The most rows of it on the screen at once.
+const RECV_WIN: usize = 8;
+
+/// The receiver list's row `i`: (icon, title, value). After the public
+/// receivers comes one row for the list itself (fetching / failed / refresh).
+fn recv_row(i: usize, cur: &crate::net::Server) -> (&'static str, heapless::String<24>, heapless::String<40>) {
+    use core::fmt::Write as _;
+    use crate::radio::instances::{self as inst, State};
+    let mut title: heapless::String<24> = heapless::String::new();
+    let mut value: heapless::String<40> = heapless::String::new();
+    let n = inst::count();
+    let icon = match i {
+        0 => {
+            let _ = title.push_str("Back");
+            "\u{f053}"
         }
-    })
+        1 => {
+            let _ = title.push_str(HOME_NAME);
+            let home = crate::net::Server::parse("");
+            if *cur == home {
+                let _ = title.push_str("\tin use");
+            }
+            let _ = value.push_str(&home.host);
+            "\u{f1eb}"
+        }
+        _ if i - RECV_HEAD < n => match inst::get(i - RECV_HEAD) {
+            Some(r) => {
+                // "CALL      free/places" over "1234 km  Place" (the list
+                // cuts the place off at the row's edge).
+                let _ = title.push_str(&r.call);
+                let _ = if crate::net::Server::parse(&r.url) == *cur {
+                    write!(title, "\tin use")
+                } else if r.free == 0 && r.max > 0 {
+                    write!(title, "\tfull")
+                } else {
+                    write!(title, "\t{}/{}", r.free, r.max)
+                };
+                if r.km != u16::MAX {
+                    let _ = write!(value, "{} km  ", r.km);
+                }
+                for ch in r.loc.chars().take(30usize.saturating_sub(value.len())) {
+                    let _ = value.push(ch);
+                }
+                "\u{f028}"
+            }
+            None => "\u{f028}",
+        },
+        _ => {
+            let _ = title.push_str("Public list");
+            let _ = match inst::state() {
+                State::Fetching | State::None => write!(value, "fetching... {n}"),
+                State::Failed => write!(value, "not reached: retry"),
+                State::Ready => write!(value, "tap to refresh"),
+            };
+            "\u{f021}"
+        }
+    };
+    (icon, title, value)
+}
+
+/// Rows in the receiver list now.
+fn recv_len() -> usize {
+    RECV_HEAD + crate::radio::instances::count() + 1
+}
+
+/// Height of a row of the receiver list and the gap under it (all its rows
+/// are two-line ones but Back).
+fn recv_pitch() -> (i32, i32) {
+    let two = Row { icon: "", title: "", value: Some("") };
+    let one = Row { icon: "", title: "", value: None };
+    let gap = m::content_h(&[two, two]) - 2 * m::row_h(&two);
+    (m::row_h(&one) + gap, m::row_h(&two) + gap)
+}
+
+/// Where row `i` of the receiver list starts (px from the list's top).
+fn recv_top(i: usize) -> i32 {
+    let (first, pitch) = recv_pitch();
+    if i == 0 { 0 } else { first + (i as i32 - 1) * pitch }
+}
+
+/// The first row of the receiver list on the screen when scrolled by `scroll`.
+fn recv_first(scroll: i32) -> usize {
+    let (first, pitch) = recv_pitch();
+    if scroll < first { 0 } else { 1 + ((scroll - first) / pitch) as usize }
 }
 
 /// The settings the menu changes (a copy of the whole [`Settings`] would
@@ -300,11 +427,47 @@ impl Ui {
         self.u_full = true;
     }
 
+    /// The receiver list, from the menu or (`auto`) because the receiver
+    /// in use could not be reached. Fetches the public list if there is none.
+    pub(super) fn receivers_open(&mut self, auto: bool) {
+        use crate::radio::instances::{self as inst, State};
+        if inst::state() != State::Ready && inst::state() != State::Fetching {
+            inst::fetch();
+        }
+        self.m_keep = self.m_scroll;
+        self.menu = Menu::Receivers;
+        self.m_auto = auto;
+        self.m_scroll = 0;
+        self.m_dirty = true;
+    }
+
+    /// How far the receiver list scrolls.
+    fn recv_max(&self) -> i32 {
+        let n = recv_len();
+        let h = recv_top(n - 1) + recv_pitch().1;
+        (h - (m::LIST_Y1 - m::LIST_Y0)).max(0)
+    }
+
+    /// The receiver list was opened because the receiver was not reached.
+    pub(super) fn receivers_offer(&mut self) {
+        if crate::radio::instances::OFFER.swap(false, core::sync::atomic::Ordering::Relaxed)
+            && self.menu == Menu::Off
+            && where_now() == 2
+        {
+            log::info!("menu: receiver not reached, offering the list");
+            self.receivers_open(true);
+        }
+    }
+
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
+            Menu::Receivers => {
+                self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, self.recv_max());
+            }
             Menu::List => {
-                let r = rows(&self.cfg(), where_now());
+                let name = recv_name();
+                let r = rows(&self.cfg(), where_now(), &name);
                 let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
                 self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, max);
             }
@@ -324,9 +487,13 @@ impl Ui {
     /// A swipe drags the list with the finger.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
         if self.menu == Menu::List {
-            let r = rows(&self.cfg(), where_now());
+            let name = recv_name();
+            let r = rows(&self.cfg(), where_now(), &name);
             let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
             self.m_scroll = (self.m_scroll - dy).clamp(0, max);
+            self.m_dirty = true;
+        } else if self.menu == Menu::Receivers {
+            self.m_scroll = (self.m_scroll - dy).clamp(0, self.recv_max());
             self.m_dirty = true;
         }
     }
@@ -335,9 +502,54 @@ impl Ui {
         log::info!("menu: tap {x},{y} in {:?} (scroll {})", self.menu, self.m_scroll);
         match self.menu {
             Menu::Off => return,
+            Menu::Receivers => {
+                use crate::radio::instances as inst;
+                // The same rows as drawn: a window of the list.
+                let first = recv_first(self.m_scroll);
+                let cur = crate::net::Server::current();
+                let n = recv_len();
+                let texts: heapless::Vec<_, RECV_WIN> = (first..n.min(first + RECV_WIN)).map(|i| recv_row(i, &cur)).collect();
+                let r: heapless::Vec<Row, RECV_WIN> =
+                    texts.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (first + k > 0).then_some(v.as_str()) }).collect();
+                match m::row_at(&r, self.m_scroll - recv_top(first), x, y).map(|i| i + first) {
+                    Some(0) => {
+                        if self.m_auto {
+                            self.menu_close();
+                            return;
+                        }
+                        self.menu = Menu::List;
+                        self.m_scroll = self.m_keep;
+                    }
+                    Some(1) => {
+                        inst::choose("");
+                        self.menu_close();
+                        return;
+                    }
+                    Some(i) if i == n - 1 => {
+                        if inst::state() != inst::State::Fetching {
+                            inst::fetch();
+                            self.m_scroll = 0;
+                        }
+                    }
+                    Some(i) => {
+                        if let Some(rx) = inst::get(i - RECV_HEAD) {
+                            inst::choose(&rx.url);
+                            self.menu_close();
+                        }
+                        return;
+                    }
+                    None if !(m::LIST_Y0..m::LIST_Y1).contains(&y) => {
+                        self.menu_close();
+                        return;
+                    }
+                    None => return,
+                }
+            }
             Menu::List => {
-                let r = rows(&self.cfg(), where_now());
-                match m::row_at(&r, self.m_scroll, x, y) {
+                let name = recv_name();
+                let r = rows(&self.cfg(), where_now(), &name);
+                match m::row_at(&r, self.m_scroll, x, y).map(|i| order(where_now())[i]) {
+                    Some(RECV) => self.receivers_open(false),
                     Some(i @ (BACK | SWITCH | SWITCH2)) => {
                         let mode = switch_row(i, where_now()).3;
                         log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
@@ -418,6 +630,15 @@ impl Ui {
         if self.menu == Menu::Mic {
             self.m_dirty = true;
         }
+        // The receiver list fills in as it arrives.
+        if self.menu == Menu::Receivers {
+            let v = crate::radio::instances::version();
+            if v != self.m_seen {
+                self.m_seen = v;
+                self.m_scroll = self.m_scroll.clamp(0, self.recv_max());
+                self.m_dirty = true;
+            }
+        }
         if !self.m_dirty {
             return (0, 0);
         }
@@ -428,7 +649,24 @@ impl Ui {
             Menu::List => {
                 let at = where_now();
                 let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX][at as usize];
-                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at), self.m_scroll)
+                let name = recv_name();
+                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at, &name), self.m_scroll)
+            }
+            Menu::Receivers => {
+                use core::fmt::Write as _;
+                let first = recv_first(self.m_scroll);
+                let cur = crate::net::Server::current();
+                let n = recv_len();
+                let texts: heapless::Vec<_, RECV_WIN> = (first..n.min(first + RECV_WIN)).map(|i| recv_row(i, &cur)).collect();
+                let r: heapless::Vec<Row, RECV_WIN> =
+                    texts.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (first + k > 0).then_some(v.as_str()) }).collect();
+                let mut title: heapless::String<32> = heapless::String::new();
+                let _ = title.push_str("R E C E I V E R S");
+                let have = crate::radio::instances::count();
+                if have > 0 {
+                    let _ = write!(title, "   {have}");
+                }
+                m::list(fb, &title, ACCENT2, &r, self.m_scroll - recv_top(first))
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Mic => {

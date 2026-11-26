@@ -411,6 +411,10 @@ fn wanted() -> Option<Tune> {
     if !crate::radio::USE_UBER.load(Ordering::Relaxed) || crate::mic::TESTING.load(Ordering::Relaxed) {
         return None;
     }
+    // The receiver list is being fetched, or another receiver was chosen.
+    if crate::radio::instances::hold() {
+        return None;
+    }
     let s = uber::state();
     if !s.connected || !s.valid || s.freq == 0 {
         return None;

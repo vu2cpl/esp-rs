@@ -559,30 +559,38 @@ fn main() {
                 r[2] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
                 m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
             })),
-            ("m13-receivers.png", "Receivers: your own first, then the public list", Box::new(|f: &mut Canvas| {
+            ("m13-receivers.png", "Receivers: closest first (home, then the public list by distance)", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
-                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>  in use") },
-                    Row { icon: "\u{f028}", title: "VU2CPL", value: Some("Bengaluru  17/20") },
-                    Row { icon: "\u{f028}", title: "WESSEX", value: Some("SW England, UK  16/20") },
-                    Row { icon: "\u{f028}", title: "9A4NZ", value: Some("Podravina, Croatia  20/20") },
-                    Row { icon: "\u{f028}", title: "OE3GBB-1", value: Some("Wartmannstetten  18/20") },
-                    Row { icon: "\u{f028}", title: "EI4HQ", value: Some("Cork Harbour  19/20") },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f028}", title: "VU2CPL\tin use", value: Some("23 km  Bangalore, India") },
+                    Row { icon: "\u{f028}", title: "VU24DX\t44/50", value: Some("271 km  Kozhikode ,Kerala,India") },
+                    Row { icon: "\u{f028}", title: "SV1BTL\t49/50", value: Some("5972 km  Athens, GR") },
+                    Row { icon: "\u{f028}", title: "YO3IVV\tfull", value: Some("6034 km  Brebu, Prahova, Romania") },
                 ];
-                m::list(f, "R E C E I V E R S   74", ACCENT2, &r, 0)
+                m::list(f, "R E C E I V E R S   75", ACCENT2, &r, 0)
             })),
             ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
-                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>  in use") },
-                    Row { icon: "\u{f021}", title: "Public list", value: Some("fetching...") },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home\tin use", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f021}", title: "Public list", value: Some("fetching... 0") },
                 ];
                 m::list(f, "R E C E I V E R S", ACCENT2, &r, 0)
+            })),
+            ("m16-receivers-end.png", "Receivers: the far end of the list", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f028}", title: "IS0-HB3XDC\t25/30", value: Some("7278 km  Sas Tanchittas, Perfug") },
+                    Row { icon: "\u{f028}", title: "K3FEF\t140/200", value: Some("13350 km  Milford, PA") },
+                    Row { icon: "\u{f028}", title: "K5JBT\t20/20", value: Some("15206 km  Houston, TX") },
+                    Row { icon: "\u{f021}", title: "Public list", value: Some("tap to refresh") },
+                ];
+                m::list(f, "R E C E I V E R S   75", ACCENT2, &r, 0)
             })),
             ("m15-receiver-menu2.png", "Menu in Receiver mode: the new row", Box::new(|f: &mut Canvas| {
                 let r = [
                     rows[0],
-                    Row { icon: "\u{f028}", title: "Choose receiver", value: Some("VU2CPL  home") },
+                    Row { icon: "\u{f028}", title: "Choose receiver", value: Some("vu2cpl") },
                     rows[1],
                     Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
                     rows[3],
