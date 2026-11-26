@@ -646,6 +646,22 @@ fn pick_net(controller: &mut WifiController<'static>, tries: usize) {
     }
 }
 
+/// The radio link was up when Wi-Fi went: a session that lives through the
+/// drop (the Flex link through the VPN does: its tunnel just carries on
+/// over the new network) is marked up again when an address comes back.
+/// Without this the screen said "No Wi-Fi" with the audio playing, after
+/// the hotspot went and the dial joined home Wi-Fi (2026-11-27).
+static LINK_HELD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn wifi_lost() {
+    radio::update(|s| {
+        if s.link == radio::Link::Up {
+            LINK_HELD.store(true, core::sync::atomic::Ordering::Relaxed);
+        }
+        s.link = radio::Link::NoWifi;
+    });
+}
+
 /// Keep the station connected to the best remembered network; reconnect
 /// after drops. With more than one remembered, each try starts with a scan
 /// and goes to the strongest one heard, the next try to the next one.
@@ -655,6 +671,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
     loop {
         radio::update(|s| {
             if s.link == radio::Link::Up {
+                LINK_HELD.store(true, core::sync::atomic::Ordering::Relaxed);
                 s.link = radio::Link::NoWifi;
             }
         });
@@ -706,12 +723,12 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                     Err(e) => warn!("wifi: disconnected: {e:?}"),
                 }
                 knob_dial::radio::flexaudio::RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
-                radio::update(|s| s.link = radio::Link::NoWifi);
+                wifi_lost();
             }
             Err(e) => {
                 warn!("wifi: connect failed: {e:?}");
                 tries += 1;
-                radio::update(|s| s.link = radio::Link::NoWifi);
+                wifi_lost();
                 Timer::after(Duration::from_secs(5)).await;
             }
         }
@@ -926,6 +943,15 @@ async fn ip_task(stack: Stack<'static>) {
             let _ = write!(ip, "{}", cfg.address.address());
             info!("wifi: IP {ip}");
             shared::set_ip(&ip);
+            // A session that ended meanwhile has set its own state; one
+            // still running is up again.
+            if LINK_HELD.swap(false, core::sync::atomic::Ordering::Relaxed) {
+                radio::update(|s| {
+                    if s.link == radio::Link::NoWifi {
+                        s.link = radio::Link::Up;
+                    }
+                });
+            }
             radio::CHANGED.signal(());
         }
         stack.wait_config_down().await;

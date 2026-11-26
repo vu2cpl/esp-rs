@@ -861,6 +861,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, "No Wi-Fi" stuck after the hotspot went (fixed, flashed,
+    booted clean; the switch not yet retried):** Manoj switched the hotspot
+    off; the dial joined <home-wifi> by itself and the Flex session lived
+    on (the tunnel carried on over the new network), but `wifi_task` had
+    set `Link::NoWifi` and only a new Flex session sets `Up`. Now
+    `wifi_lost()` remembers the link was up (`LINK_HELD`) and `ip_task`
+    sets it `Up` again when an address comes back, if it is still NoWifi
+    (a session that ended meanwhile has set its own state). Boot with the
+    chosen <phone-hotspot> off: `joining <phone-hotspot> (not heard)`, then <home-wifi>.
   - **2026-11-27, RX audio dropped out on the hotspot (fixed, flashed,
     measured):** through the tunnel the dial decrypted ~1970 packets / 10 s
     at home and on the hotspot alike, but only ~1630 reached the Flex audio
