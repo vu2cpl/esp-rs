@@ -473,6 +473,20 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       waits in `send_to`, so receive packets are dropped at the dial
       (10 % got through in the dry test). Not a problem now the stream is
       off during PTT.
+  - **2026-11-26, CW and frequency:** the vukeyer keys the dial's slice
+    in CW (Manoj tried it; works). "Low power" (2 W of 8, 220 W from the
+    SPE) was **the LP-700 not on peak hold**, not the slice, the missing
+    panadapter or the break-in delay (all three were suspected, wrongly).
+    So meter readings from that morning's SSB try say nothing either.
+    His drive is rfpower 6-8 per band: the SPE gives ~500 W for 7 W.
+    **Never connect from the Mac with the dial's client id while the dial
+    is connected:** the radio drops the dial (`duplicate_client_id=1`).
+    The transmit settings (CW speed, break-in delay) are the radio's, not
+    per client: AetherSDR sets its own when it connects.
+    **Frequency memory (flashed):** each TRX session gets a new slice at
+    the radio's default (14.1345 USB). `flex.rs` now tunes it back to
+    where our slice last was (`LAST_HZ`, `LAST_MODE`, RAM only: lost at
+    power-off; `Conn::restored`).
   - How it is built: `flex.rs` in TRX sends `client gui <fixed id>`,
     `client station KnobDial`, `client udpport 4993`, subscribes, creates
     `remote_audio_rx compression=none` and `dax_tx`. `flexaudio.rs`: UDP

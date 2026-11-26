@@ -49,6 +49,14 @@ pub static KEYED: AtomicBool = AtomicBool::new(false);
 /// The radio says it is transmitting (interlock state).
 pub static ON_AIR: AtomicBool = AtomicBool::new(false);
 /// The link's own limit on one transmission, a little over the UI's 60 s.
+/// Remove our panadapter and waterfall (see `handle_line`). Keeping them
+/// was tried on 2026-11-26 for low CW power: not the cause (the LP-700 was
+/// not on peak hold).
+const REMOVE_PAN: bool = true;
+/// Where our own slice (Flex TRX) last was: Hz (0 = not known) and the
+/// mode's place in `Mode::ALL`.
+static LAST_HZ: AtomicU32 = AtomicU32::new(0);
+static LAST_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 const PTT_MAX: Duration = Duration::from_secs(65);
 /// Where the radio sends our streams (VITA-49 over UDP).
 pub const UDP_PORT: u16 = 4993;
@@ -211,6 +219,9 @@ struct Conn {
     tx_asked: bool,
     /// `stream create type=remote_audio_rx` sent, reply not yet in.
     rx_asked: bool,
+    /// Our new slice has been put back on the last frequency (and when).
+    restored: bool,
+    restore_at: Option<Instant>,
     /// Our waterfall display has been removed (see `handle_line`).
     wf_removed: bool,
     /// Handles of the GUI clients connected now.
@@ -247,6 +258,8 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         keyed: None,
         tx_asked: false,
         rx_asked: false,
+        restored: false,
+        restore_at: None,
         wf_removed: false,
         clients: [0; 6],
         swept: false,
@@ -466,6 +479,39 @@ async fn handle_line(
             let Some((_, body)) = line.split_once('|') else { return Ok(()) };
             if let Some(rest) = body.strip_prefix("slice ") {
                 slice_status(rest, c);
+                // Flex TRX: every session gets a new slice from the radio,
+                // at the radio's default (14.1345 USB). Put it back where
+                // the dial's own slice last was (Manoj, 2026-11-26: "why is
+                // it resetting every time to 14134"); after that, remember
+                // where it goes. In RAM only: lost at power-off.
+                if c.trx && let Some(i) = active_slice(&c.slices, true) {
+                    let sl = c.slices[i];
+                    if sl.freq_hz != 0 && sl.mode.is_some() {
+                        let (hz, m) = (LAST_HZ.load(Ordering::Relaxed), LAST_MODE.load(Ordering::Relaxed) as usize);
+                        if !c.restored {
+                            c.restored = true;
+                            if hz != 0 {
+                                let mut cmd: String<48> = String::new();
+                                let _ = write!(cmd, "slice tune {i} {}.{:06}", hz / 1_000_000, hz % 1_000_000);
+                                log::info!("flex: back to {hz} Hz");
+                                send(w, &mut c.seq, &cmd).await?;
+                                if let Some(mode) = Mode::ALL.get(m) {
+                                    cmd.clear();
+                                    let _ = write!(cmd, "slice set {i} mode={}", mode.flex_name());
+                                    send(w, &mut c.seq, &cmd).await?;
+                                }
+                                c.restore_at = Some(Instant::now());
+                            }
+                        } else if c.restore_at.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+                            // (Not in the 2 s after the restore: the radio's
+                            // statuses for the default arrive first.)
+                            LAST_HZ.store(sl.freq_hz, Ordering::Relaxed);
+                            if let Some(pos) = sl.mode.and_then(|m| Mode::ALL.iter().position(|x| *x == m)) {
+                                LAST_MODE.store(pos as u8, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
             } else if let Some(rest) = body.strip_prefix("display waterfall ") {
                 // Our GUI client gets a panadapter and waterfall (4 + 65..130
                 // kB/s over UDP) the dial doesn't show, and while they
@@ -477,7 +523,7 @@ async fn handle_line(
                 let mine = kv(rest, "client_handle")
                     .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
                     .is_some_and(|h| h == c.handle);
-                if c.trx && mine && !c.wf_removed && let Some(id) = rest.split(' ').next() {
+                if REMOVE_PAN && c.trx && mine && !c.wf_removed && let Some(id) = rest.split(' ').next() {
                     c.wf_removed = true;
                     let mut cmd: String<48> = String::new();
                     let _ = write!(cmd, "display panafall remove {id}");
