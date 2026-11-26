@@ -134,7 +134,7 @@ antenna. The mic's audio (compressed by a small AGC) goes out as a DAX TX
 stream; the radio's TX source is set to DAX for the transmission. While
 you transmit the dial shows the mic level, the time on the air and how
 much of the audio is getting out, and it closes the LP-700 and SPE feeds
-and the receive audio. Limits: 60 s per transmission (65 s in the link),
+and the receive audio. Limits: 180 s per transmission (185 s in the link),
 unkey on leaving the TUNE page or the mode, and when the link drops.
 CW (the keyer's) and digital modes (the Mac's) never key from the mic.
 While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller

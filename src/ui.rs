@@ -80,7 +80,7 @@ const FREQ_Y1: i32 = 205;
 
 const FRAME: Duration = Duration::from_millis(20);
 /// The longest one push-to-talk may last.
-const PTT_MAX: Duration = Duration::from_secs(60);
+const PTT_MAX: Duration = Duration::from_secs(180);
 /// Rows the scale can touch (its ends reach y 210 at +-100 degrees).
 const SCALE_ROWS: usize = 214;
 
@@ -378,7 +378,7 @@ impl Ui {
             // page or the link away.
             if let Some(at) = self.ptt {
                 if at.elapsed() >= PTT_MAX {
-                    self.ptt_stop("60 s time-out");
+                    self.ptt_stop("180 s time-out");
                 } else if self.page != Page::Tune || !Self::ptt_allowed(&radio::snapshot()) {
                     self.ptt_stop("mode, page or link changed");
                 } else if !radio::flex::PTT.load(core::sync::atomic::Ordering::Relaxed) && at.elapsed() > Duration::from_secs(1) {

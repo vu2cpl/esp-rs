@@ -48,14 +48,15 @@ pub static PTT: AtomicBool = AtomicBool::new(false);
 pub static KEYED: AtomicBool = AtomicBool::new(false);
 /// The radio says it is transmitting (interlock state).
 pub static ON_AIR: AtomicBool = AtomicBool::new(false);
-/// The link's own limit on one transmission, a little over the UI's 60 s.
+/// The link's own limit on one transmission, a little over the UI's 180 s
+/// (60 s until 2026-11-26; Manoj asked for 180).
 /// Where our own slice (Flex TRX) last was: Hz (0 = not known) and the
 /// mode's place in `Mode::ALL`.
 static LAST_HZ: AtomicU32 = AtomicU32::new(0);
 static LAST_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// The panadapter's width as the radio takes it (MHz): 200 Hz a point.
 const PAN_BW: &str = "0.048000";
-const PTT_MAX: Duration = Duration::from_secs(65);
+const PTT_MAX: Duration = Duration::from_secs(185);
 /// Where the radio sends our streams (VITA-49 over UDP).
 /// The UDP port the radio sends our streams to: a different one each
 /// boot (4993..5992, from the clock at first use). After a restart the

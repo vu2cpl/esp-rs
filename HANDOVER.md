@@ -639,6 +639,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     **Antenna (Manoj opened the second dial):** a ceramic chip antenna
     marked "C3" at the board's edge, on the side opposite the microSD
     slot, inside the knob's metal ring. That is the ~20 dB.
+  - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
+    `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
+    drop back to receive and took it for a watchdog: it was the 60 s
+    limit. The mic screen's "ON AIR n / 180 s" stays as it is (a "WD"
+    countdown was rendered and he preferred ON AIR). He confirmed the
+    dial lock on the dial: "lock tested. ptt works".
   - **2026-11-26, dial lock (flashed; approved from the render):** a
     padlock button left of TALK on the TUNE page of both Flex screens
     (`flex_view::LOCK`, `LOCK_ZONE`, `lock_button`; `Ui::locked`, RAM

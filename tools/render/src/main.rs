@@ -274,8 +274,8 @@ fn main() {
         println!("tx.png");
         // The dial's own push-to-talk (Flex TRX): no meter data.
         let mics = [
-            ("m1-talk.png", "Talking: tap STOP (or anywhere) to end", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -22.0, peak: -9.0, secs: 7, max_secs: 60, sent_pct: Some(99) }),
-            ("m2-loss.png", "Loud, and packets being lost", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_064_000, rms: -8.0, peak: -1.0, secs: 23, max_secs: 60, sent_pct: Some(71) }),
+            ("m1-talk.png", "Talking: tap STOP (or anywhere) to end", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -22.0, peak: -9.0, secs: 7, max_secs: 180, sent_pct: Some(99) }),
+            ("m2-loss.png", "Loud, and packets being lost", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_064_000, rms: -8.0, peak: -1.0, secs: 23, max_secs: 180, sent_pct: Some(71) }),
         ];
         let mut sheet = Canvas::new(mics.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
         for (i, (file, cap, t)) in mics.iter().enumerate() {
