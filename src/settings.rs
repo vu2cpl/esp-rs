@@ -365,6 +365,9 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
             "ha_host" => st.ha_host = url_decode(v),
             "uber_server" => st.uber_server = url_decode(v),
+            // Not on the page: for setting the start-up mode from a script
+            // (0 Flex Controller, 1 Uber Controller, 2 Uber Receiver, 3 Flex TRX).
+            "start_mode" => st.start_mode = url_decode::<4>(v).parse().unwrap_or(st.start_mode).min(3),
             "ha_port" => st.ha_port = url_decode::<8>(v).parse().unwrap_or(8123),
             // Like the Wi-Fi password: empty keeps the stored token.
             "ha_token" if !v.is_empty() => st.ha_token = url_decode(v),

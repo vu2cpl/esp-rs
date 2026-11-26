@@ -246,7 +246,7 @@ impl<'a> Conn<'a> {
         let ctx = TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(HwRng));
         match Box::pin(tls.open(ctx)).await {
             Ok(()) => {
-                log::info!("net: TLS to {} up in {} ms", srv.host, t0.elapsed().as_millis());
+                log::info!("net: TLS to {} up in {} ms, heap free {} B", srv.host, t0.elapsed().as_millis(), esp_alloc::HEAP.free());
                 Ok(Conn::Tls(tls))
             }
             Err(e) => {
@@ -291,6 +291,16 @@ impl<'a> Conn<'a> {
                 })?;
                 t.flush().await.map_err(|_| NetErr::Io)
             }
+        }
+    }
+
+    /// Close in good order: a plain link sends its FIN and waits a moment
+    /// for it to leave; a TLS link is dropped (its socket then closes).
+    pub async fn close(self) {
+        if let Conn::Plain(mut s) = self {
+            s.close();
+            let _ = embassy_time::with_timeout(Duration::from_millis(300), s.flush()).await;
+            s.abort();
         }
     }
 

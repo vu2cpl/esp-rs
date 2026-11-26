@@ -241,6 +241,10 @@ struct Conn {
     restore_at: Option<Instant>,
     /// Our waterfall has been slowed to nothing (see `handle_line`).
     wf_slowed: bool,
+    /// Every waterfall seen and its client (for the orphan sweep).
+    wfs: [(u32, u32); 6],
+    /// `slice create` sent for a session that came up without a slice.
+    slice_asked: bool,
     /// Our panadapter (0 = not seen yet), whether it has been sized for the
     /// dial, the centre last asked for and when.
     pan_id: u32,
@@ -286,6 +290,8 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         restored: false,
         restore_at: None,
         wf_slowed: false,
+        wfs: [(0, 0); 6],
+        slice_asked: false,
         pan_id: 0,
         pan_sized: false,
         pan_want: 0,
@@ -305,17 +311,11 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             if c.keyed.is_some() {
                 send(&mut w, &mut c.seq, "xmit 0").await?;
             }
-            if trx {
-                // Without its panadapter our slice would outlive us.
-                for i in 0..MAX_SLICES {
-                    if c.slices[i].in_use && c.slices[i].mine {
-                        let mut cmd: String<24> = String::new();
-                        let _ = write!(cmd, "slice remove {i}");
-                        send(&mut w, &mut c.seq, &cmd).await?;
-                    }
-                }
-                Timer::after(Duration::from_millis(200)).await;
-            }
+            // Our slice is left alone: it goes with our panadapter when
+            // the session ends. (While the dial removed its panafall it had
+            // to remove the slice here too; doing that with the panadapter
+            // kept made the radio remember "this client has no slice", and
+            // the next session got a panadapter and no audio, 2026-11-26.)
             return Err(End::Mode);
         }
         // The panadapter stays centred on our slice, 48 kHz wide.
@@ -468,6 +468,41 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                         }
                     }
                 }
+                if c.trx && c.subscribed && idle >= 2 {
+                    // Panafalls of clients that are gone (a dial that was
+                    // reset leaves its session, and its panadapter, on the
+                    // radio: after a few resets all four were taken).
+                    for k in 0..c.wfs.len() {
+                        let (wid, h) = c.wfs[k];
+                        if wid != 0 && h != 0 && h != c.handle && !c.clients.contains(&h) {
+                            log::warn!("flex: removing orphan panafall {wid:08X} (owner {h:08X} gone)");
+                            let mut cmd: String<48> = String::new();
+                            let _ = write!(cmd, "display panafall remove 0x{wid:08X}");
+                            c.wfs[k] = (0, 0);
+                            send(&mut w, &mut c.seq, &cmd).await?;
+                        }
+                    }
+                    // A session without a slice: with a panadapter, make
+                    // one on it; without, ask for a panafall (a slice comes
+                    // with it).
+                    if active_slice(&c.slices, true).is_none() && !c.slice_asked {
+                        c.slice_asked = true;
+                        if c.pan_id != 0 {
+                            let hz = match LAST_HZ.load(Ordering::Relaxed) {
+                                0 => 14_200_000,
+                                hz => hz,
+                            };
+                            let mut cmd: String<64> = String::new();
+                            let _ = write!(cmd, "slice create pan=0x{:08X} freq={}.{:06}", c.pan_id, hz / 1_000_000, hz % 1_000_000);
+                            log::info!("flex: no slice of our own: {cmd}");
+                            send(&mut w, &mut c.seq, &cmd).await?;
+                        } else if !c.asked_pan {
+                            c.asked_pan = true;
+                            log::info!("flex: no panadapter of our own: asking for one");
+                            send(&mut w, &mut c.seq, "display panafall create x=100 y=100").await?;
+                        }
+                    }
+                }
                 if c.subscribed && idle >= 5 {
                     idle = 0;
                     send(&mut w, &mut c.seq, "ping").await?;
@@ -570,15 +605,59 @@ async fn handle_line(
                 // the dial removed the whole panafall instead; the slice
                 // then had no panadapter, outlived our client, and went
                 // away with whichever client next got panadapter 0x40000000.
-                let mine = kv(rest, "client_handle")
-                    .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
-                    .is_some_and(|h| h == c.handle);
-                if c.trx && mine && !c.wf_slowed && let Some(id) = rest.split(' ').next() {
-                    c.wf_slowed = true;
-                    let mut cmd: String<64> = String::new();
-                    let _ = write!(cmd, "display panafall set {id} line_duration=1");
-                    log::info!("flex: {cmd}");
-                    send(w, &mut c.seq, &cmd).await?;
+                let owner = kv(rest, "client_handle").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok());
+                let mine = owner.is_some_and(|h| h == c.handle);
+                // Remember whose it is (removed ones leave the list).
+                if let Some(wid) = rest.split(' ').next().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                    if rest.contains("removed") {
+                        for e in c.wfs.iter_mut().filter(|e| e.0 == wid) {
+                            *e = (0, 0);
+                        }
+                    } else if let Some(h) = owner
+                        && !c.wfs.iter().any(|e| e.0 == wid)
+                        && let Some(e) = c.wfs.iter_mut().find(|e| e.0 == 0)
+                    {
+                        *e = (wid, h);
+                    }
+                }
+                // One panafall is ours: the first seen. The radio hands a
+                // new session every panafall its client id ever left behind
+                // (after a few resets the dial owned all four, each
+                // streaming: 220 packets a second, 2026-11-26): the others
+                // are removed.
+                if c.trx && mine && !rest.contains("removed") && let Some(id) = rest.split(' ').next() {
+                    let pan = kv(rest, "panadapter").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+                    if c.pan_id == 0 && pan != 0 {
+                        c.pan_id = pan;
+                    }
+                    let mut cmd: String<96> = String::new();
+                    // Its size and rate, if the panadapter's own status has
+                    // not done it (a panafall the radio kept for us reports
+                    // without the client handle: it then streamed at its old
+                    // size, ~100 packets a second).
+                    if !c.pan_sized && c.pan_id != 0 {
+                        c.pan_sized = true;
+                        let _ = write!(
+                            cmd,
+                            "display pan set 0x{:08X} xpixels={} ypixels={} fps=8",
+                            c.pan_id,
+                            dial_view::flex_view::PAN_W,
+                            dial_view::flex_view::PAN_LEVELS
+                        );
+                        log::info!("flex: {cmd}");
+                        send(w, &mut c.seq, &cmd).await?;
+                        cmd.clear();
+                    }
+                    if pan != 0 && pan != c.pan_id {
+                        let _ = write!(cmd, "display panafall remove {id}");
+                        log::warn!("flex: an extra panafall of ours: {cmd}");
+                        send(w, &mut c.seq, &cmd).await?;
+                    } else if !c.wf_slowed {
+                        c.wf_slowed = true;
+                        let _ = write!(cmd, "display panafall set {id} line_duration=1");
+                        log::info!("flex: {cmd}");
+                        send(w, &mut c.seq, &cmd).await?;
+                    }
                 }
             } else if let Some(rest) = body.strip_prefix("display pan ") {
                 // Our panadapter: 360 points, 200 levels, 8 frames a second
@@ -587,7 +666,7 @@ async fn handle_line(
                 let mine = kv(rest, "client_handle")
                     .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
                     .is_some_and(|h| h == c.handle);
-                if c.trx && mine && id != 0 {
+                if c.trx && mine && id != 0 && c.pan_id == 0 {
                     c.pan_id = id;
                 }
                 if c.trx && id != 0 && id == c.pan_id {
@@ -684,12 +763,6 @@ async fn handle_line(
                 // Reply to "slice list": the indices in use. Statuses for them
                 // follow from the subscription.
                 log::info!("flex: slices in use: {list}");
-                if c.trx && !c.asked_pan && list.trim().is_empty() {
-                    // The radio opened nothing for us: ask for a panadapter
-                    // (a slice comes with it).
-                    c.asked_pan = true;
-                    send(w, &mut c.seq, "display panafall create x=100 y=100").await?;
-                }
             }
         }
         _ => {}

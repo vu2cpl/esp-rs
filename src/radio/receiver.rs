@@ -482,7 +482,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         rx.name = n;
         rx.publish(false);
     }
-    let sid = audio::new_session_id();
+    let sid = audio::session_id(1);
     if !audio::register_id(stack, srv, &sid, rbuf, tbuf, tls).await {
         return Err(End::Refused);
     }
@@ -584,7 +584,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
                 left -= n;
             }
             let m = &frame[..keep];
-            // DEBUG (TLS bring-up): what arrives.
+            // What arrives, for the "silent" log line.
             dbg_n += 1;
             dbg_bytes += len as u32;
             dbg_last = (opcode, len as u32, m.first().copied().unwrap_or(0), m.get(1).copied().unwrap_or(0));
@@ -633,7 +633,9 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
             stat_at = Instant::now();
         }
     };
-    sock.abort();
+    // Say goodbye (see audio.rs).
+    let _ = embassy_time::with_timeout(Duration::from_millis(300), ws_send(&mut sock, 0x8, &[])).await;
+    sock.close().await;
     res
 }
 

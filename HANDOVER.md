@@ -710,6 +710,34 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     and Manoj expects the same: "if selected rx is not available, it
     should show all available rx". I wrongly assumed he was testing Flex
     over WireGuard: ask what he is testing before explaining a failure.
+  - **2026-11-26 night, Flex TRX after many restarts: no slice, 220
+    packets a second (fixed, flashed, verified):** the radio keeps the
+    panafalls of a GUI client id and hands them ALL to that id's next
+    session: after the evening's restarts the dial's session owned four
+    panadapters (free panadapters 0), each streaming, plus waterfalls:
+    the unexplained "110 others a second" earlier, 220 at the end. And
+    because the dial used to `slice remove` on leaving TRX, the radio
+    remembered "no slice": the session came up with panadapters and **no
+    slice, so no audio** (`slices in use:` empty, `display panafall
+    create` refused 50000009). Now `flex.rs`: the first panafall of ours
+    is THE one (`pan_id` set once, from the pan status or the waterfall
+    status' `panadapter=`), others of ours are removed (`display
+    panafall remove <wf id>`); its size / fps command is sent from
+    either status (a restored pan reports without `client_handle`); the
+    slice is no longer removed on leaving TRX; 4 s after the session is
+    quiet, a session with no slice of its own sends `slice create
+    pan=0x<pan> freq=<last or 14.2>`; panafalls of clients that are gone
+    are removed too. After: 93 others / 10 s (the 8 fps pan), 1882 audio
+    packets / 10 s, free panadapters 3.
+    Also that night: one session id per link per start
+    (`audio::session_id`), a WebSocket close before a link is dropped,
+    free heap logged at each TLS handshake, `start_mode` accepted by
+    POST /save (not on the page). **The UberSDR "no spectrum" was the
+    dial's own doing:** once it stopped reconnecting, the server sent
+    spectrum again to the Mac's test on the LAN and through the tunnel.
+    The retest of the dial over the tunnel has NOT been done (he chose
+    Flex TRX at the chooser); the setting is still the tunnel address
+    and `start_mode` 2.
   - **2026-11-26 night, ALL SETTINGS LOST, and the two-copy store
     (flashed, verified):** after an evening of resets and one crash
     (both cores in `_DoubleExceptionVector`, last log line `receiver:

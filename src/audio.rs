@@ -399,7 +399,26 @@ fn wanted() -> Option<Tune> {
     Some((s.freq, mode, s.bw_lo, s.bw_hi))
 }
 
-pub fn new_session_id() -> String<36> {
+/// The session id of the audio link (0) or the spectrum link (1): made
+/// once per start and reused at every reconnect. A fresh id each time left
+/// a dead session on the server per attempt; a spectrum link that
+/// reconnected every 20 s for 15 minutes ended with the server sending no
+/// spectrum to any new client until it was left alone (2026-11-26).
+pub fn session_id(which: usize) -> String<36> {
+    static IDS: embassy_sync::blocking_mutex::Mutex<
+        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+        core::cell::RefCell<[String<36>; 2]>,
+    > = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new([String::new(), String::new()]));
+    IDS.lock(|ids| {
+        let mut ids = ids.borrow_mut();
+        if ids[which].is_empty() {
+            ids[which] = new_session_id();
+        }
+        ids[which].clone()
+    })
+}
+
+fn new_session_id() -> String<36> {
     let rng = esp_hal::rng::Rng::new();
     let mut b = [0u8; 16];
     for c in b.chunks_mut(4) {
@@ -428,14 +447,17 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
             Timer::after(Duration::from_millis(300)).await;
         }
         stack.wait_config_up().await;
-        let sid = new_session_id();
+        let sid = session_id(0);
         // The server as the setup page has it now.
         let srv = Server::current();
         let r = async {
             register(stack, &srv, &sid, rx, tx, tls).await?;
             let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], tls).await?;
             let r = session(&mut sock, &srv, &sid, &mut dec, frame, pcm).await;
-            sock.abort();
+            // Say goodbye (a WebSocket close), so the server ends the
+            // session's stream now and not at its own time-out.
+            let _ = embassy_time::with_timeout(Duration::from_millis(300), send(&mut sock, 0x8, &[])).await;
+            sock.close().await;
             r
         }
         .await;
