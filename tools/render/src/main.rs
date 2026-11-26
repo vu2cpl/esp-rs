@@ -559,6 +559,37 @@ fn main() {
                 r[2] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
                 m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
             })),
+            ("m13-receivers.png", "Receivers: your own first, then the public list", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>  in use") },
+                    Row { icon: "\u{f028}", title: "VU2CPL", value: Some("Bengaluru  17/20") },
+                    Row { icon: "\u{f028}", title: "WESSEX", value: Some("SW England, UK  16/20") },
+                    Row { icon: "\u{f028}", title: "9A4NZ", value: Some("Podravina, Croatia  20/20") },
+                    Row { icon: "\u{f028}", title: "OE3GBB-1", value: Some("Wartmannstetten  18/20") },
+                    Row { icon: "\u{f028}", title: "EI4HQ", value: Some("Cork Harbour  19/20") },
+                ];
+                m::list(f, "R E C E I V E R S   74", ACCENT2, &r, 0)
+            })),
+            ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>  in use") },
+                    Row { icon: "\u{f021}", title: "Public list", value: Some("fetching...") },
+                ];
+                m::list(f, "R E C E I V E R S", ACCENT2, &r, 0)
+            })),
+            ("m15-receiver-menu2.png", "Menu in Receiver mode: the new row", Box::new(|f: &mut Canvas| {
+                let r = [
+                    rows[0],
+                    Row { icon: "\u{f028}", title: "Choose receiver", value: Some("VU2CPL  home") },
+                    rows[1],
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    rows[3],
+                    rows[4],
+                ];
+                m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
+            })),
             ("m11-mic.png", "Mic test, listening", Box::new(|f: &mut Canvas| m::mic_test(f, -38.0, -21.0, m::MicState::Listening, 0.0))),
             ("m12-mic-rec.png", "Mic test, recording", Box::new(|f: &mut Canvas| m::mic_test(f, -30.0, -12.0, m::MicState::Recording, 1.4))),
             ("m10-flex-menu.png", "Menu on the Flex screen", Box::new(|f: &mut Canvas| {
