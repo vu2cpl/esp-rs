@@ -59,6 +59,18 @@ macro_rules! mk_static {
 }
 
 #[allow(clippy::large_stack_frames, reason = "one-off setup in main")]
+/// After a panic, once esp-backtrace has printed the message and the
+/// backtrace: restart the dial. Before 2026-11-27 a panic halted it, and
+/// away from home a frozen dial needed someone to power it off and on.
+/// The pause keeps a crash at boot from looping too fast and leaves time
+/// for the log to go out.
+#[unsafe(no_mangle)]
+extern "Rust" fn custom_halt() -> ! {
+    esp_println::println!("panic: restarting in 2 s");
+    esp_hal::delay::Delay::new().delay_millis(2000);
+    esp_hal::system::software_reset()
+}
+
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     // Our own log writer: esp-println's waits with interrupts off (see shared.rs).
@@ -1001,3 +1013,4 @@ async fn knob_task(cw: Input<'static>, ccw: Input<'static>, lpwr: esp_hal::perip
 async fn i2c_task(i2c: I2c<'static, Async>, int: Input<'static>, haptic: bool) {
     hw::i2c_task(i2c, int, haptic).await
 }
+

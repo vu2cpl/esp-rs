@@ -33,6 +33,8 @@ esp-backtrace = { version = "0.20.0", features = [
   "esp32s3",
   "panic-handler",
   "println",
+  # A panic restarts the dial (main.rs `custom_halt`) instead of halting it.
+  "custom-halt",
 ] }
 esp-println = { version = "0.18.0", features = ["esp32s3", "log-04"] }
 # for more networking protocol support see https://crates.io/crates/edge-net

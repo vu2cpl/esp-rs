@@ -861,6 +861,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, a panic restarts the dial (flashed, tested):** Manoj
+    agreed ("Yes, add it"). esp-backtrace feature `custom-halt`; main.rs
+    `custom_halt()` prints "panic: restarting in 2 s", waits 2 s (no tight
+    loop on a crash at boot; the log gets out) and calls `software_reset`.
+    The message and backtrace still print first. Tested with a temporary
+    build that panicked 30 s after boot: `rst:0x3 (RTC_SW_SYS_RST)`, back on
+    the hotspot in UberSDR Receiver; then the real build flashed, no crash.
+    A frozen dial now means a real hang (the TIMG1 guard's case), not a
+    panic.
   - **2026-11-27, frozen dial = out of heap in UberSDR Receiver (fixed,
     flashed, verified):** "memory allocation of 712 bytes failed" in
     `net::Conn::open` (TLS `Box::pin(tls.open)`) from `receiver::describe`,
@@ -872,8 +881,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `End::Mode` when an UberSDR mode starts, and `wg::wanted()` / the
     tunnel loop stop in the UberSDR modes. Verified: Receiver on the hotspot
     with no tunnel (TLS up, heap free 26-37 KB), then Flex TRX brought the
-    tunnel up. Open idea (not done): restart on panic instead of halting
-    (esp-backtrace `custom-halt` -> `software_reset`).
+    tunnel up.
   - **2026-11-27, "No Wi-Fi" stuck after the hotspot went (fixed, flashed,
     booted clean; the switch not yet retried):** Manoj switched the hotspot
     off; the dial joined <home-wifi> by itself and the Flex session lived
