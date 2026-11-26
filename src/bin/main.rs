@@ -71,7 +71,13 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     info!("knob-dial {} starting", env!("CARGO_PKG_VERSION"));
-    info!("reset reason: {:?}", esp_hal::system::reset_reason());
+    {
+        use core::fmt::Write as _;
+        let mut r: heapless::String<32> = heapless::String::new();
+        let _ = write!(r, "{:?}", esp_hal::system::reset_reason());
+        info!("reset reason: {r}");
+        shared::set_reset_reason(&r);
+    }
 
     // ---- settings
     // The UI runs on the second core, and esp-storage refuses to write flash
@@ -593,14 +599,13 @@ async fn save_task() {
     shared::save_task().await
 }
 
-/// The guard's timer, its view of `lag_task`'s heartbeat, the seconds the
-/// heartbeat has stood still, and how often it re-armed the scheduler.
+/// The guard's timer, its view of `lag_task`'s heartbeat and the seconds the
+/// heartbeat has stood still (the re-arm count is `shared::GUARD_REARMS`).
 static GUARD: critical_section::Mutex<core::cell::RefCell<Option<esp_hal::timer::PeriodicTimer<'static, esp_hal::Blocking>>>> =
     critical_section::Mutex::new(core::cell::RefCell::new(None));
 static BEAT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static BEAT_SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static STALE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-static REARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 #[esp_hal::handler]
 fn guard_tick() {
@@ -617,7 +622,7 @@ fn guard_tick() {
     }
     let n = STALE.fetch_add(1, Relaxed) + 1;
     if n == 2 || n == 4 {
-        REARMS.fetch_add(1, Relaxed);
+        shared::GUARD_REARMS.fetch_add(1, Relaxed);
         esp_rtos::rearm_alarm();
     } else if n >= 8 {
         esp_hal::system::software_reset();
@@ -635,7 +640,7 @@ async fn lag_task() {
         worst = worst.max(t.elapsed().as_micros().saturating_sub(5000));
         BEAT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if since.elapsed() >= Duration::from_secs(10) {
-            let rearms = REARMS.load(core::sync::atomic::Ordering::Relaxed);
+            let rearms = shared::GUARD_REARMS.load(core::sync::atomic::Ordering::Relaxed);
             if rearms > 0 {
                 warn!("guard: re-armed the scheduler's timer {rearms} times since start");
             }

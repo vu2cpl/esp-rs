@@ -139,6 +139,26 @@ async fn handle(
         return Ok(());
     }
 
+    // Health in one line of text, readable without the USB log (reading
+    // that restarts the dial): `curl http://<dial>/status`.
+    if head.starts_with("GET /status") {
+        use core::sync::atomic::Ordering::Relaxed;
+        let st = crate::radio::snapshot();
+        let mut t: String<256> = String::new();
+        let _ = write!(
+            t,
+            "up {} s; last start: {}; guard re-arms: {}; wifi {} dBm; radio link {:?}; mode {}; freq {} Hz\n",
+            embassy_time::Instant::now().as_secs(),
+            shared::reset_reason().as_str(),
+            shared::GUARD_REARMS.load(Relaxed),
+            crate::radio::flexaudio::RSSI.load(Relaxed),
+            st.link,
+            crate::radio::mode_now(),
+            st.freq_hz
+        );
+        return send(sock, "200 OK", t.as_bytes()).await;
+    }
+
     // Anything else (including phones' captive-portal probes) gets the form.
     form(&shared::settings(), page);
     send(sock, "200 OK", page.as_bytes()).await

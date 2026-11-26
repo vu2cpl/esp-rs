@@ -211,3 +211,22 @@ pub fn log_init() {
     let _ = log::set_logger(&LOG);
     log::set_max_level(log::LevelFilter::Info);
 }
+
+// ---- Health, for the web page's /status ----------------------------------
+
+/// How often the guard re-armed the scheduler's timer since start.
+pub static GUARD_REARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Why the chip last started (set once at boot).
+static RESET_REASON: Mutex<CriticalSectionRawMutex, RefCell<String<32>>> = Mutex::new(RefCell::new(String::new()));
+
+pub fn set_reset_reason(s: &str) {
+    RESET_REASON.lock(|r| {
+        let mut r = r.borrow_mut();
+        r.clear();
+        let _ = r.push_str(&s[..s.len().min(32)]);
+    });
+}
+
+pub fn reset_reason() -> String<32> {
+    RESET_REASON.lock(|r| r.borrow().clone())
+}
