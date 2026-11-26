@@ -557,6 +557,19 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     **How to measure a real transmission:** `python3 tools/logser.py
     <file> 300` in the background (it restarts the dial), ask him to
     transmit, then grep `flex audio: tx` (sent / waits / rssi per 2 s).
+  - **2026-11-26, first clean transmissions (TALK, hand off the dial):**
+    18.6 s and 7.4 s, **375-379 of 375 packets in every 2 s window, no
+    waits, RSSI -60 to -65 dBm** (the dial had also been moved: it read
+    -70 to -90 earlier in the day). Manoj: "working fine". So the
+    transmit path is sound when the signal is; position and the hand on
+    the dial are what broke it. (Lines with ~41 sent were the 10 s line
+    zeroing the shared counter: fixed in the code, **not yet flashed**.)
+    Open: about 110 "other" UDP packets a second arrive in receive
+    (expected 8 pan frames): find what they are (pan fps not kept at 8?
+    meters?). **A total freeze once** after some minutes on receive
+    (nothing on the log, USB still up, radio still listing the session;
+    reset over USB): cause unknown, a 25 min recording after it stayed
+    clean; suspect core 1's stack (20 KB) on the new drawing path.
   - **2026-11-26, "no rx now" after a restart:** the radio answered
     `client udpport 4993` with `500000A9 Port/IP pair already in use`: it
     still held the dial's session from before the restart. The new

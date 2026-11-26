@@ -144,6 +144,9 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut prev = 0i32;
     let mut out = [0u8; 28 + TX_SAMPLES * 2];
     let (mut fill, mut count, mut sent) = (0usize, 0u32, 0u32);
+    // Packets sent since the 10 s line (its own count: sharing `sent` zeroed
+    // the 2 s window and showed "AUDIO SENT 10%" once every 10 s).
+    let mut sent10 = 0u32;
     let (mut blocks, mut fails, mut slow, mut tx_at) = (0u32, 0u32, 0u32, Instant::now());
     // Sends that had to wait (over 5 ms): how many, and their total time.
     let (mut waits, mut wait_us) = (0u32, 0u32);
@@ -231,7 +234,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                             out[16..28].fill(0);
                             let t0 = Instant::now();
                             match sock.send_to(&out, to).await {
-                                Ok(()) => sent += 1,
+                                Ok(()) => {
+                                    sent += 1;
+                                    sent10 += 1;
+                                }
                                 Err(e) => {
                                     fails += 1;
                                     if fails == 1 {
@@ -315,10 +321,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             playing = false;
         }
         if stat_at.elapsed() >= Duration::from_secs(10) {
-            if pkts + other + sent > 0 {
-                log::info!("flex audio: {pkts} audio packets, {other} others, {sent} sent in 10 s");
+            if pkts + other + sent10 > 0 {
+                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s");
             }
-            (pkts, other, sent, stat_at) = (0, 0, 0, Instant::now());
+            (pkts, other, sent10, stat_at) = (0, 0, 0, Instant::now());
         }
     }
 }
