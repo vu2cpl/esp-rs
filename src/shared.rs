@@ -246,3 +246,41 @@ pub fn set_freeze_note(s: &str) {
 pub fn freeze_note() -> String<128> {
     FREEZE_NOTE.lock(|r| r.borrow().clone())
 }
+
+// ---- The Wi-Fi networks the dial hears, for the setup page ---------------
+
+/// A network: its name and the strongest signal heard for it, dBm.
+pub type Net = (String<32>, i8);
+static NETS: Mutex<CriticalSectionRawMutex, RefCell<heapless::Vec<Net, 10>>> = Mutex::new(RefCell::new(heapless::Vec::new()));
+/// The setup page asks for a new scan; the task that owns the radio does it.
+pub static SCAN: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
+/// A scan has finished (its result is in [`nets`]).
+pub static SCAN_DONE: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
+
+/// Start a new list (a scan's results follow with [`net_seen`]).
+pub fn nets_clear() {
+    NETS.lock(|n| n.borrow_mut().clear());
+}
+
+/// One access point heard: kept once per name, with its best signal,
+/// strongest first. Hidden (empty) names are left out.
+pub fn net_seen(ssid: &str, dbm: i8) {
+    if ssid.is_empty() {
+        return;
+    }
+    NETS.lock(|n| {
+        let mut n = n.borrow_mut();
+        if let Some(e) = n.iter_mut().find(|e| e.0.as_str() == ssid) {
+            e.1 = e.1.max(dbm);
+        } else {
+            let mut name: String<32> = String::new();
+            let _ = name.push_str(&ssid[..ssid.len().min(32)]);
+            let _ = n.push((name, dbm));
+        }
+        n.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    });
+}
+
+pub fn nets() -> heapless::Vec<Net, 10> {
+    NETS.lock(|n| n.borrow().clone())
+}

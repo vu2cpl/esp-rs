@@ -681,6 +681,32 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     **Unproven until the watch shows no guard restarts** (`freezes N` on
     /status stays, uptime keeps climbing). `tools`: the watch is
     `curl /status` once a minute.
+  - **2026-11-26 night, Wi-Fi scan list on the setup page (built, NOT
+    flashed):** the page lists up to 10 networks the dial hears
+    (strongest first, name and dBm; tap = fills "Wi-Fi network") with a
+    "Scan again" link (`GET /?scan=1`: `shared::SCAN` -> the task that
+    owns the controller runs `scan_nets` -> `SCAN_DONE`; 2-3 s, audio
+    pauses). Normal mode: the scan after connect fills the list. **Setup
+    mode now asks for AP + station** (`WifiConfig::AccessPointStation`,
+    falls back to AP only if refused) so it can scan once at its start
+    and on request: **untested**; if setup mode misbehaves, that is the
+    place to look. `shared::NETS` (10 x (name, dBm)).
+    **Core 0 stack watch:** each `http_task` holds its `handle` future:
+    a `String<420>` local there cost 4 x 656 B; /status now writes into
+    the worker's page buffer. `.stack` 18.4 KB (19.7 before; 16.0 with
+    the careless version).
+    **Phone hotspot try (same night):** the dial joined his phone's
+    hotspot at once. UberSDR Receiver mode stayed on "Connecting": its
+    server is the constant `audio::SERVER` <ubersdr-host>:8080. His
+    public address is **https://vu2cpl.tunnel.ubersdr.org** (HTTP 308 ->
+    HTTPS; TLS 1.3, Let's Encrypt), so Receiver mode away from home needs
+    a server setting, DNS and TLS 1.3 (`embedded-tls` candidate; buffers
+    in PSRAM; first version without certificate checking). madpsy's
+    firmware has a receiver picker (`instances.ubersdr.org`, LAN ones
+    first, favourites: `src/ui/screen_picker.cpp`, `src/app/instances.*`)
+    and Manoj expects the same: "if selected rx is not available, it
+    should show all available rx". I wrongly assumed he was testing Flex
+    over WireGuard: ask what he is testing before explaining a failure.
   - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
     `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
     drop back to receive and took it for a watchdog: it was the 60 s

@@ -344,7 +344,12 @@ async fn main(spawner: Spawner) -> ! {
         let ap = AccessPointConfig::default()
             .with_ssid(portal::AP_SSID.try_into().unwrap())
             .with_authentication(AuthenticationMethodConfig::Wpa2Personal(portal::AP_PASS.try_into().unwrap()));
-        controller.set_config(&WifiConfig::AccessPoint(ap)).expect("ap config");
+        // Access point plus an idle station, so setup mode can scan for
+        // the list on its page; plain access point if the radio refuses.
+        if let Err(e) = controller.set_config(&WifiConfig::AccessPointStation(StationConfig::default(), ap.clone())) {
+            warn!("setup: AP+station refused ({e:?}), AP only: no network list");
+            controller.set_config(&WifiConfig::AccessPoint(ap)).expect("ap config");
+        }
         let net = embassy_net::Config::ipv4_static(StaticConfigV4 {
             address: Ipv4Cidr::new(portal::AP_IP, 24),
             gateway: Some(portal::AP_IP),
@@ -493,6 +498,22 @@ async fn net_task(mut runner: Runner<'static, Interface>) {
     runner.run().await
 }
 
+/// Scan every channel: the log gets each access point, the setup page's
+/// list each network name with its best signal.
+async fn scan_nets(controller: &mut WifiController<'static>) {
+    match controller.scan_async(&esp_radio::wifi::scan::ScanConfig::default().with_max(24)).await {
+        Ok(aps) => {
+            shared::nets_clear();
+            for a in aps {
+                info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
+                shared::net_seen(a.ssid.as_str(), a.signal_strength);
+            }
+        }
+        Err(e) => warn!("wifi: scan: {e:?}"),
+    }
+    shared::SCAN_DONE.signal(());
+}
+
 /// Keep the station connected; reconnect after drops.
 #[embassy_executor::task]
 async fn wifi_task(mut controller: WifiController<'static>) {
@@ -512,20 +533,14 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                 // What the dial hears, once, for the log: its antenna is weak (about
                 // 20 dB below the Mac beside it, 2026-11-26).
                 if !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed) {
-                    match controller.scan_async(&esp_radio::wifi::scan::ScanConfig::default().with_max(24)).await {
-                        Ok(aps) => {
-                            for a in aps {
-                                info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
-                            }
-                        }
-                        Err(e) => warn!("wifi: scan: {e:?}"),
-                    }
+                    scan_nets(&mut controller).await;
                 }
                 // The signal, every 2 s, for the transmit log line.
                 let gone = loop {
-                    match embassy_futures::select::select(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2))).await {
-                        embassy_futures::select::Either::First(d) => break d,
-                        embassy_futures::select::Either::Second(()) => {
+                    use embassy_futures::select::{Either3, select3};
+                    match select3(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2)), shared::SCAN.wait()).await {
+                        Either3::First(d) => break d,
+                        Either3::Second(()) => {
                             if let Ok(r) = controller.rssi()
                                 && knob_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
                             {
@@ -533,6 +548,8 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                                 knob_dial::radio::CHANGED.signal(());
                             }
                         }
+                        // The setup page's "Scan again".
+                        Either3::Third(()) => scan_nets(&mut controller).await,
                     }
                 };
                 match gone {
@@ -722,9 +739,14 @@ async fn spe_task(stack: Stack<'static>) {
 }
 
 #[embassy_executor::task]
-async fn ap_keep(_controller: WifiController<'static>) {
+async fn ap_keep(mut controller: WifiController<'static>) {
+    // One scan as setup mode starts (before a phone has joined: a scan
+    // takes the radio off the hotspot's channel for a moment), then only
+    // when the page asks.
+    Timer::after(Duration::from_secs(2)).await;
     loop {
-        Timer::after(Duration::from_secs(3600)).await;
+        scan_nets(&mut controller).await;
+        shared::SCAN.wait().await;
     }
 }
 

@@ -144,10 +144,15 @@ async fn handle(
     if head.starts_with("GET /status") {
         use core::sync::atomic::Ordering::Relaxed;
         let st = crate::radio::snapshot();
-        let mut t: String<420> = String::new();
-        let note = shared::freeze_note();
-        if !note.is_empty() {
-            let _ = write!(t, "last freeze: {}\n", note.as_str());
+        // Built in the worker's page buffer: a local string here would sit
+        // in every worker's task (core 0's stack space pays for those).
+        let t = &mut *page;
+        t.clear();
+        {
+            let note = shared::freeze_note();
+            if !note.is_empty() {
+                let _ = write!(t, "last freeze: {}\n", note.as_str());
+            }
         }
         let _ = write!(
             t,
@@ -161,6 +166,14 @@ async fn handle(
             st.freq_hz
         );
         return send(sock, "200 OK", t.as_bytes()).await;
+    }
+
+    // "Scan again": ask the task that owns the radio, wait for it (a scan
+    // takes 2-3 s; audio pauses meanwhile), then show the form.
+    if head.starts_with("GET /?scan") {
+        shared::SCAN_DONE.reset();
+        shared::SCAN.signal(());
+        let _ = embassy_time::with_timeout(Duration::from_secs(8), shared::SCAN_DONE.wait()).await;
     }
 
     // Anything else (including phones' captive-portal probes) gets the form.
@@ -215,6 +228,22 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str("<label>Wi-Fi network<input name=ssid value=\"");
     esc(p, &st.ssid);
     let _ = p.push_str("\" required maxlength=32></label>");
+    // The networks the dial hears (2.4 GHz only): tap one to put its name
+    // in. Ten at most and lean markup: the page has to fit FORM_MAX, and
+    // every worker's page buffer comes off core 0's stack space.
+    let nets = shared::nets();
+    let _ = p.push_str("<style>.n{margin:.2em .3em .2em 0;padding:.3em .6em;font-size:.9em}</style><p style=\"margin:.2em 0\"><small>Networks the dial hears (2.4 GHz), strongest first. Tap one to use it. <a href=\"/?scan=1\" style=\"color:#58a6ff\">Scan again</a></small><br>");
+    if nets.is_empty() {
+        let _ = p.push_str("<small>(no scan yet)</small>");
+    }
+    for (name, dbm) in nets.iter().take(10) {
+        let _ = p.push_str("<button type=button class=n data-s=\"");
+        esc(p, name);
+        let _ = p.push_str("\" onclick=\"ssid.value=this.dataset.s\">");
+        esc(p, name);
+        let _ = write!(p, " {dbm}</button>");
+    }
+    let _ = p.push_str("</p>");
     let _ = p.push_str("<label>Wi-Fi password<input name=pass type=password maxlength=63 placeholder=\"");
     let _ = p.push_str(if st.pass.is_empty() { "" } else { "(unchanged)" });
     let _ = p.push_str("\"></label><fieldset><legend>Link</legend>");
