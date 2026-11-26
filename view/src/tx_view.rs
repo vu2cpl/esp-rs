@@ -71,7 +71,7 @@ pub struct Spe {
 
 /// A full scale for `w` watts: the first of these above it with headroom.
 pub fn scale_for(w: f32) -> f32 {
-    const S: [f32; 9] = [10.0, 25.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 1500.0, 2000.0];
+    const S: [f32; 10] = [10.0, 25.0, 50.0, 100.0, 200.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0];
     S.iter().copied().find(|s| w <= s * 0.9).unwrap_or(3000.0)
 }
 
@@ -108,18 +108,20 @@ fn spoke<D: Target>(fb: &mut D, deg: f32, r0: f32, r1: f32, c: Rgb565, w: u32) {
     let _ = Line::new(p(r0), p(r1)).into_styled(PrimitiveStyle::with_stroke(c, w)).draw(fb);
 }
 
-fn rim<D: Target>(fb: &mut D, avg: f32, peak: f32) {
+fn rim<D: Target>(fb: &mut D, avg: f32, hold: f32) {
+    // The arc is the peak hold (Manoj 2026-11-26: "dial arc still is on avg
+    // power"); the average is a cyan tick on it (LP-700-App's avg colour).
     // Half-degree steps: whole degrees left gaps at this radius.
     let n = (RIM_SWEEP * 2.0) as i32;
-    let fill = (avg.clamp(0.0, 1.0) * n as f32) as i32;
+    let fill = (hold.clamp(0.0, 1.0) * n as f32) as i32;
     for i in 0..=n {
         let c = if i <= fill && fill > 0 { ramp(i as f32 / n as f32) } else { G_TRACK };
         spoke(fb, RIM_A0 + i as f32 * 0.5, RIM_R0, RIM_R1, c, 3);
     }
-    if peak > 0.0 {
-        // Peak: an orange tick across the track (LP-700-App's peak colour).
-        let a = RIM_A0 + RIM_SWEEP * peak.clamp(0.0, 1.0);
-        spoke(fb, a, RIM_R0 - 6.0, RIM_R1 + 2.0, A_ORANGE, 4);
+    if avg > 0.0 {
+        let a = RIM_A0 + RIM_SWEEP * avg.clamp(0.0, 1.0);
+        spoke(fb, a, RIM_R0 - 7.0, RIM_R1 + 1.0, BG, 7);
+        spoke(fb, a, RIM_R0 - 6.0, RIM_R1 + 1.0, A_CYAN, 3);
     }
 }
 
@@ -145,7 +147,11 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
         Some(lp) => {
             rim(fb, lp.avg / lp.scale, lp.hold / lp.scale);
             // Big peak-hold power, white, grey unit.
-            text(fb, &F_TINY, "PEAK HOLD", 180, 68, G_LABEL);
+            // The label says what the big number is and the arc's full
+            // scale (it ranges by itself, as the LP-700 and the SPE do).
+            let mut l: String<32> = String::new();
+            let _ = write!(l, "PEAK HOLD    scale {} W", libm::roundf(lp.scale) as i32);
+            text(fb, &F_TINY, &l, 180, 68, G_LABEL);
             let mut p: String<8> = String::new();
             let _ = write!(p, "{}", libm::roundf(lp.hold) as i32);
             let pw = width(&F_BIG, &p);

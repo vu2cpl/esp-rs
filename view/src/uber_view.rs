@@ -827,21 +827,35 @@ pub fn draw<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, wf: Op
 /// Spectrum, scale, waterfall, passband, marker and the rim.
 pub fn background<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, wf: Option<&mut Waterfall<'_>>) {
     let live = st.connected && st.valid;
-
-    // Background rows, passband and marker.
     match wf {
         Some(wf) => {
+            picture(fb, wf, live, st.freq, st.bw_lo, st.bw_hi);
+            rim(fb, st, ui, wf);
+        }
+        None => {
+            for y in 0..360 {
+                fb.put_row(y, &[0u16; W]);
+            }
+        }
+    }
+}
+
+/// The background picture alone: spectrum, scale and waterfall rows with
+/// the passband shaded and the tuned frequency marked. Flex TRX uses it too.
+pub fn picture<S: Surface + ?Sized>(fb: &mut S, wf: &mut Waterfall<'_>, live: bool, freq: u32, bw_lo: i32, bw_hi: i32) {
+    {
+        {
             wf.scale_update();
             let div = rgb565(14, 20, 34).swap_bytes();
-            let (pb, mk) = if live && wf.bg != Bg::Off && wf.span != 0 && st.freq != 0 {
-                let mut x0 = wf.x_of(st.freq as i64 + st.bw_lo as i64);
-                let mut x1 = wf.x_of(st.freq as i64 + st.bw_hi as i64);
+            let (pb, mk) = if live && wf.bg != Bg::Off && wf.span != 0 && freq != 0 {
+                let mut x0 = wf.x_of(freq as i64 + bw_lo as i64);
+                let mut x1 = wf.x_of(freq as i64 + bw_hi as i64);
                 if x1 - x0 < 2 {
                     x1 = x0 + 2;
                 }
                 x0 = x0.clamp(0, 360);
                 x1 = x1.clamp(0, 360);
-                let m = wf.x_of(st.freq as i64);
+                let m = wf.x_of(freq as i64);
                 (Some((x0, x1)), (0..359).contains(&m).then_some(m))
             } else {
                 (None, None)
@@ -876,12 +890,6 @@ pub fn background<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi, 
                     }
                 }
                 fb.put_row_be(y as i32, &out);
-            }
-            rim(fb, st, ui, wf);
-        }
-        None => {
-            for y in 0..360 {
-                fb.put_row(y, &[0u16; W]);
             }
         }
     }

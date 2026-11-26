@@ -552,8 +552,8 @@ async fn handle_line(
                     send(w, &mut c.seq, &cmd).await?;
                 }
             } else if let Some(rest) = body.strip_prefix("display pan ") {
-                // Our panadapter: 240 points by 50 rows, 8 frames a second
-                // (~4 kB/s), 48 kHz wide, for the TUNE page's strip.
+                // Our panadapter: 360 points, 200 levels, 8 frames a second
+                // (~6 kB/s), 48 kHz wide, for the picture behind the screen.
                 let id = rest.split(' ').next().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
                 let mine = kv(rest, "client_handle")
                     .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
@@ -568,6 +568,12 @@ async fn handle_line(
                     if let Some(hz) = kv(rest, "bandwidth").and_then(mhz_str_to_hz) {
                         super::flexaudio::PAN_SPAN.store(hz, Ordering::Relaxed);
                     }
+                    if let Some(v) = kv(rest, "min_dbm").and_then(|v| v.parse::<f32>().ok()) {
+                        super::flexaudio::PAN_MIN.store(v as i32, Ordering::Relaxed);
+                    }
+                    if let Some(v) = kv(rest, "max_dbm").and_then(|v| v.parse::<f32>().ok()) {
+                        super::flexaudio::PAN_MAX.store(v as i32, Ordering::Relaxed);
+                    }
                     if !c.pan_sized {
                         c.pan_sized = true;
                         let mut cmd: String<96> = String::new();
@@ -575,7 +581,7 @@ async fn handle_line(
                             cmd,
                             "display pan set 0x{id:08X} xpixels={} ypixels={} fps=8",
                             dial_view::flex_view::PAN_W,
-                            dial_view::flex_view::PAN_H
+                            dial_view::flex_view::PAN_LEVELS
                         );
                         log::info!("flex: {cmd}");
                         send(w, &mut c.seq, &cmd).await?;

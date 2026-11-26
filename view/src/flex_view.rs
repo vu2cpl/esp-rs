@@ -111,12 +111,16 @@ pub fn top<D: Target>(fb: &mut D, t: &Top) {
 
 // ---- The panadapter strip (Flex TRX, TUNE page) -------------------------
 
-/// Points across: the radio is asked for this many (`xpixels`).
-pub const PAN_W: usize = 240;
+/// Points across: the radio is asked for this many (`xpixels`), one per
+/// screen column of the background picture.
+pub const PAN_W: usize = 360;
+/// Rows the radio is asked for (`ypixels`): the level's resolution.
+pub const PAN_LEVELS: i32 = 200;
+/// Points the small strip shows (every third of the radio's two).
+pub const STRIP_W: usize = 240;
 /// The strip, between the frequency and the page bar.
 pub const PAN_X: i32 = 60;
 pub const PAN_Y: i32 = 212;
-/// Its height; the radio is asked for `ypixels` = this.
 pub const PAN_H: i32 = 50;
 /// The last row the strip uses (for partial redraws).
 pub const PAN_END: usize = (PAN_Y + PAN_H + 2) as usize;
@@ -124,7 +128,7 @@ pub const PAN_END: usize = (PAN_Y + PAN_H + 2) as usize;
 /// One frame of the radio's panadapter.
 pub struct Pan<'a> {
     /// A y pixel per point as the radio sends it: 0 = top (strongest),
-    /// `PAN_H - 1` = bottom.
+    /// `PAN_LEVELS - 1` = bottom.
     pub bins: &'a [u8],
     /// The strip's centre and width, Hz.
     pub center_hz: u32,
@@ -142,7 +146,7 @@ pub struct Pan<'a> {
 /// spectrum filled sky blue with a bright edge, and the tuned frequency as
 /// a teal line.
 pub fn pan<D: Target>(fb: &mut D, p: &Pan) {
-    let (x0, y0, w, h) = (PAN_X, PAN_Y, PAN_W as i32, PAN_H);
+    let (x0, y0, w, h) = (PAN_X, PAN_Y, STRIP_W as i32, PAN_H);
     let _ = Rectangle::new(Point::new(x0, y0), Size::new(w as u32, h as u32)).into_styled(PrimitiveStyle::with_fill(P_PANEL)).draw(fb);
     // Frequency -> x. The span is never 0 in use.
     let span = p.span_hz.max(1) as i64;
@@ -158,10 +162,10 @@ pub fn pan<D: Target>(fb: &mut D, p: &Pan) {
     }
     // Spectrum: a filled column per point, a brighter pixel pair on top.
     let fill = tint(P_SKY, 38);
-    let n = p.bins.len().min(PAN_W);
-    for (i, &b) in p.bins[..n].iter().enumerate() {
-        let top = (b as i32).clamp(0, h - 1);
-        let x = x0 + (i as i32 * w) / n as i32;
+    let n = p.bins.len().max(1);
+    for x in x0..x0 + w {
+        let b = p.bins.get(((x - x0) as usize * n) / w as usize).copied().unwrap_or(255);
+        let top = (b as i32 * h / PAN_LEVELS).clamp(0, h - 1);
         let col_h = h - top;
         if col_h > 0 {
             let _ = Rectangle::new(Point::new(x, y0 + top), Size::new(1, col_h as u32)).into_styled(PrimitiveStyle::with_fill(fill)).draw(fb);
@@ -180,4 +184,54 @@ pub fn pan<D: Target>(fb: &mut D, p: &Pan) {
     if !p.right.is_empty() {
         text_at(fb, &F_TINY, p.right, x0 + w - 5, y0 + 11, p.right_colour, H::Right);
     }
+}
+
+// ---- Flex TRX over the background picture (as the UberSDR screen) -------
+
+/// The frequency's touch zone in this layout (tap = step, hold = talk).
+pub const BG_FREQ_Y0: i32 = 54;
+pub const BG_FREQ_Y1: i32 = 150;
+
+/// A dark plate so text reads over the spectrum or waterfall.
+fn plate<D: Target>(fb: &mut D, cx: i32, y: i32, w: i32, h: u32) {
+    rbox(fb, cx - w / 2, y, w as u32, h, h / 2, P_DARK);
+    rbox_line(fb, cx - w / 2, y, w as u32, h, h / 2, P_EDGE, 1);
+}
+
+/// Band and mode pills and the frequency, over the spectrum half of the
+/// picture. No tick scale: the picture's own frequency scale is under it.
+pub fn top_bg<D: Target>(fb: &mut D, t: &Top) {
+    pill(fb, 116, 22, 60, t.band, BLUE_BG, BLUE);
+    pill(fb, 184, 22, 60, t.mode, ACCENT_BG, ACCENT);
+    if t.freq_hz == 0 {
+        text(fb, &F_BIG, "--.---", 180, 100, DIM);
+    } else {
+        let mut f: String<12> = String::new();
+        let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
+        text(fb, &F_BIG, &f, 180, 100, FG);
+        let mut h: String<6> = String::new();
+        let _ = write!(h, "{:03}", t.freq_hz % 1_000);
+        text_at(fb, &F_SUB, &h, 194, 132, ACCENT, H::Right);
+        text_at(fb, &F_MID, "Hz", 200, 132, TEXT2, H::Left);
+    }
+}
+
+/// The TUNE page's two notes over the waterfall: the step, and the
+/// push-to-talk hint (empty = none).
+pub fn notes_bg<D: Target>(fb: &mut D, step: &str, hint: &str, hint_colour: Rgb565) {
+    let w = width(&F_SMALL, step) + 24;
+    plate(fb, 180, 190, w, 24);
+    text(fb, &F_SMALL, step, 180, 207, TEXT2);
+    if !hint.is_empty() {
+        let w = width(&F_SMALL, hint) + 24;
+        plate(fb, 180, 224, w, 24);
+        text(fb, &F_SMALL, hint, 180, 241, hint_colour);
+    }
+}
+
+/// The plate behind the other pages' control (volume bar, band and mode
+/// carousels) when the picture is behind them.
+pub fn control_plate<D: Target>(fb: &mut D) {
+    rbox(fb, 64, 212, 232, 52, 14, P_DARK);
+    rbox_line(fb, 64, 212, 232, 52, 14, P_EDGE, 1);
 }

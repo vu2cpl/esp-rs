@@ -59,7 +59,8 @@ Embassy, `no_std`).
 - **TX screen:** while you transmit, the area above the page bar (on any
   page) shows the LP-700 wattmeter and the SPE amplifier: the peak-hold
   power big (the highest peak, held 2.5 s), avg / peak under it, a power
-  arc round the rim with a tick at the held peak, the SWR bar,
+  arc round the rim that follows the peak hold (cyan tick = average) and
+  ranges by itself from 10 W to 2 kW (the scale is shown), the SWR bar,
   and the amp's OPER / STBY, output and PA temperature; a meter or amp
   alarm shows as a red bar. It comes up when the LP-700 sees more than
   2 W or the amp reports TX, and goes 3 s after. Colours follow the
@@ -140,10 +141,12 @@ which doubled the packets that get out in a test without RF; not yet
 tried on the air, and the link still has bad stretches.
 See HANDOVER for what has been measured.
 
-**Panadapter (2026-11-26):** the TUNE page shows the radio's panadapter
-in a strip under the frequency: 48 kHz wide, centred on the dial's slice,
-8 frames a second, the filter shaded and the tuned frequency a teal line.
-No waterfall. A new TRX session comes back on the frequency and mode the
+**Panadapter (2026-11-26):** the radio's panadapter is behind the whole
+Flex TRX screen, as on the UberSDR screen: spectrum behind the frequency,
+a frequency scale, and a waterfall the dial makes from the same frames
+(48 kHz wide, centred on the dial's slice, 8 frames a second, the filter
+shaded, the tuned frequency marked). It follows the menu's Background
+setting; with Background off the TUNE page shows a small strip instead. A new TRX session comes back on the frequency and mode the
 dial's slice last had (until power-off).
 
 ## Receiver mode (UberSDR without a page)

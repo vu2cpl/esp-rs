@@ -510,6 +510,25 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     client that got panadapter 0x40000000 disconnects (my probe did that
     to the dial's slice). With the pan kept, the slice goes with the dial.
     Probe: `tools/flex/panprobe.py` (its own client id).
+  - **2026-11-26, panadapter behind the screen (flashed; approved from
+    the render):** Manoj: "bigger and keep it in background like uber
+    dial". In Flex TRX every Flex page now has `uber_view::picture`
+    (split out of `background`) behind it: the pan frames (now **360
+    points, 200 levels**, ~6 kB/s) go through `Ui::feed_pan` (y pixel ->
+    dBm with the pan's `min_dbm` / `max_dbm`) into the same `Waterfall`
+    the UberSDR screen uses, so spectrum, frequency scale and a waterfall
+    made on the dial. `flex_view::top_bg` (pills y 22, frequency y 100 /
+    132, no rim ticks), `notes_bg` (step and PTT hint on dark plates),
+    `control_plate` behind VOL / BAND / MODE. It follows his Background
+    setting; Off gives the small strip (`flex_view::pan`). The frequency's
+    touch zone moves with it (`Ui::freq_zone`, y 54..150). 8 frames a
+    second, draw 38 ms + flush 12 ms on core 1; audio unaffected (1882
+    packets / 10 s). A restart now leaves no orphan slice.
+  - **2026-11-26, TX arc:** follows the **peak hold** (cyan tick =
+    average) and **ranges by itself** (`Ui::tx_check`: up at once, down
+    after 3 s that fit a smaller range, kept between transmissions;
+    `tx_view::scale_for` now has 750 W); the scale is shown beside PEAK
+    HOLD. Manoj: "auto ranging just like lp700 and spe".
   - **2026-11-26, TX screen:** the big number is the LP-700 **peak hold**
     (highest `power_peak_w`, held 2.5 s, `PK_HOLD` in `ui.rs`), labelled
     PEAK HOLD; the small line keeps avg and the live peak (Manoj's ask).

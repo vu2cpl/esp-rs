@@ -274,43 +274,64 @@ fn main() {
         println!("tx.png");
     }
 
-    // Flex TRX, TUNE page with the panadapter strip (view/src/flex_view.rs).
+    // Flex TRX with the panadapter behind the screen (view/src/flex_view.rs
+    // over uber_view's picture), fed as the firmware feeds it.
     {
-        use dial_view::flex_view::{self, PAN_H, PAN_W, Pan, Top};
+        use dial_view::flex_view::{self, Top};
+        use dial_view::uber_view::{self, Bg, Waterfall, PIC_ROWS, W, WF_ROWS};
         let mut seed = 777u32;
         let mut rnd = move || {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
             (seed >> 16) as f32 / 65535.0
         };
-        // (offset Hz, height 0..1, width Hz)
-        let mut bins = |span: f32, sig: &[(f32, f32, f32)]| -> Vec<u8> {
-            (0..PAN_W)
+        let span = 48_000.0f32;
+        // (offset Hz, dB over the noise, width Hz)
+        let mut line = |sig: &[(f32, f32, f32)], rnd: &mut dyn FnMut() -> f32| -> Vec<f32> {
+            (0..360)
                 .map(|i| {
-                    let hz = (i as f32 + 0.5) / PAN_W as f32 * span - span / 2.0;
-                    let mut v = 0.10 + rnd() * 0.07;
+                    let hz = (i as f32 + 0.5) / 360.0 * span - span / 2.0;
+                    let mut db = -118.0 + rnd() * 6.0;
                     for (off, lvl, bw) in sig {
                         let d = (hz - off) / (bw / 2.0);
                         if d.abs() < 1.0 {
-                            v = v.max(lvl * (1.0 - d * d).sqrt() * (0.75 + 0.25 * rnd()));
+                            db = db.max(-118.0 + lvl * (1.0 - d * d).sqrt() * (0.6 + 0.4 * rnd()));
                         }
                     }
-                    ((1.0 - v) * (PAN_H - 1) as f32) as u8
+                    db
                 })
                 .collect()
         };
-        let ssb = bins(48_000.0, &[(-17_000.0, 0.55, 2700.0), (-6_500.0, 0.8, 2700.0), (1_400.0, 0.62, 2600.0), (9_800.0, 0.4, 2700.0), (18_500.0, 0.7, 2500.0)]);
-        let cw = bins(48_000.0, &[(-15_000.0, 0.6, 400.0), (-9_200.0, 0.45, 400.0), (-3_100.0, 0.85, 400.0), (0.0, 0.7, 400.0), (2_600.0, 0.5, 400.0), (7_700.0, 0.75, 400.0), (13_300.0, 0.35, 400.0), (20_100.0, 0.6, 400.0)]);
-        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &Vec<u8>, &str, Rgb565)> = vec![
-            ("f1-ssb.png", "Flex TRX, USB: panadapter", 14_200_000, "20m", "USB", (100, 2800), &ssb, "hold frequency to talk", MUTED),
-            ("f2-cw.png", "Flex TRX, CW", 14_027_000, "20m", "CW", (-250, 250), &cw, "", MUTED),
-            ("f3-ptt.png", "Finger down, before the TX screen", 14_200_000, "20m", "USB", (100, 2800), &ssb, "TRANSMIT", theme::BAD),
+        let ssb: &[(f32, f32, f32)] = &[(-17_000.0, 22.0, 2700.0), (-6_500.0, 34.0, 2700.0), (1_450.0, 26.0, 2700.0), (9_800.0, 16.0, 2700.0), (18_500.0, 30.0, 2500.0)];
+        let cw: &[(f32, f32, f32)] = &[(-15_000.0, 24.0, 300.0), (-9_200.0, 18.0, 300.0), (-3_100.0, 36.0, 300.0), (0.0, 28.0, 300.0), (2_600.0, 20.0, 300.0), (7_700.0, 32.0, 300.0), (13_300.0, 14.0, 300.0), (20_100.0, 25.0, 300.0)];
+        // (file, caption, Hz, band, mode, filter, signals, background, page, step note, hint, hint colour)
+        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, &str, Rgb565)> = vec![
+            ("f1-ssb.png", "Flex TRX, USB (Background: Both)", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, "hold frequency to talk", theme::TEXT2),
+            ("f2-cw.png", "Flex TRX, CW", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, "", MUTED),
+            ("f3-spec.png", "Background: Spectrum", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, "hold frequency to talk", theme::TEXT2),
+            ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, "", MUTED),
         ];
         let mut sheet = Canvas::new(shots.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
-        for (i, (file, cap, hz, band, mode, filter, b, right, rc)) in shots.iter().enumerate() {
+        for (i, (file, cap, hz, band, mode, filter, sig, bg, page, hint, hc)) in shots.iter().enumerate() {
+            let mut pics = vec![0u16; W * PIC_ROWS];
+            let mut rim = vec![0u32; uber_view::RIM_WORDS];
+            let mut wf = Waterfall::new(&mut pics, &mut rim);
+            wf.set_bg(*bg);
+            for _ in 0..WF_ROWS {
+                let l = line(sig, &mut rnd);
+                wf.line(&l, *hz, 48_000);
+            }
             let mut cv = Canvas::new(D, D, BG);
-            flex_view::top(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
-            flex_view::pan(&mut cv, &Pan { bins: b, center_hz: *hz, span_hz: 48_000, freq_hz: *hz, filter: *filter, left: "step AUTO 10 Hz", right, right_colour: *rc });
-            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            uber_view::picture(&mut cv, &mut wf, true, *hz, filter.0, filter.1);
+            flex_view::top_bg(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
+            if *page == 0 {
+                flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", hint, *hc);
+            } else {
+                flex_view::control_plate(&mut cv);
+                theme::rbox(&mut cv, 90, 222, 180, 12, 6, theme::TRACK);
+                theme::rbox(&mut cv, 90, 222, 76, 12, 6, ACCENT);
+                theme::text(&mut cv, &theme::F_SMALL, "volume 42%", 180, 254, MUTED);
+            }
+            ha_view::bottom(&mut cv, *page, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
             ha_view::menu_cog(&mut cv);
             save(&cv, &out.join(file), true);
             let ox = i * (D + 24) + 12;

@@ -6,7 +6,7 @@
 //! 4, class code at 14), then 128 stereo frames of big-endian f32 at 24 kHz
 //! (checked against the 6600 from the Mac, 2026-11-25; AetherSDR's
 //! `PanadapterStream` reads the same). Our GUI client's panadapter frames
-//! (0x8003, 240 points, 8 a second, ~4 kB/s) go to [`PAN`] for the TUNE
+//! (0x8003, 360 points, 8 a second, ~6 kB/s) go to [`PAN`] for the TUNE
 //! page; its waterfall (0x8004) is slowed to nothing by flex.rs.
 //!
 //! Transmit: while push-to-talk is held the mic's 16 kHz blocks
@@ -75,6 +75,9 @@ pub static PAN_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 /// (flex.rs writes them from the radio's statuses).
 pub static PAN_CENTER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub static PAN_SPAN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The panadapter's level range, dBm (y pixel 0 = max).
+pub static PAN_MIN: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+pub static PAN_MAX: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 pub static FILTER_LO: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 pub static FILTER_HI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 

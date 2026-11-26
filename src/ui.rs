@@ -157,11 +157,14 @@ pub struct Ui {
     sleeping: bool,
     /// The centre readout's text as last drawn (it redraws at most 5/s).
     u_ro: Option<String<16>>,
-    /// The panadapter frame being drawn (Flex TRX).
+    /// The panadapter frame being drawn (Flex TRX), and its number.
     pan: [u8; flex_view::PAN_W],
+    pan_seq: u32,
     /// The LP-700's peak hold: the highest peak, and when it was set.
     pk_hold: f32,
     pk_at: Instant,
+    /// Since when the TX arc's scale has been larger than needed.
+    scale_low: Option<Instant>,
 }
 
 /// The TX screen's peak hold lasts this long after its peak.
@@ -225,8 +228,10 @@ impl Ui {
             sleeping: false,
             u_ro: None,
             pan: [0; flex_view::PAN_W],
+            pan_seq: 0,
             pk_hold: 0.0,
             pk_at: Instant::from_ticks(0),
+            scale_low: None,
         }
     }
 
@@ -504,7 +509,7 @@ impl Ui {
         let ok = Self::ptt_allowed(&radio::snapshot())
             && self.menu == Menu::Off
             && self.page == Page::Tune
-            && (FREQ_Y0..FREQ_Y1).contains(&y);
+            && self.freq_zone().contains(&y);
         if !ok || self.ptt.is_some() {
             return;
         }
@@ -719,7 +724,7 @@ impl Ui {
         } else if self.page == Page::Ha && y < HA_Y1 {
             let a = self.hui.tap(&self.ha, x, y);
             self.send(a);
-        } else if (FREQ_Y0..FREQ_Y1).contains(&y) && self.page == Page::Tune {
+        } else if self.freq_zone().contains(&y) && self.page == Page::Tune {
             self.step_idx = (self.step_idx + 1) % STEPS.len();
         }
     }
@@ -740,7 +745,25 @@ impl Ui {
             self.pk_hold = m.peak;
             self.pk_at = Instant::now();
         }
-        self.tx_scale = if on { self.tx_scale.max(tx_view::scale_for(m.peak.max(m.avg))) } else { 0.0 };
+        // The arc's full scale ranges by itself, as the LP-700 and the SPE
+        // do (Manoj 2026-11-26): up at once when the held peak needs it,
+        // down when 3 s of transmitting fit a smaller range. It stays
+        // between transmissions.
+        if on {
+            let want = tx_view::scale_for(self.pk_hold.max(m.avg));
+            if want > self.tx_scale {
+                self.tx_scale = want;
+                self.scale_low = None;
+            } else if want < self.tx_scale {
+                if self.scale_low.get_or_insert(Instant::now()).elapsed() > Duration::from_secs(3) {
+                    self.tx_scale = want;
+                    self.scale_low = None;
+                }
+            } else {
+                self.scale_low = None;
+            }
+        }
+
     }
 
     /// The TX screen's data from the meter and amp links.
@@ -789,9 +812,24 @@ impl Ui {
             return Some(self.draw_uber(fb));
         }
         self.u_full = true;
-        // Flex TRX, TUNE page: the panadapter strip redraws with the top.
-        let pan = self.page == Page::Tune && self.pan_fresh();
-        if top_only && self.page != Page::Ha {
+        // Flex TRX: the panadapter behind the whole screen, as the UberSDR
+        // screen has it (his Background setting; Off = the small strip on
+        // the TUNE page instead).
+        let fresh = self.pan_fresh();
+        let behind = fresh && self.page != Page::Ha && self.wf.bg() != uber_view::Bg::Off;
+        let pan = fresh && !behind && self.page == Page::Tune;
+        if behind {
+            use core::sync::atomic::Ordering::Relaxed;
+            self.feed_pan();
+            uber_view::picture(
+                fb,
+                &mut self.wf,
+                true,
+                st.freq_hz,
+                radio::flexaudio::FILTER_LO.load(Relaxed),
+                radio::flexaudio::FILTER_HI.load(Relaxed),
+            );
+        } else if top_only && self.page != Page::Ha {
             let rows = if pan { PAN_END } else { SCALE_ROWS };
             let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, rows as u32)), BG);
         } else {
@@ -807,7 +845,19 @@ impl Ui {
         // Scale, band and mode pills, frequency.
         let band = band_of(st.freq_hz).map(|b| BANDS[b].name).unwrap_or("--");
         let mode = st.mode.map(|m| m.flex_name()).unwrap_or("---");
-        flex_view::top(fb, &flex_view::Top { freq_hz: st.freq_hz, disp_x16: self.disp_x16, step_hz: self.step_hz(), band, mode });
+        let top = flex_view::Top { freq_hz: st.freq_hz, disp_x16: self.disp_x16, step_hz: self.step_hz(), band, mode };
+        if behind {
+            flex_view::top_bg(fb, &top);
+            if self.page == Page::Tune {
+                let l = self.step_label();
+                let (hint, hc) = self.ptt_hint(&st);
+                flex_view::notes_bg(fb, &l, hint, if hc == MUTED { TEXT2 } else { hc });
+            } else {
+                flex_view::control_plate(fb);
+            }
+        } else {
+            flex_view::top(fb, &top);
+        }
 
         if pan {
             self.draw_pan(fb, &st);
@@ -817,25 +867,19 @@ impl Ui {
             self.draw_bottom(fb, &st);
             return None;
         }
-        if top_only {
+        if top_only && !behind {
             return None;
         }
 
         // The page's own control, between the frequency and the page bar.
         match self.page {
+            Page::Tune if behind => {}
             Page::Tune => {
-                let mut l: String<24> = String::new();
-                if STEPS[self.step_idx] == 0 {
-                    let _ = write!(l, "step AUTO {}", step_name(self.auto_hz));
-                } else {
-                    let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
-                }
+                let l = self.step_label();
                 text(fb, &F_SMALL, &l, 180, 236, MUTED);
-                if Self::ptt_allowed(&st) {
-                    // Flex TRX, a voice mode: hold the frequency to transmit.
-                    let (t, c) = if self.ptt.is_some() { ("TRANSMIT", BAD) } else { ("hold frequency to talk", MUTED) };
-                    text(fb, &F_SMALL, t, 180, 256, c);
-                }
+                // Flex TRX, a voice mode: hold the frequency to transmit.
+                let (t, c) = self.ptt_hint(&st);
+                text(fb, &F_SMALL, t, 180, 256, c);
             }
             Page::Volume => {
                 let (x0, w) = (90i32, 180u32);
@@ -864,7 +908,64 @@ impl Ui {
             Page::Ha => {}
         }
         self.draw_bottom(fb, &st);
-        None
+        if behind { Some((0, 360)) } else { None }
+    }
+
+    /// "step AUTO 10 Hz" / "step 1 kHz".
+    fn step_label(&self) -> String<24> {
+        let mut l: String<24> = String::new();
+        if STEPS[self.step_idx] == 0 {
+            let _ = write!(l, "step AUTO {}", step_name(self.auto_hz));
+        } else {
+            let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
+        }
+        l
+    }
+
+    /// The push-to-talk line and its colour ("" where the mic can't key).
+    fn ptt_hint(&self, st: &radio::RadioState) -> (&'static str, Rgb565) {
+        if !Self::ptt_allowed(st) {
+            ("", MUTED)
+        } else if self.ptt.is_some() {
+            ("TRANSMIT", BAD)
+        } else {
+            ("hold frequency to talk", MUTED)
+        }
+    }
+
+    /// Where a tap changes the step and a hold transmits: the frequency.
+    fn freq_zone(&self) -> core::ops::Range<i32> {
+        if self.pan_fresh() && self.wf.bg() != uber_view::Bg::Off {
+            flex_view::BG_FREQ_Y0..flex_view::BG_FREQ_Y1
+        } else {
+            FREQ_Y0..FREQ_Y1
+        }
+    }
+
+    /// New panadapter frames go into the background picture: the radio's
+    /// y pixels back to dBm, one line per frame.
+    fn feed_pan(&mut self) {
+        use core::sync::atomic::Ordering::Relaxed;
+        let (n, seq) = radio::flexaudio::PAN.lock(|d| {
+            let d = d.borrow();
+            if d.seq != self.pan_seq {
+                self.pan[..d.n].copy_from_slice(&d.bins[..d.n]);
+            }
+            (d.n, d.seq)
+        });
+        let span = radio::flexaudio::PAN_SPAN.load(Relaxed);
+        if seq == self.pan_seq || n == 0 || span == 0 {
+            return;
+        }
+        self.pan_seq = seq;
+        let (lo, hi) = (radio::flexaudio::PAN_MIN.load(Relaxed) as f32, radio::flexaudio::PAN_MAX.load(Relaxed) as f32);
+        let (lo, hi) = if hi > lo { (lo, hi) } else { (-125.0, -40.0) };
+        let k = (hi - lo) / flex_view::PAN_LEVELS as f32;
+        let mut pts = [0f32; flex_view::PAN_W];
+        for (o, &b) in pts.iter_mut().zip(&self.pan[..n]) {
+            *o = hi - b as f32 * k;
+        }
+        self.wf.line(&pts[..n], radio::flexaudio::PAN_CENTER.load(Relaxed), span);
     }
 
     /// Flex TRX has a panadapter frame less than 2 s old.
@@ -886,19 +987,8 @@ impl Ui {
             self.pan[..d.n].copy_from_slice(&d.bins[..d.n]);
             d.n
         });
-        let mut l: String<24> = String::new();
-        if STEPS[self.step_idx] == 0 {
-            let _ = write!(l, "step AUTO {}", step_name(self.auto_hz));
-        } else {
-            let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
-        }
-        let (right, rc) = if !Self::ptt_allowed(st) {
-            ("", MUTED)
-        } else if self.ptt.is_some() {
-            ("TRANSMIT", BAD)
-        } else {
-            ("hold frequency to talk", MUTED)
-        };
+        let l = self.step_label();
+        let (right, rc) = self.ptt_hint(st);
         flex_view::pan(
             fb,
             &flex_view::Pan {
