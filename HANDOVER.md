@@ -557,6 +557,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     **How to measure a real transmission:** `python3 tools/logser.py
     <file> 300` in the background (it restarts the dial), ask him to
     transmit, then grep `flex audio: tx` (sent / waits / rssi per 2 s).
+  - **2026-11-26, "no rx now" after a restart:** the radio answered
+    `client udpport 4993` with `500000A9 Port/IP pair already in use`: it
+    still held the dial's session from before the restart. The new
+    session then got no UDP at all (no audio, no panadapter) and the dial
+    did not notice. Now `flex::udp_port()` picks 4993..5992 once per boot
+    (from the clock) and the session sends `client udpport` again every
+    2 s tick while the radio refuses it (`Conn::udp_again`). Each restart
+    also leaves a dead session on the radio for a while; right after
+    several restarts the radio reset the dial's connection once
+    (`ConnectionReset`) and took it on the retry. Seen once at -80 dBm:
+    `esp_wifi_internal_tx returned error: 257` (no TX buffer), four times.
   - **2026-11-26, TX arc:** follows the **peak hold** (cyan tick =
     average) and **ranges by itself** (`Ui::tx_check`: up at once, down
     after 3 s that fit a smaller range, kept between transmissions;

@@ -57,7 +57,21 @@ static LAST_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::n
 const PAN_BW: &str = "0.048000";
 const PTT_MAX: Duration = Duration::from_secs(65);
 /// Where the radio sends our streams (VITA-49 over UDP).
-pub const UDP_PORT: u16 = 4993;
+/// The UDP port the radio sends our streams to: a different one each
+/// boot (4993..5992, from the clock at first use). After a restart the
+/// radio still holds the old session for a while, and with a fixed port
+/// it refused `client udpport` ("Port/IP pair already in use") and sent
+/// the new session nothing: no audio, no panadapter (2026-11-26).
+pub fn udp_port() -> u16 {
+    static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+    let p = PORT.load(Ordering::Relaxed);
+    if p != 0 {
+        return p;
+    }
+    let p = 4993 + (Instant::now().as_micros() % 1000) as u16;
+    PORT.store(p, Ordering::Relaxed);
+    p
+}
 /// The dial's client id: the radio keeps this client's slice and settings
 /// under it between sessions.
 const CLIENT_ID: &str = "6b6e6f62-6469-616c-2d76-753263706c01";
@@ -206,6 +220,10 @@ struct Conn {
     /// Sequence numbers of commands whose replies we need.
     seq_audio: u32,
     seq_tx: u32,
+    /// `client udpport`: its sequence number, and whether it must be sent
+    /// again (the radio refused it).
+    seq_udp: u32,
+    udp_again: bool,
     seq_slices: u32,
     asked_pan: bool,
     /// The radio's TX audio source: `transmit dax=` as last reported.
@@ -255,6 +273,8 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         handle: 0,
         seq_audio: 0,
         seq_tx: 0,
+        seq_udp: 0,
+        udp_again: false,
         seq_slices: 0,
         asked_pan: false,
         dax: None,
@@ -424,6 +444,13 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 // (the TCP timeout then catches a dead radio). The 2 s tick
                 // also notices a Controller <-> TRX change (loop top).
                 idle += 1;
+                if c.udp_again {
+                    c.udp_again = false;
+                    let mut cmd: String<32> = String::new();
+                    let _ = write!(cmd, "client udpport {}", udp_port());
+                    c.seq_udp = c.seq;
+                    send(&mut w, &mut c.seq, &cmd).await?;
+                }
                 if c.trx && c.subscribed && !c.swept {
                     // Once, when the statuses have settled: slices whose
                     // owner is no longer connected are ours from a session
@@ -472,7 +499,8 @@ async fn handle_line(
                     send(w, &mut c.seq, &cmd).await?;
                     send(w, &mut c.seq, "client station KnobDial").await?;
                     cmd.clear();
-                    let _ = write!(cmd, "client udpport {UDP_PORT}");
+                    let _ = write!(cmd, "client udpport {}", udp_port());
+                    c.seq_udp = c.seq;
                     send(w, &mut c.seq, &cmd).await?;
                 }
                 // No "client program": SmartSDR 1.4 rejects it, and nothing
@@ -632,6 +660,10 @@ async fn handle_line(
             let seq_n: u32 = seq.parse().unwrap_or(0);
             if code != "0" && !code.eq_ignore_ascii_case("50001000") {
                 log::warn!("flex: command {seq} failed: {line}");
+                if c.trx && seq_n == c.seq_udp && seq_n != 0 {
+                    // Without it nothing is streamed to us: ask again.
+                    c.udp_again = true;
+                }
                 if c.trx && c.tx_asked && seq_n == c.seq_tx {
                     // No transmit stream: give the push-to-talk up.
                     c.tx_asked = false;

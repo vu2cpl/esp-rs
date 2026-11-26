@@ -1,7 +1,7 @@
 //! The Flex's audio on the dial's speaker, in Flex TRX mode.
 //!
 //! The radio sends our streams as VITA-49 packets over UDP to
-//! [`flex::UDP_PORT`] (`client udpport`). `remote_audio_rx` with
+//! [`flex::udp_port`] (`client udpport`). `remote_audio_rx` with
 //! `compression=none` is packet class 0x03E3: a 28-byte header (stream id at
 //! 4, class code at 14), then 128 stereo frames of big-endian f32 at 24 kHz
 //! (checked against the 6600 from the Mac, 2026-11-25; AetherSDR's
@@ -133,7 +133,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut rm = [PacketMetadata::EMPTY; 16];
     let mut tm = [PacketMetadata::EMPTY; 4];
     let mut sock = UdpSocket::new(stack, &mut rm, &mut rx[..], &mut tm, &mut tx[..]);
-    if let Err(e) = sock.bind(flex::UDP_PORT) {
+    if let Err(e) = sock.bind(flex::udp_port()) {
         log::warn!("flex audio: bind: {e:?}");
     }
     let mut playing = false;
