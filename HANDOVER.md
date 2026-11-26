@@ -861,8 +861,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
-  - **2026-11-26 late, receiver list (BUILT, NOT FLASHED, not tested on
-    the dial):** Receiver mode's menu has a second row "Choose receiver"
+  - **2026-11-26 late, receiver list (FLASHED, WORKS: Manoj "works"):**
+    First flash: the directory refused the handshake (`HandshakeFailure`):
+    it signs with an **RSA** certificate and embedded-tls offers only
+    ECDSA unless `TlsConfig::enable_rsa_signatures()` (now in
+    `net::Conn::open`; nothing is verified either way). After that: 75
+    receivers in 2.1 s with heap 28.6 KB after holding the links (the
+    40 KB `HEAP_NEED` is never reached; the 3 s wait just runs out and the
+    fetch still works), VU24DX and OE6ADD-1 chosen and streaming with
+    spectrum, no restart. Not yet tested: the list opening by itself for
+    a dead receiver; choosing home again.
+    Original notes: Receiver mode's menu has a second row "Choose receiver"
     (`menu.rs`: item `RECV`, shown only in mode 2 through `order()`); it
     opens `Menu::Receivers`: Back, "VU2CPL  home" (= setting blank), the
     public receivers **closest first**, and a "Public list" row (fetching

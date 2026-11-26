@@ -265,7 +265,11 @@ impl<'a> Conn<'a> {
         let now = embassy_time::Instant::now();
         let sock = Sock { s: sock, buf: tls_in, have: 0, need: 0, pos: 0, stat: (0, 0, 0, 0), last_rec: now, stat_at: now };
         let mut tls = Box::new(TlsConnection::new(sock, &mut tls_rd[..], &mut tls_wr[..]));
-        let config = TlsConfig::new().with_server_name(&srv.host);
+        // RSA as well as ECDSA: the receiver directory (instances.ubersdr.org)
+        // signs with RSA and refused a hello without it ("HandshakeFailure",
+        // 2026-11-26); the tunnels sign with ECDSA. Nothing is verified
+        // either way (see the module note).
+        let config = TlsConfig::new().with_server_name(&srv.host).enable_rsa_signatures();
         let t0 = embassy_time::Instant::now();
         let ctx = TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(HwRng));
         match Box::pin(tls.open(ctx)).await {

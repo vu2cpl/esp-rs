@@ -160,8 +160,8 @@ dial's slice last had (until power-off).
 
 Chosen at start-up, the dial is its own UberSDR client over Wi-Fi, as
 madpsy's dial is in its Receiver mode: no computer or Chrome page needed.
-It opens a session with the UberSDR server (<ubersdr-host>:8080, fixed for
-now), streams the spectrum (`/ws/user-spectrum`) for the waterfall and the
+It opens a session with the chosen UberSDR server (home: <ubersdr-host>:8080),
+streams the spectrum (`/ws/user-spectrum`) for the waterfall and the
 audio for the speaker, and handles the knob and the screen itself: tuning
 with auto or fixed step, mode, filter width, zoom, volume, mute, squelch
 (the server's audio gate, auto squelch too), lock and bands. The top line
@@ -174,6 +174,17 @@ page to the receiver's HTTPS address, e.g.
 `http://<ubersdr-host>:8080`). The dial then reaches it over any internet
 connection (TLS 1.3; the server's certificate is not checked yet). Audio
 and spectrum share one session, as the web page does.
+
+**Choose receiver (since 2026-11-26):** in Receiver mode the menu's second
+row opens the list of receivers: your home one, then every public UberSDR
+receiver from `instances.ubersdr.org`, **closest first** (the directory
+gives each one's distance from where the dial connects, so it re-sorts by
+itself away from home), with free places / places. Tap one to listen: it
+is saved and the dial reconnects without a restart. While the list loads
+over the tunnel the sound stops for a couple of seconds. If the chosen
+receiver cannot be reached twice in a row, the list opens by itself.
+Tested on the dial: 75 receivers in 2 s, VU24DX and OE6ADD-1 (Graz) chosen
+and heard.
 
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
@@ -291,6 +302,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/flexaudio.rs` | Flex TRX: the radio's audio (VITA-49 over UDP) to the speaker, the mic's audio to the radio (DAX TX) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
 | `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
+| `src/radio/instances.rs` | Receiver mode's list of public UberSDR receivers (directory fetch, closest first) |
+| `src/net.rs` | Plain TCP or TLS 1.3 links for UberSDR (tunnels, the directory) |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
 | `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
