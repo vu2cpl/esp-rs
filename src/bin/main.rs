@@ -318,11 +318,12 @@ async fn main(spawner: Spawner) -> ! {
     let setup = !st.is_configured()
         || st.force_setup
         || hw::touch_held(&mut i2c, Duration::from_millis(1500)).await;
-    if st.force_setup {
-        let mut cleared = st.clone();
-        cleared.force_setup = false;
-        shared::save_settings(cleared);
-    }
+    // The flag is cleared by the save task once setup mode is up, NOT here:
+    // a flash save from this deep in main overflowed core 0's stack (the
+    // save's 2 KB buffers plus the flash driver's 4 KB sector copy), the
+    // dial crashed AFTER the cleared copy was written, and came back in
+    // normal mode: the 5 s hold never reached setup mode (2026-11-26).
+    let clear_setup = st.force_setup;
 
     // ---- knob (external 10k pull-ups)
     let knob_cw = Input::new(peripherals.GPIO1, InputConfig::default());
@@ -378,6 +379,14 @@ async fn main(spawner: Spawner) -> ! {
         spawner.spawn(dns_task(stack).unwrap());
         for b in http_mem.by_ref() {
             spawner.spawn(http_task(stack, true, b).unwrap());
+        }
+        // Clear the 5 s hold's flag (from the save task's shallow stack),
+        // so the restart after setup goes back to normal.
+        spawner.spawn(save_task().unwrap());
+        if clear_setup {
+            let mut cleared = shared::settings();
+            cleared.force_setup = false;
+            shared::save_soon(cleared, false);
         }
         ui::setup_screen(panel, fb).await;
     }

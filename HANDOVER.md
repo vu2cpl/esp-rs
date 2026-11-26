@@ -861,6 +861,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-26 late, the 5 s hold never reached setup mode (fixed,
+    flashed, verified on the dial):** main.rs cleared `force_setup` with
+    `shared::save_settings` right at boot, deep in main's frame: the save's
+    2 KB buffers plus the flash driver's 4 KB sector copy overflowed core
+    0's stack ("write to the stack guard value on ProCpu", backtrace
+    `Settings::save` <- main.rs:324). The crash came AFTER the cleared copy
+    was written, so the dial restarted in normal mode: three holds, three
+    crashes. Now setup mode spawns `save_task` and clears the flag with
+    `save_soon` (the same shallow-stack path every other save uses). After
+    the flash: hold -> "setup mode: AP vu2cpl-knob-dial-setup" -> "saved
+    true", no crash. Lesson: never write flash from main's boot frame.
   - **2026-11-26 late, receiver list (FLASHED, WORKS: Manoj "works"):**
     First flash: the directory refused the handshake (`HandshakeFailure`):
     it signs with an **RSA** certificate and embedded-tls offers only
