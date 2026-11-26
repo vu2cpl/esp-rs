@@ -111,6 +111,8 @@ pub struct UberUi {
     /// Knob acceleration shown in the info line (1 = none).
     pub accel: u32,
     pub battery: Option<(u8, bool)>,
+    /// The Wi-Fi signal at the dial, dBm (None = not known).
+    pub rssi: Option<i32>,
     /// The big readout in the middle (his Centre readout): 0 off, 1 SNR,
     /// 2 dBFS, 3 S-meter.
     pub readout: u8,
@@ -1017,7 +1019,19 @@ pub fn widgets<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi) {
         fmt_hz(&mut b, (st.bw_hi - st.bw_lo).unsigned_abs());
         let mut info: String<64> = String::new();
         let _ = write!(info, "STEP {}{}   \u{2022}   BW {}{}", s, if ui.accel > 1 { " \u{f0e7}" } else { "" }, b, if st.locked { "    \u{f00d} LOCK" } else { "" });
-        label(fb, &M12, &info, 180, 98, if ui.accel > 1 { ACCENT } else { DIM });
+        // The Wi-Fi signal ends the line, in its own colour: green to -70
+        // dBm, white to -80, red below (audio breaks up there). The header
+        // has no room for it inside the round glass.
+        let mut sig: String<24> = String::new();
+        if let Some(r) = ui.rssi {
+            let _ = write!(sig, "   \u{2022}   {r} dBm");
+        }
+        let (w1, w2) = (M12.width(&info), if sig.is_empty() { 0 } else { M12.width(&sig) });
+        let x0 = 180 - (w1 + w2) / 2;
+        M12.draw(fb, &info, x0, 98, hex565(if ui.accel > 1 { ACCENT } else { DIM }), 255);
+        if let Some(r) = ui.rssi {
+            M12.draw(fb, &sig, x0 + w1, 98, hex565(if r >= -70 { OK } else if r >= -80 { TEXT } else { BAD }), 255);
+        }
 
         // Centre readout (his LV_ALIGN_CENTER 0 / -36, -4, 14).
         if let Some((v, c, col)) = readout(st, ui.readout) {

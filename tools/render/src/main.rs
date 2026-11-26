@@ -98,7 +98,7 @@ struct Shot {
 fn screen(h: &HaState, ui: &HaUi) -> Canvas {
     let mut c = Canvas::new(D, D, BG);
     ha_view::draw(&mut c, h, ui);
-    ha_view::bottom(&mut c, 4, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+    ha_view::bottom(&mut c, 4, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
     ha_view::menu_cog(&mut c);
     c
 }
@@ -258,7 +258,7 @@ fn main() {
         for (i, (file, cap, t)) in txs.iter().enumerate() {
             let mut cv = Canvas::new(D, D, BG);
             tx_view::draw(&mut cv, t);
-            ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
             save(&cv, &out.join(file), true);
             let ox = i * tw + 12;
             for y in 0..D {
@@ -281,7 +281,7 @@ fn main() {
         for (i, (file, cap, t)) in mics.iter().enumerate() {
             let mut cv = Canvas::new(D, D, BG);
             tx_view::draw_mic(&mut cv, t);
-            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(if i == 0 { -63 } else { -85 }));
             save(&cv, &out.join(file), true);
             let ox = i * (D + 24) + 12;
             for y in 0..D {
@@ -354,7 +354,7 @@ fn main() {
                 theme::rbox(&mut cv, 90, 222, 76, 12, 6, ACCENT);
                 theme::text(&mut cv, &theme::F_SMALL, "volume 42%", 180, 254, MUTED);
             }
-            ha_view::bottom(&mut cv, *page, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            ha_view::bottom(&mut cv, *page, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
             ha_view::menu_cog(&mut cv);
             save(&cv, &out.join(file), true);
             let ox = i * (D + 24) + 12;
@@ -373,7 +373,7 @@ fn main() {
         let mut cv = Canvas::new(D, D, BG);
         flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
         theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
-        ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+        ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
         ha_view::menu_cog(&mut cv);
         save(&cv, &out.join("flex-controller.png"), true);
     }
@@ -428,7 +428,7 @@ fn main() {
             max_hz: 30_000_000,
             ..Default::default()
         };
-        let ui = |page, meter| UberUi { page, meter, accel: 1, digit: None, battery: Some((82, false)), readout: 0 };
+        let ui = |page, meter| UberUi { page, meter, accel: 1, digit: None, battery: Some((82, false)), readout: 0, rssi: Some(-63) };
         let mut shots: Vec<(&str, &str, UberState, UberUi)> = vec![
             ("u1-tune.png", "TUNE, SNR 15 dB on the rim", st.clone(), ui(Page::Tune, 15.0)),
             ("u2-sql.png", "SQL page, squelch 3 dB open", { let mut s = st.clone(); s.sql_on = true; s.sql_open = true; s }, ui(Page::Sql, 15.0)),

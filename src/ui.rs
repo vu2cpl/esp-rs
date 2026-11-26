@@ -458,6 +458,7 @@ impl Ui {
         mix(&[self.tx_on as u8, self.ptt.is_some() as u8, radio::mode_now(), page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
+        mix(&[rssi().unwrap_or(0) as u8]);
         h
     }
 
@@ -1076,7 +1077,7 @@ impl Ui {
             let ub = fit(&F_SMALL, &ub, 230);
             let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
             let ip = shared::ip();
-            ha_view::bottom(fb, page, P_VIOLET, &ub, bat, ip.as_str());
+            ha_view::bottom(fb, page, P_VIOLET, &ub, bat, ip.as_str(), rssi());
             return;
         }
         let (dot, label): (Rgb565, &str) = match st.link {
@@ -1086,7 +1087,7 @@ impl Ui {
         };
         let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
         let ip = shared::ip();
-        ha_view::bottom(fb, page, dot, label, bat, ip.as_str());
+        ha_view::bottom(fb, page, dot, label, bat, ip.as_str(), rssi());
         if !self.tx_on {
             ha_view::menu_cog(fb);
         }
@@ -1196,6 +1197,11 @@ fn carousel(fb: &mut Frame, cur: Option<i32>, n: i32, name: impl Fn(i32) -> &'st
     text(fb, &F_PAGE, name(c), 180, 246, FG);
 }
 
+/// The Wi-Fi signal at the dial, dBm (the Wi-Fi task reads it every 2 s).
+fn rssi() -> Option<i32> {
+    Some(radio::flexaudio::RSSI.load(core::sync::atomic::Ordering::Relaxed)).filter(|r| *r != 0)
+}
+
 /// A colour breathing at about 1 Hz.
 fn pulse(c: Rgb565) -> Rgb565 {
     let ms = Instant::now().as_millis() % 1_000;
@@ -1282,6 +1288,7 @@ impl Ui {
             self.uui.accel = 1;
         }
         self.uui.battery = crate::battery::get().map(|b| (b.percent, b.charging));
+        self.uui.rssi = rssi();
 
         // What changed: the frequency rows, the meter, or anything else.
         let band = (st.freq, self.uui.accel);

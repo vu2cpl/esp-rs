@@ -570,6 +570,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     (nothing on the log, USB still up, radio still listing the session;
     reset over USB): cause unknown, a 25 min recording after it stayed
     clean; suspect core 1's stack (20 KB) on the new drawing path.
+  - **2026-11-26, Wi-Fi signal on every screen (built and rendered, NOT
+    flashed: Manoj said "dont flash"):** `flexaudio::RSSI` (read every 2 s
+    in `wifi_task`, 0 = no Wi-Fi, signals `CHANGED` when it moves). Flex
+    and HA screens: bars and dBm on the battery line (`ha_view::bottom`'s
+    new `rssi` argument, `rssi_bars`, `rssi_colour`); **the IP address
+    left that line while Wi-Fi is up** (both do not fit in the 172 px the
+    round glass leaves there). UberSDR screens: at the end of the STEP /
+    BW info line (`UberUi::rssi`; the header has no room). Colours: green
+    to -70 dBm, white to -80, red below (where transmit audio broke up).
+    A real transmission the same hour: 184 and 118 of 375 packets at -81
+    and -85 dBm, then 372-377 once it rose to -68..-78.
   - **2026-11-26, "no rx now" after a restart:** the radio answered
     `client udpport 4993` with `500000A9 Port/IP pair already in use`: it
     still held the dial's session from before the restart. The new

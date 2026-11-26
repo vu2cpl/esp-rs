@@ -620,7 +620,32 @@ pub fn menu_cog<D: Target>(fb: &mut D) {
 }
 const COG_X: i32 = 262;
 
-pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str) {
+/// The colour of a Wi-Fi signal reading (dBm): green where the dial's
+/// link holds, white while it still works, red where audio breaks up
+/// (below about -80 dBm, measured 2026-11-26).
+pub fn rssi_colour(dbm: i32) -> Rgb565 {
+    if dbm >= -70 {
+        P_GREEN
+    } else if dbm >= -80 {
+        P_TXT
+    } else {
+        P_RED
+    }
+}
+
+/// Four bars for a Wi-Fi signal, 16 x 10 px with its foot at (`x`, `y`).
+pub fn rssi_bars<D: Target>(fb: &mut D, x: i32, y: i32, dbm: i32) {
+    let n = if dbm >= -65 { 4 } else if dbm >= -72 { 3 } else if dbm >= -80 { 2 } else { 1 };
+    let c = rssi_colour(dbm);
+    for i in 0..4 {
+        let h = 3 + i * 2 + i / 3;
+        let col = if i < n { c } else { P_EDGE };
+        let _ = Rectangle::new(Point::new(x + i * 4, y - h), Size::new(3, h as u32)).into_styled(PrimitiveStyle::with_fill(col)).draw(fb);
+    }
+}
+
+/// `rssi`: the Wi-Fi signal at the dial, dBm (None = not known / no Wi-Fi).
+pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let x0 = BTN_X0 + i as i32 * BTN_PITCH;
         let c = PAGE_COLOURS[i];
@@ -644,16 +669,30 @@ pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat:
     if let Some(b) = bat {
         let _ = write!(line, "{}%", b.percent);
     }
-    if !ip.is_empty() {
+    // The address only while there is no signal reading: both do not fit
+    // inside the round glass on this row (172 px). (So the dial's IP is not
+    // on screen while Wi-Fi is up: <dial-ip> by DHCP, or the router.)
+    if !ip.is_empty() && rssi.is_none() {
         let _ = write!(line, "{}{}", if line.is_empty() { "" } else { "   " }, ip);
+    }
+    // Battery, percent and address, then the Wi-Fi bars and dBm.
+    let mut sig: String<12> = String::new();
+    if let Some(r) = rssi {
+        let _ = write!(sig, "{r} dBm");
     }
     let tw = width(&F_TINY, &line);
     let icon_w = if bat.is_some() { 24 } else { 0 };
-    let x = 180 - (icon_w + tw) / 2;
+    let sig_w = if rssi.is_some() { 10 + 20 + width(&F_TINY, &sig) } else { 0 };
+    let x = 180 - (icon_w + tw + sig_w) / 2;
     if let Some(b) = bat {
         battery_icon(fb, x, 330, b);
     }
     text_at(fb, &F_TINY, &line, x + icon_w, 338, DIM, H::Left);
+    if let Some(r) = rssi {
+        let sx = x + icon_w + tw + 10;
+        rssi_bars(fb, sx, 339, r);
+        text_at(fb, &F_TINY, &sig, sx + 20, 338, rssi_colour(r), H::Left);
+    }
 }
 
 /// Phone-style battery: outline, fill to the level, nub; red below 15 %, a

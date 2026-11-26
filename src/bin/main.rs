@@ -491,8 +491,11 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                     match embassy_futures::select::select(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2))).await {
                         embassy_futures::select::Either::First(d) => break d,
                         embassy_futures::select::Either::Second(()) => {
-                            if let Ok(r) = controller.rssi() {
-                                knob_dial::radio::flexaudio::RSSI.store(r, core::sync::atomic::Ordering::Relaxed);
+                            if let Ok(r) = controller.rssi()
+                                && knob_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
+                            {
+                                // The screens show it.
+                                knob_dial::radio::CHANGED.signal(());
                             }
                         }
                     }
@@ -501,6 +504,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                     Ok(d) => warn!("wifi: disconnected from {:02x?}: {:?}, rssi {}", d.bssid, d.reason, d.rssi),
                     Err(e) => warn!("wifi: disconnected: {e:?}"),
                 }
+                knob_dial::radio::flexaudio::RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
                 radio::update(|s| s.link = radio::Link::NoWifi);
             }
             Err(e) => {
