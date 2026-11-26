@@ -639,6 +639,23 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     **Antenna (Manoj opened the second dial):** a ceramic chip antenna
     marked "C3" at the board's edge, on the side opposite the microSD
     slot, inside the knob's metal ring. That is the ~20 dB.
+  - **2026-11-26 evening, fourth freeze: the log writer was NOT the
+    cure.** With `shared::UsbLog` flashed the dial froze again within
+    ~8 min (idle on receive, nobody reading the log; alive at 18:39,
+    frozen by 18:41 IST). That freeze was not examined (a flash already
+    under way restarted the dial). What the freezes share: the dial idle
+    on receive, untouched; none seen while he was tuning or transmitting
+    every minute. To read at the next one, before any reset: TIMG0's
+    counter against its alarm (write 0x6001F00C, read 0x6001F004/08
+    twice; alarm at 0x6001F010/14, config 0x6001F000) and whether it
+    recovers by itself after 1-3 min (the alarm seen was armed 83 s or
+    more ahead, as if the nearer wake-ups were missing from the queue).
+    **Guard built (NOT flashed):** TIMG1 timer 0, 1 Hz, own interrupt
+    (`guard_tick` in `main.rs`): watches `lag_task`'s heartbeat (`BEAT`);
+    stale 2 s and 4 s -> `esp_rtos::rearm_alarm()` (force re-arms the
+    scheduler's timer; counted in `REARMS`, logged with the 10 s line);
+    stale 8 s -> `esp_hal::system::software_reset()`. Started only in
+    the normal path. Interrupts work during the freeze, so this can run.
   - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
     `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
     drop back to receive and took it for a watchdog: it was the 60 s

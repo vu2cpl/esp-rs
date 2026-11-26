@@ -396,15 +396,21 @@ async fn main(spawner: Spawner) -> ! {
     // The PDM microphone on I2S0 (only the mic test uses it so far).
     spawner.spawn(mic_task(peripherals.I2S0, peripherals.DMA_CH2, peripherals.GPIO5, peripherals.GPIO4, mic_mem).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
-    // No watchdog yet. The dial froze twice on 2026-11-26 with core 0 stuck
-    // inside the Wi-Fi driver's own task (ppTask, spinning in its queue's
-    // semaphore wait: read with a debugger) and every other task starved.
-    // TIMG1's watchdog (6 s, ResetSystem, fed every 0.5 s from `lag_task`)
-    // was tried the same day and taken out again, unproven either way:
-    // three starts with it enabled never completed a TCP connection, but a
-    // start without it failed the same way for two minutes before it got
-    // through (the signal was -75 to -78 dBm at all of them). Try it again
-    // with a good signal before judging it.
+    // The guard. The dial froze four times on 2026-11-26: the scheduler's
+    // timer (TIMG0) stops firing, so nothing that waits on time runs again,
+    // while interrupts still work (read with a debugger; the cause is not
+    // found, see HANDOVER). TIMG1's timer ticks once a second on its own
+    // interrupt and watches `lag_task`'s heartbeat: stale for 2 s (and
+    // again at 4 s) it re-arms the scheduler's timer (`esp_rtos::
+    // rearm_alarm`), stale for 8 s it restarts the chip. Not in setup mode.
+    {
+        let mut t = esp_hal::timer::PeriodicTimer::new(TimerGroup::new(peripherals.TIMG1).timer0);
+        t.set_interrupt_handler(guard_tick);
+        let started = t.start(esp_hal::time::Duration::from_secs(1));
+        t.listen();
+        critical_section::with(|cs| GUARD.borrow_ref_mut(cs).replace(t));
+        info!("guard: {started:?}");
+    }
     spawner.spawn(lag_task().unwrap());
     spawner.spawn(save_task().unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
@@ -587,6 +593,37 @@ async fn save_task() {
     shared::save_task().await
 }
 
+/// The guard's timer, its view of `lag_task`'s heartbeat, the seconds the
+/// heartbeat has stood still, and how often it re-armed the scheduler.
+static GUARD: critical_section::Mutex<core::cell::RefCell<Option<esp_hal::timer::PeriodicTimer<'static, esp_hal::Blocking>>>> =
+    critical_section::Mutex::new(core::cell::RefCell::new(None));
+static BEAT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static BEAT_SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static STALE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static REARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[esp_hal::handler]
+fn guard_tick() {
+    use core::sync::atomic::Ordering::Relaxed;
+    critical_section::with(|cs| {
+        if let Some(t) = GUARD.borrow_ref_mut(cs).as_mut() {
+            t.clear_interrupt();
+        }
+    });
+    let beat = BEAT.load(Relaxed);
+    if BEAT_SEEN.swap(beat, Relaxed) != beat {
+        STALE.store(0, Relaxed);
+        return;
+    }
+    let n = STALE.fetch_add(1, Relaxed) + 1;
+    if n == 2 || n == 4 {
+        REARMS.fetch_add(1, Relaxed);
+        esp_rtos::rearm_alarm();
+    } else if n >= 8 {
+        esp_hal::system::software_reset();
+    }
+}
+
 /// Over ~10 ms the knob and the Bluetooth link feel sluggish.
 #[embassy_executor::task]
 async fn lag_task() {
@@ -596,7 +633,12 @@ async fn lag_task() {
         let t = embassy_time::Instant::now();
         Timer::after(Duration::from_millis(5)).await;
         worst = worst.max(t.elapsed().as_micros().saturating_sub(5000));
+        BEAT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if since.elapsed() >= Duration::from_secs(10) {
+            let rearms = REARMS.load(core::sync::atomic::Ordering::Relaxed);
+            if rearms > 0 {
+                warn!("guard: re-armed the scheduler's timer {rearms} times since start");
+            }
             info!("core 0: worst task delay {} us in 10 s", worst);
             worst = 0;
             since = embassy_time::Instant::now();
