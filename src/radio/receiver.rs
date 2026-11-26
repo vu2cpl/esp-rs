@@ -26,7 +26,7 @@ use dial_view::uber_view::UberState;
 use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
 
-use crate::net::{Conn, NetErr, Server, TLS_RD, TLS_WR};
+use crate::net::{Conn, NetErr, Server, TlsMem};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer};
 use heapless::String;
@@ -48,9 +48,8 @@ pub struct RecvMem {
     pub codes: [u8; 8192],
     pub json: [u8; 2048],
     pub inflate: DecompressorOxide,
-    /// TLS record buffers, for a server reached over HTTPS (`net.rs`).
-    pub tls_rd: [u8; TLS_RD],
-    pub tls_wr: [u8; TLS_WR],
+    /// The TLS link's buffers, for a server reached over HTTPS (`net.rs`).
+    pub tls: TlsMem,
 }
 
 // v2's demodulator modes, in the page's order (UberState::mode): default
@@ -475,19 +474,19 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
 }
 
 async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut RecvMem) -> Result<(), End> {
-    let RecvMem { rx: rbuf, tx: tbuf, frame, codes, json, inflate, tls_rd, tls_wr } = mem;
+    let RecvMem { rx: rbuf, tx: tbuf, frame, codes, json, inflate, tls } = mem;
     if rx.name.is_empty()
-        && let Some(n) = describe(stack, srv, rbuf, tbuf, tls_rd, tls_wr, codes).await
+        && let Some(n) = describe(stack, srv, rbuf, tbuf, tls, codes).await
     {
         log::info!("receiver: {n}");
         rx.name = n;
         rx.publish(false);
     }
     let sid = audio::new_session_id();
-    if !audio::register_id(stack, srv, &sid, rbuf, tbuf, tls_rd, tls_wr).await {
+    if !audio::register_id(stack, srv, &sid, rbuf, tbuf, tls).await {
         return Err(End::Refused);
     }
-    let mut sock = Conn::open(stack, srv, &mut rbuf[..], &mut tbuf[..], &mut tls_rd[..], &mut tls_wr[..]).await?;
+    let mut sock = Conn::open(stack, srv, &mut rbuf[..], &mut tbuf[..], tls).await?;
     let host = srv.host_header();
     let mut req: String<400> = String::new();
     let _ = write!(
@@ -521,6 +520,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
     let mut last_line = Instant::from_ticks(0);
     let mut last_pub = Instant::from_ticks(0);
     let (mut frames, mut stat_at) = (0u32, Instant::now());
+    let (mut dbg_n, mut dbg_bytes, mut dbg_last) = (0u32, 0u32, (0u8, 0u32, 0u8, 0u8));
     let res = loop {
         if !LOCAL.load(Ordering::Relaxed) {
             let _ = ws_send(&mut sock, 0x8, &[]).await;
@@ -584,6 +584,10 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
                 left -= n;
             }
             let m = &frame[..keep];
+            // DEBUG (TLS bring-up): what arrives.
+            dbg_n += 1;
+            dbg_bytes += len as u32;
+            dbg_last = (opcode, len as u32, m.first().copied().unwrap_or(0), m.get(1).copied().unwrap_or(0));
             match opcode {
                 0x2 if keep == len && m.starts_with(b"SPEC") => {
                     if on_spec(m, codes, &mut spec) {
@@ -620,6 +624,7 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         }
         rx.maybe_save();
         if last_frame.elapsed() > Duration::from_secs(10) {
+            log::warn!("receiver: silent: {dbg_n} ws frames, {dbg_bytes} bytes, last (opcode, len, b0, b1) {dbg_last:?}");
             break Err(End::Silent);
         }
         if stat_at.elapsed() >= Duration::from_secs(10) {
@@ -638,11 +643,10 @@ async fn describe(
     srv: &Server,
     rbuf: &mut [u8],
     tbuf: &mut [u8],
-    tls_rd: &mut [u8],
-    tls_wr: &mut [u8],
+    tls: &mut TlsMem,
     body: &mut [u8],
 ) -> Option<String<32>> {
-    let mut sock = Conn::open(stack, srv, rbuf, tbuf, tls_rd, tls_wr).await.ok()?;
+    let mut sock = Conn::open(stack, srv, rbuf, tbuf, tls).await.ok()?;
     let mut req: String<240> = String::new();
     let _ = write!(req, "GET /api/description HTTP/1.0\r\nHost: {}\r\nUser-Agent: {}\r\n\r\n", srv.host_header(), audio::UA);
     sock.write_all(req.as_bytes()).await.ok()?;

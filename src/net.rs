@@ -26,10 +26,15 @@ use embedded_io_async::Write as _;
 use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider};
 use heapless::String;
 
-/// The encrypted record buffers a TLS link needs (in PSRAM, with the
-/// caller's other buffers): a whole TLS record in, a modest one out.
-pub const TLS_RD: usize = 16_640;
-pub const TLS_WR: usize = 2_048;
+/// The buffers a TLS link needs (in PSRAM, with the caller's other
+/// buffers): the TLS layer's record buffers (a whole record in, a modest
+/// one out) and the one a record is collected in before the TLS layer sees
+/// it (see `Sock`). All-zero is a valid `TlsMem`.
+pub struct TlsMem {
+    pub rd: [u8; 16_640],
+    pub wr: [u8; 2_048],
+    pub inp: [u8; 16_648],
+}
 
 /// The home server, used while the setting is blank.
 pub const HOME: &str = "http://<ubersdr-host>:8080";
@@ -137,27 +142,96 @@ pub async fn resolve(stack: Stack<'static>, host: &str) -> Result<Ipv4Address, N
     }
 }
 
+/// The TCP socket under a TLS link, made safe to interrupt.
+///
+/// embedded-tls 0.19 cannot have a read dropped part-way through a record:
+/// the 5-byte header it has taken is lost, and resuming with part of the
+/// body in its buffer indexes out of range and panics (record_reader.rs:191;
+/// both seen 2026-11-26). The audio and spectrum loops read with `select`
+/// against a timer many times a second, so reads are dropped all the time.
+/// Here a whole record is collected first, in this struct's own buffer
+/// (what has arrived survives a dropped read), and only then handed to the
+/// TLS layer: its reads for one record all complete at once, so it is never
+/// waiting, and never dropped, in the middle of one.
+pub struct Sock<'a> {
+    s: TcpSocket<'a>,
+    /// The record being collected: header and body.
+    buf: &'a mut [u8],
+    /// Bytes of it that have arrived.
+    have: usize,
+    /// Its full length, header included (0 = header not complete yet).
+    need: usize,
+    /// Bytes of it already handed to the TLS layer.
+    pos: usize,
+}
+
+impl embedded_io_async::ErrorType for Sock<'_> {
+    type Error = embassy_net::tcp::Error;
+}
+
+impl embedded_io_async::Read for Sock<'_> {
+    async fn read(&mut self, out: &mut [u8]) -> Result<usize, Self::Error> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if self.need != 0 && self.have == self.need {
+                let n = out.len().min(self.need - self.pos);
+                out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+                self.pos += n;
+                if self.pos == self.need {
+                    (self.have, self.need, self.pos) = (0, 0, 0);
+                }
+                return Ok(n);
+            }
+            let target = if self.have < 5 { 5 } else { self.need };
+            let n = self.s.read(&mut self.buf[self.have..target]).await?;
+            if n == 0 {
+                return Ok(0);
+            }
+            self.have += n;
+            if self.have == 5 && self.need == 0 {
+                let len = u16::from_be_bytes([self.buf[3], self.buf[4]]) as usize;
+                // A record that cannot fit is a broken stream: say "closed".
+                if 5 + len > self.buf.len() {
+                    return Ok(0);
+                }
+                self.need = 5 + len;
+            }
+        }
+    }
+}
+
+impl embedded_io_async::Write for Sock<'_> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
+        self.s.write(buf).await
+    }
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        self.s.flush().await
+    }
+}
+
 /// An open link to the server. The TLS state and the handshake's working
 /// memory live on the heap while they are needed: kept in the tasks, they
 /// took 9.5 KB that core 0's stack does not have to spare (it was left with
 /// 8.9 KB; 2026-11-26).
 pub enum Conn<'a> {
     Plain(TcpSocket<'a>),
-    Tls(Box<TlsConnection<'a, TcpSocket<'a>, Aes128GcmSha256>>),
+    Tls(Box<TlsConnection<'a, Sock<'a>, Aes128GcmSha256>>),
 }
 
 impl<'a> Conn<'a> {
     /// Connect, and do the TLS handshake if the server wants TLS. `rx` /
-    /// `tx` are the TCP socket's buffers, `tls_rd` / `tls_wr` the record
-    /// buffers (unused on a plain link).
+    /// `tx` are the TCP socket's buffers, `tls` the TLS link's (unused on a
+    /// plain link).
     pub async fn open(
         stack: Stack<'static>,
         srv: &Server,
         rx: &'a mut [u8],
         tx: &'a mut [u8],
-        tls_rd: &'a mut [u8],
-        tls_wr: &'a mut [u8],
+        tls: &'a mut TlsMem,
     ) -> Result<Conn<'a>, NetErr> {
+        let TlsMem { rd: tls_rd, wr: tls_wr, inp: tls_in } = tls;
         let ip = resolve(stack, &srv.host).await?;
         let mut sock = TcpSocket::new(stack, rx, tx);
         sock.set_timeout(Some(Duration::from_secs(10)));
@@ -165,7 +239,8 @@ impl<'a> Conn<'a> {
         if !srv.tls {
             return Ok(Conn::Plain(sock));
         }
-        let mut tls = Box::new(TlsConnection::new(sock, tls_rd, tls_wr));
+        let sock = Sock { s: sock, buf: tls_in, have: 0, need: 0, pos: 0 };
+        let mut tls = Box::new(TlsConnection::new(sock, &mut tls_rd[..], &mut tls_wr[..]));
         let config = TlsConfig::new().with_server_name(&srv.host);
         let t0 = embassy_time::Instant::now();
         let ctx = TlsContext::new(&config, UnsecureProvider::new::<Aes128GcmSha256>(HwRng));
@@ -184,7 +259,12 @@ impl<'a> Conn<'a> {
     pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize, NetErr> {
         match self {
             Conn::Plain(s) => s.read(buf).await.map_err(|_| NetErr::Io),
-            Conn::Tls(t) => t.read(buf).await.map_err(|_| NetErr::Io),
+            Conn::Tls(t) => {
+                t.read(buf).await.map_err(|e| {
+                    log::warn!("net: TLS read: {e:?}");
+                    NetErr::Io
+                })
+            }
         }
     }
 
@@ -205,7 +285,10 @@ impl<'a> Conn<'a> {
         match self {
             Conn::Plain(s) => s.write_all(buf).await.map_err(|_| NetErr::Io),
             Conn::Tls(t) => {
-                t.write_all(buf).await.map_err(|_| NetErr::Io)?;
+                t.write_all(buf).await.map_err(|e| {
+                    log::warn!("net: TLS write: {e:?}");
+                    NetErr::Io
+                })?;
                 t.flush().await.map_err(|_| NetErr::Io)
             }
         }

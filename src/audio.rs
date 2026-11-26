@@ -27,7 +27,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsiz
 use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
 
-use crate::net::{Conn, NetErr, Server, TLS_RD, TLS_WR};
+use crate::net::{Conn, NetErr, Server, TlsMem};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
     dma_tx_stream_buffer,
@@ -61,9 +61,8 @@ pub struct AudioMem {
     pub tx: [u8; 512],
     pub frame: [u8; 2048],
     pub pcm: [u8; 4096],
-    /// TLS record buffers, for a server reached over HTTPS (`net.rs`).
-    pub tls_rd: [u8; TLS_RD],
-    pub tls_wr: [u8; TLS_WR],
+    /// The TLS link's buffers, for a server reached over HTTPS (`net.rs`).
+    pub tls: TlsMem,
 }
 
 // ---------------------------------------------------------------- ring
@@ -421,7 +420,7 @@ pub fn new_session_id() -> String<36> {
 /// Keep an audio session going while the UberSDR page is connected.
 pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
     BUF.store(mem.ring.as_mut_ptr(), Ordering::Release);
-    let AudioMem { rx, tx, frame, pcm, tls_rd, tls_wr, .. } = mem;
+    let AudioMem { rx, tx, frame, pcm, tls, .. } = mem;
     let mut dec = ruzstd::decoding::FrameDecoder::new();
     let mut pause = 2u64;
     loop {
@@ -433,8 +432,8 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         // The server as the setup page has it now.
         let srv = Server::current();
         let r = async {
-            register(stack, &srv, &sid, rx, tx, tls_rd, tls_wr).await?;
-            let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], &mut tls_rd[..], &mut tls_wr[..]).await?;
+            register(stack, &srv, &sid, rx, tx, tls).await?;
+            let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], tls).await?;
             let r = session(&mut sock, &srv, &sid, &mut dec, frame, pcm).await;
             sock.abort();
             r
@@ -462,10 +461,9 @@ pub async fn register_id(
     sid: &str,
     rx: &mut [u8],
     tx: &mut [u8],
-    tls_rd: &mut [u8],
-    tls_wr: &mut [u8],
+    tls: &mut TlsMem,
 ) -> bool {
-    register(stack, srv, sid, rx, tx, tls_rd, tls_wr).await.is_ok()
+    register(stack, srv, sid, rx, tx, tls).await.is_ok()
 }
 
 /// `POST /connection`: registers the session id; the server says if we may listen.
@@ -475,10 +473,9 @@ async fn register(
     sid: &str,
     rx: &mut [u8],
     tx: &mut [u8],
-    tls_rd: &mut [u8],
-    tls_wr: &mut [u8],
+    tls: &mut TlsMem,
 ) -> Result<(), End> {
-    let mut sock = Conn::open(stack, srv, rx, tx, tls_rd, tls_wr).await?;
+    let mut sock = Conn::open(stack, srv, rx, tx, tls).await?;
     let host = srv.host_header();
     let mut body: String<80> = String::new();
     let _ = write!(body, "{{\"user_session_id\":\"{sid}\"}}");

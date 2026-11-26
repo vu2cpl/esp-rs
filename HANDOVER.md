@@ -710,8 +710,28 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     and Manoj expects the same: "if selected rx is not available, it
     should show all available rx". I wrongly assumed he was testing Flex
     over WireGuard: ask what he is testing before explaining a failure.
-  - **2026-11-26 night, HTTPS for UberSDR Receiver mode (built, NOT
-    flashed, NOT tested on the dial):** `src/net.rs`: `Server` (parsed
+  - **2026-11-26 night, HTTPS first test (flashed):** the handshake with
+    `vu2cpl.tunnel.ubersdr.org` works (620-850 ms, ~85 ms of it blocking
+    core 0: the speaker underruns twice at each handshake), the callsign
+    is read, and **audio streams over the tunnel**. Two things found:
+    (1) **embedded-tls 0.19 reads cannot be dropped mid-record** (header
+    lost; resuming panics at record_reader.rs:191), and the audio and
+    spectrum loops drop reads every 30-100 ms: `net::Sock` now collects
+    a whole record in its own buffer (`TlsMem::inp`) before the TLS
+    layer sees any of it. With that, no more `Io` errors or panics.
+    (2) **The spectrum link then went silent** (3 gzip JSON frames, no
+    `SPEC` frames; `End::Silent` every 20 s), and so did the Mac's test
+    script, **on the LAN address too** (`tools/ubersdr/spectest.py`),
+    with and without an audio socket on the same session id. So that is
+    the UberSDR server (.109), not the dial; it had sent 50 frames / 10 s
+    to the dial at 19:40 and at the start of the first tunnel run. The
+    dial's reconnect loop (a new session every ~20 s for ~15 min) may
+    have upset it: unknown. Pausing the dial 90 s did not bring it back.
+    **Open:** check / restart UberSDR's spectrum with Manoj; then
+    retest. The receiver.rs debug counters (`dbg_*`, "receiver: silent:
+    N ws frames") are still in. Next after that: the receiver picker.
+  - **2026-11-26 night, HTTPS for UberSDR Receiver mode (how it is
+    built):** `src/net.rs`: `Server` (parsed
     from the new setting `uber_server`: `https://name`, `http://host:port`,
     `host:port`, a bare name = HTTPS 443, a bare IP = plain 8080; blank
     = `http://<ubersdr-host>:8080`), `resolve` (embassy-net `dns`
