@@ -214,7 +214,9 @@ is remembered across restarts.
    not, open **http://192.168.71.1**. Turn off any VPN on
    the phone first: a VPN can route the page somewhere else.
 3. Enter the **Trusted** Wi-Fi (the network the Mac is on, not the IoT
-   `<iot-wifi>`, which is firewalled away from the radio), choose the link, fill
+   `<iot-wifi>`, which is firewalled away from the radio): the page lists the
+   2.4 GHz networks the dial hears, strongest first, and a tap on one fills
+   the name in (**Scan again** refreshes the list). Then choose the link, fill
    in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the
    AetherSDR computer's IP, and click **Save and restart**.
 4. **Home Assistant (optional):** log in to HA as an **admin** user, click
