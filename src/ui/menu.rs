@@ -105,7 +105,7 @@ fn choices(item: usize) -> &'static [&'static str] {
         SAVER_AFTER => &["30 s", "1 min", "2 min", "5 min", "10 min"],
         OFF_AFTER => &["Auto", "5 min", "10 min", "20 min", "30 min", "1 h"],
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
-        RESTART => &["Cancel", "Restart"],
+        RESTART => &["Cancel", "Restart", "Wi-Fi\nsetup"],
         VPN => &["Off", "Auto", "Always"],
         _ => &[],
     }
@@ -609,12 +609,15 @@ impl Ui {
                     .position(|(cx, cy, size)| (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2).pow(2))
                 {
                     if item == RESTART {
-                        if i == 1 {
+                        // 1 restarts, 2 restarts into setup mode (the
+                        // setup hotspot, like the 5 s hold).
+                        if i >= 1 {
                             let mut s = shared::settings();
                             if let Some(p) = self.m_edit.take() {
                                 p.write(&mut s);
                             }
-                            log::info!("menu: restarting");
+                            s.force_setup = i == 2;
+                            log::info!("menu: restarting{}", if i == 2 { " into setup mode" } else { "" });
                             shared::save_soon(s, true);
                         }
                     } else {

@@ -547,7 +547,7 @@ fn main() {
             ("m4-saver.png", "Screen saver sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Screen saver", ACCENT2, &["Dim", "Screen off", "Dim, then\noff", "Spectrum\noff", "Never"], Some(0)))),
             ("m5-speed.png", "Background speed sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background speed", ACCENT2, &["Battery\n5/s", "Smooth\n10/s"], Some(0)))),
             ("m7-bright.png", "Brightness sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Brightness", ACCENT2, &["20%", "40%", "60%", "80%", "100%"], Some(3)))),
-            ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart"], None))),
+            ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart", "Wi-Fi\nsetup"], None))),
             ("m6-start.png", "Start-up: choose the mode", Box::new(|f: &mut Canvas| m::chooser(f, "VU2CPL Knob Dial", &[
                 Choice { icon: "\u{f1eb}", title: "CONTROLLER", sub: "Flex", colour: ACCENT },
                 Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },

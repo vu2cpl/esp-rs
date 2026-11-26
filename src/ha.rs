@@ -113,7 +113,7 @@ fn template_body(b: &mut String<4608>) {
     let _ = b.push_str("\"}");
 }
 
-pub async fn run(stack: Stack<'static>, st: Settings, buf: &'static mut [u8]) -> ! {
+pub async fn run(stack: Stack<'static>, st: &'static Settings, buf: &'static mut [u8]) -> ! {
     let Ok(ip) = st.ha_host.parse::<Ipv4Address>() else {
         if !st.ha_host.is_empty() {
             log::warn!("ha: '{}' is not an IPv4 address", st.ha_host);

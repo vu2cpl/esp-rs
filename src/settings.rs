@@ -8,6 +8,8 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
+extern crate alloc;
+use alloc::boxed::Box;
 use esp_storage::FlashStorage;
 use heapless::String;
 
@@ -25,10 +27,24 @@ pub enum Backend {
     Tci,
 }
 
-#[derive(Clone, Debug)]
-pub struct Settings {
+/// How many Wi-Fi networks the dial remembers (`ssid`/`pass` plus `more`).
+pub const NETS: usize = 4;
+
+/// One more remembered Wi-Fi network.
+#[derive(Clone, Debug, Default)]
+pub struct Net {
     pub ssid: String<32>,
     pub pass: String<64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// The first remembered Wi-Fi network. The dial joins whichever
+    /// remembered network it hears strongest (`nets`).
+    pub ssid: String<32>,
+    pub pass: String<64>,
+    /// Networks 2 to 4 (keys `ssid2`/`pass2` ...); unused ones are empty.
+    pub more: [Net; NETS - 1],
     pub backend: Backend,
     /// Radio IP. Empty = listen for the radio's discovery broadcast (only
     /// works on the radio's own subnet).
@@ -102,6 +118,7 @@ impl Default for Settings {
         Self {
             ssid: String::new(),
             pass: String::new(),
+            more: Default::default(),
             backend: Backend::Flex,
             flex_host: String::new(),
             flex_bind: false,
@@ -151,7 +168,48 @@ fn s<const N: usize>(v: &str) -> String<N> {
 
 impl Settings {
     pub fn is_configured(&self) -> bool {
-        !self.ssid.is_empty()
+        self.nets().next().is_some()
+    }
+
+    /// Remembered network `i` (0 to NETS-1): name and password.
+    pub fn net(&self, i: usize) -> (&str, &str) {
+        match i {
+            0 => (&self.ssid, &self.pass),
+            _ => (&self.more[i - 1].ssid, &self.more[i - 1].pass),
+        }
+    }
+
+    fn net_mut(&mut self, i: usize) -> (&mut String<32>, &mut String<64>) {
+        match i {
+            0 => (&mut self.ssid, &mut self.pass),
+            _ => {
+                let n = &mut self.more[i - 1];
+                (&mut n.ssid, &mut n.pass)
+            }
+        }
+    }
+
+    /// The remembered networks that have a name, in order.
+    pub fn nets(&self) -> impl Iterator<Item = (&str, &str)> {
+        (0..NETS).map(|i| self.net(i)).filter(|n| !n.0.is_empty())
+    }
+
+    /// Close the gaps, so network 1 is always set when any is.
+    fn compact(&mut self) {
+        let mut all: [(String<32>, String<64>); NETS] = Default::default();
+        let mut n = 0;
+        for i in 0..NETS {
+            let (a, b) = self.net(i);
+            if !a.is_empty() {
+                all[n] = (s(a), s(b));
+                n += 1;
+            }
+        }
+        for (i, (a, b)) in all.into_iter().enumerate() {
+            let (sa, sb) = self.net_mut(i);
+            *sa = a;
+            *sb = b;
+        }
     }
 
     /// Parse the text form. Unknown keys are ignored, missing ones default.
@@ -193,16 +251,24 @@ impl Settings {
                 "wg_peer" => st.wg_peer = s(v),
                 "wg_psk" => st.wg_psk = s(v),
                 "wg_endpoint" => st.wg_endpoint = s(v),
-                _ => {}
+                _ => {
+                    if let Some((n, pass)) = net_key(k) {
+                        let (a, b) = st.net_mut(n);
+                        if pass {
+                            *b = s(v);
+                        } else {
+                            *a = s(v);
+                        }
+                    }
+                }
             }
         }
         st
     }
 
-    pub fn to_text(&self) -> String<MAX> {
-        use core::fmt::Write;
-        let mut out: String<MAX> = String::new();
-        let _ = write!(
+    /// The settings as `key=value` lines, written into `out`.
+    pub fn write_text(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        write!(
             out,
             "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\n",
             self.ssid,
@@ -238,15 +304,20 @@ impl Settings {
             self.wg_peer,
             self.wg_psk,
             self.wg_endpoint,
-        );
-        out
+        )?;
+        for i in 1..NETS {
+            let (a, b) = self.net(i);
+            write!(out, "ssid{}={}\npass{}={}\n", i + 1, a, i + 1, b)?;
+        }
+        Ok(())
     }
 
     /// The newest valid copy (see [`SLOTS`]); the defaults if there is none.
     pub fn load(flash: &mut FlashStorage<'_>) -> Self {
         let mut best: Option<(u32, usize, Settings)> = None;
+        let mut sector = SectorBuf::new();
         for slot in 0..SLOTS {
-            if let Some((seq, st)) = read_slot(flash, slot)
+            if let Some((seq, st)) = read_slot(flash, slot, &mut sector)
                 && best.as_ref().is_none_or(|b| seq > b.0)
             {
                 best = Some((seq, slot, st));
@@ -271,23 +342,37 @@ impl Settings {
     /// read it back, and only then count it as the newest. A restart at
     /// any point leaves the previous copy valid.
     pub fn save(&self, flash: &mut FlashStorage<'_>) -> bool {
-        let text = self.to_text();
         let newest = NEWEST_SLOT.load(Ordering::Relaxed) as usize;
         let slot = if newest < SLOTS { (newest + 1) % SLOTS } else { 0 };
         let seq = NEWEST.load(Ordering::Relaxed).wrapping_add(1);
-        let mut buf = [0u8; HEAD + MAX];
+        // One word-aligned sector on the heap (internal RAM). The flash
+        // driver copies through a 4 KB buffer on the stack unless the data is
+        // word-aligned, and the old code also kept two 2 KB copies of the
+        // text there: about 8 KB, which overflowed core 0's stack once the
+        // WireGuard client had taken its share (2026-11-27).
+        let mut sector = SectorBuf::new();
+        let buf = sector.bytes();
+        let len = {
+            let mut w = SliceWriter { buf: &mut buf[HEAD..HEAD + MAX], len: 0 };
+            if self.write_text(&mut w).is_err() {
+                log::warn!("settings: text longer than {MAX} bytes, not saved");
+                return false;
+            }
+            w.len
+        };
         buf[..4].copy_from_slice(MAGIC2);
         buf[4..8].copy_from_slice(&seq.to_le_bytes());
-        buf[8..12].copy_from_slice(&(text.len() as u32).to_le_bytes());
-        buf[12..16].copy_from_slice(&crc32(text.as_bytes()).to_le_bytes());
-        buf[HEAD..HEAD + text.len()].copy_from_slice(text.as_bytes());
-        // FlashStorage::write does read-modify-write and erases as needed;
-        // only this slot's sector is touched.
-        if let Err(e) = flash.write(slot_at(slot), &buf[..HEAD + text.len()]) {
+        buf[8..12].copy_from_slice(&(len as u32).to_le_bytes());
+        let crc = crc32(&buf[HEAD..HEAD + len]);
+        buf[12..16].copy_from_slice(&crc.to_le_bytes());
+        // Only this slot's sector is touched. Erase, then write whole words.
+        let at = slot_at(slot);
+        let end = (HEAD + len).next_multiple_of(4);
+        if let Err(e) = flash.erase(at, at + SLOT_BYTES).and_then(|_| flash.write_nor(at, &buf[..end])) {
             log::warn!("settings write: {e:?}");
             return false;
         }
-        match read_slot(flash, slot) {
+        match read_slot(flash, slot, &mut sector) {
             Some((s, _)) if s == seq => {
                 NEWEST.store(seq, Ordering::Relaxed);
                 NEWEST_SLOT.store(slot as u8, Ordering::Relaxed);
@@ -298,6 +383,37 @@ impl Settings {
                 false
             }
         }
+    }
+}
+
+/// One flash sector, word-aligned, on the heap.
+struct SectorBuf(Box<[u32; SLOT_BYTES as usize / 4]>);
+
+impl SectorBuf {
+    fn new() -> Self {
+        SectorBuf(Box::new([0u32; SLOT_BYTES as usize / 4]))
+    }
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: u32 has no padding; the slice covers exactly the array.
+        unsafe { core::slice::from_raw_parts_mut(self.0.as_mut_ptr() as *mut u8, SLOT_BYTES as usize) }
+    }
+}
+
+/// `fmt::Write` into a byte slice; fails when it is full.
+struct SliceWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl core::fmt::Write for SliceWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        if end > self.buf.len() {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
     }
 }
 
@@ -320,9 +436,9 @@ fn slot_at(slot: usize) -> u32 {
 
 /// A slot's copy if it is whole: its number and the settings. Slot 0 may
 /// still hold the old single-copy format (number 0).
-fn read_slot(flash: &mut FlashStorage<'_>, slot: usize) -> Option<(u32, Settings)> {
-    let mut buf = [0u8; HEAD + MAX];
-    if let Err(e) = flash.read(slot_at(slot), &mut buf) {
+fn read_slot(flash: &mut FlashStorage<'_>, slot: usize, sector: &mut SectorBuf) -> Option<(u32, Settings)> {
+    let buf = &mut sector.bytes()[..HEAD + MAX];
+    if let Err(e) = flash.read_nor(slot_at(slot), buf) {
         log::warn!("settings read: {e:?}");
         return None;
     }
@@ -384,13 +500,27 @@ pub fn url_decode<const N: usize>(v: &str) -> String<N> {
 
 /// Fill settings from a submitted setup form body.
 pub fn from_form(body: &str, mut st: Settings) -> Settings {
+    let old = st.clone();
+    let mut typed = [false; NETS];
     for pair in body.split('&') {
         let Some((k, v)) = pair.split_once('=') else { continue };
+        // Wi-Fi networks: `ssid`/`pass` is network 1, `ssid2`/`pass2` ... the
+        // others. An empty password field keeps the stored one, so the page
+        // never echoes a password back; "none" means an open network.
+        if let Some((n, pass)) = net_key(k) {
+            let (a, b) = st.net_mut(n);
+            if !pass {
+                *a = url_decode(v);
+            } else if url_decode::<8>(v).as_str() == "none" {
+                b.clear();
+                typed[n] = true;
+            } else if !v.is_empty() {
+                *b = url_decode(v);
+                typed[n] = true;
+            }
+            continue;
+        }
         match k {
-            "ssid" => st.ssid = url_decode(v),
-            // An empty password field keeps the stored one, so the page never
-            // has to echo the password back.
-            "pass" if !v.is_empty() => st.pass = url_decode(v),
             "backend" => st.backend = if v == "tci" { Backend::Tci } else { Backend::Flex },
             "flex_host" => st.flex_host = url_decode(v),
             "tci_host" => st.tci_host = url_decode(v),
@@ -415,11 +545,29 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             _ => {}
         }
     }
+    // A network whose name changed (or was cleared) keeps no old password.
+    for (n, typed) in typed.into_iter().enumerate() {
+        if !typed && st.net(n).0 != old.net(n).0 {
+            st.net_mut(n).1.clear();
+        }
+    }
+    st.compact();
     // Checkboxes are absent from the body when unticked.
     st.flex_bind = kv_form(body, "flex_bind");
     st.haptic = kv_form(body, "haptic");
     st.led_ring = kv_form(body, "led_ring");
     st
+}
+
+/// `ssid`, `pass`, `ssid2` ... `pass4`: the network's index and whether it
+/// is the password.
+fn net_key(k: &str) -> Option<(usize, bool)> {
+    let (rest, pass) = match k.strip_prefix("ssid") {
+        Some(r) => (r, false),
+        None => (k.strip_prefix("pass")?, true),
+    };
+    let n = if rest.is_empty() { 1 } else { rest.parse::<usize>().ok()? };
+    (1..=NETS).contains(&n).then_some((n - 1, pass))
 }
 
 fn kv_form(body: &str, key: &str) -> bool {

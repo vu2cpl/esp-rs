@@ -235,7 +235,8 @@ Flex and the dashboard) as a peer of its own.
   - **Mic test:** the board's microphone level, and **Record 3 s**, which
     plays the recording back on the speaker (UberSDR audio pauses
     meanwhile). The first step towards a Flex client with transmit.
-  - **Restart** (back to the start-up choice).
+  - **Restart** (back to the start-up choice), or **Wi-Fi setup**
+    (restarts into the setup hotspot, like the 5 s hold).
 - Settings are saved to flash by core 0, and only while no page is on
   Bluetooth (a flash write stalls the radio ~0.1 s and broke the link).
 
@@ -252,7 +253,12 @@ Flex and the dashboard) as a peer of its own.
 3. Enter the **Trusted** Wi-Fi (the network the Mac is on, not the IoT
    `<iot-wifi>`, which is firewalled away from the radio): the page lists the
    2.4 GHz networks the dial hears, strongest first, and a tap on one fills
-   the name in (**Scan again** refreshes the list). Then choose the link, fill
+   the name into the row you last clicked (**Scan again** refreshes the
+   list). Up to **four networks** can be saved, for example home and the
+   phone hotspot: the dial joins the strongest one it hears. Clear a name to
+   forget a network; a blank password keeps the saved one, `none` means an
+   open network. The same page opens on the dial's own address while it is
+   on Wi-Fi, so a hotspot can be added at home. Then choose the link, fill
    in the radio IP (`<flex-ip>`; discovery doesn't cross VLANs) or the
    AetherSDR computer's IP, and click **Save and restart**.
 4. **Home Assistant (optional):** log in to HA as an **admin** user, click

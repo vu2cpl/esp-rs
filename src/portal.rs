@@ -226,28 +226,32 @@ fn esc<const N: usize>(out: &mut String<N>, v: &str) {
 fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     p.clear();
     let _ = p.push_str(FORM_HEAD);
-    let _ = p.push_str("<label>Wi-Fi network<input name=ssid value=\"");
-    esc(p, &st.ssid);
-    let _ = p.push_str("\" required maxlength=32></label>");
-    // The networks the dial hears (2.4 GHz only): tap one to put its name
-    // in. Ten at most and lean markup: the page has to fit FORM_MAX, and
-    // every worker's page buffer comes off core 0's stack space.
+    // Up to four Wi-Fi networks; the dial joins the strongest one it hears.
+    let _ = p.push_str("<fieldset><legend>Wi-Fi networks</legend><p style=\"margin:.2em 0\"><small>The dial joins the strongest of these it hears, so home and a phone hotspot can both be here. Clear a name to forget that network. A blank password keeps the saved one; type <code>none</code> for an open network.</small></p>");
+    for i in 0..settings::NETS {
+        let (name, pass) = st.net(i);
+        let n = ["", "2", "3", "4"][i];
+        let _ = write!(p, "<label>Network {}<input name=ssid{n} maxlength=32 onfocus=\"t=this\"{} value=\"", i + 1, if i == 0 { " required" } else { "" });
+        esc(p, name);
+        let _ = write!(p, "\"></label><label>Password<input name=pass{n} type=password maxlength=63 placeholder=\"{}\"></label>", if pass.is_empty() { "" } else { "(unchanged)" });
+    }
+    // The networks the dial hears (2.4 GHz only): tap one to put its name in
+    // the box last clicked, else the first empty one. Ten at most and lean
+    // markup: the page has to fit FORM_MAX, and every worker's page buffer
+    // comes off core 0's stack space.
     let nets = shared::nets();
-    let _ = p.push_str("<style>.n{margin:.2em .3em .2em 0;padding:.3em .6em;font-size:.9em}</style><p style=\"margin:.2em 0\"><small>Networks the dial hears (2.4 GHz), strongest first. Tap one to use it. <a href=\"/?scan=1\" style=\"color:#58a6ff\">Scan again</a></small><br>");
+    let _ = p.push_str("<script>function u(b){var f=b.form,e=window.t||[f.ssid,f.ssid2,f.ssid3,f.ssid4].find(x=>!x.value)||f.ssid;e.value=b.dataset.s}</script><style>.n{margin:.2em .3em .2em 0;padding:.3em .6em;font-size:.9em}</style><p style=\"margin:.2em 0\"><small>Networks the dial hears (2.4 GHz), strongest first. Tap one to put it in the box you last clicked. <a href=\"/?scan=1\" style=\"color:#58a6ff\">Scan again</a></small><br>");
     if nets.is_empty() {
         let _ = p.push_str("<small>(no scan yet)</small>");
     }
     for (name, dbm) in nets.iter().take(10) {
         let _ = p.push_str("<button type=button class=n data-s=\"");
         esc(p, name);
-        let _ = p.push_str("\" onclick=\"ssid.value=this.dataset.s\">");
+        let _ = p.push_str("\" onclick=\"u(this)\">");
         esc(p, name);
         let _ = write!(p, " {dbm}</button>");
     }
-    let _ = p.push_str("</p>");
-    let _ = p.push_str("<label>Wi-Fi password<input name=pass type=password maxlength=63 placeholder=\"");
-    let _ = p.push_str(if st.pass.is_empty() { "" } else { "(unchanged)" });
-    let _ = p.push_str("\"></label><fieldset><legend>Link</legend>");
+    let _ = p.push_str("</p></fieldset><fieldset><legend>Link</legend>");
     let _ = write!(
         p,
         "<label class=r><input type=radio name=backend value=flex{}> Flex direct (SmartSDR API, TCP 4992)</label>",
@@ -308,7 +312,9 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str("<label>Long-lived access token <small>(HA: your profile, Security tab, Long-lived access tokens, Create token)</small><input name=ha_token type=password autocomplete=off placeholder=\"");
     let _ = p.push_str(if st.ha_token.is_empty() { "" } else { "(unchanged)" });
     let _ = p.push_str("\"></label><p><small>Pages and entities come from HA labels: create a label named <code>Dial: Shack</code> (any name after <code>Dial:</code>) and add it to entities. Each label is one page. The token's user must be an HA admin.</small></p></fieldset>");
-    let _ = p.push_str(FORM_TAIL);
+    if p.push_str(FORM_TAIL).is_err() {
+        log::warn!("setup page: longer than {FORM_MAX} bytes, cut short");
+    }
 }
 
 const FORM_MAX: usize = 8192;

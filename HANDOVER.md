@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-26 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-27 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -861,8 +861,44 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
-  - **2026-11-26 night, WireGuard client (BUILT, NOT FLASHED, not tested
-    against the real server):** `src/wg/proto.rs` = initiator side of
+  - **2026-11-27, several Wi-Fi networks (flashed; page checked from the
+    Mac, joining a second network not yet tried):** Manoj asked for an easy
+    way to change networks and chose "remember several". Settings keep up to
+    4 (`ssid`/`pass` = network 1, `more[]` = `ssid2`/`pass2` ... `ssid4`/
+    `pass4`; `Settings::net(i)`, `nets()`). With more than one saved,
+    `wifi_task` scans before each try and joins the strongest remembered
+    network heard (`join_order`, `pick_net`); a failed try moves to the next;
+    unheard (hidden) ones come last. With one saved it works as before (no
+    extra scan). Setup page: "Wi-Fi networks" fieldset with 4 name +
+    password rows; a heard network's button fills the row last clicked or
+    the first empty one; blank password keeps the saved one, `none` = open;
+    a row whose name changed drops its old password; gaps are closed on
+    save. The page is also served on the dial's normal address, so a hotspot
+    can be added at home. Page now 5.7 KB of FORM_MAX 8 KB. Dial menu:
+    **Restart** sheet has a third button **Wi-Fi setup** (sets
+    `force_setup`, restarts into the hotspot; no 5 s hold needed). The heard
+    list (10) now lets a stronger network replace the weakest when full.
+    Core 0 stack: the radio and HA tasks each held three copies of
+    `Settings` by value (task argument, `run`'s argument, its future), so
+    the extra 312 B cost 2.5 KB; they now share one `&'static Settings`
+    (`st_boot`), `.stack` 19.2 KB (was 15.9). **To test:** add the phone
+    hotspot on the page at home, then switch home Wi-Fi off / go out and
+    check the log for `wifi: joining <name>`.
+  - **2026-11-27, every settings save crashed the dial (fixed, flashed,
+    booted clean):** after the WireGuard client `.stack` was 15.9 KB and
+    `Settings::save` used ~8 KB of it (a `String<2048>` of the text, a
+    2 KB write buffer, `read_slot`'s 2 KB buffer, and esp-storage's
+    `FlashStorage::read`/`write`, which ALWAYS copy through a 4 KB sector
+    buffer on the stack). Stack-guard panics at the 5 s hold, entering setup
+    mode, the setup page's Save and switching to Flex TRX (it saves the start
+    mode): "dial is hanging while trying to reset". Now the text is written
+    straight into one word-aligned 4 KB buffer on the heap (`SectorBuf`,
+    internal RAM: PSRAM must not be used while the flash cache is off), the
+    slot is erased and written with `write_nor`, read back with `read_nor`;
+    aligned buffers need no sector copy. Same format on flash.
+  - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
+    came up at home with Manoj's keys, Flex audio ran through it; not yet
+    tried away from home):** `src/wg/proto.rs` = initiator side of
     Noise_IKpsk2 + transport (RustCrypto chacha20poly1305 / x25519-dalek /
     blake2 / hmac SimpleHmac<Blake2s256>), 64-packet replay window;
     **verified on the Mac against boringtun 0.7** (`tools/wgtest`: handshake

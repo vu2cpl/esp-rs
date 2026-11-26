@@ -104,7 +104,7 @@ pub struct LinkMem {
 /// audio socket follows it (`flexaudio.rs`).
 pub static VIA_TUN: AtomicBool = AtomicBool::new(false);
 
-pub async fn run(stack: Stack<'static>, st: Settings, mem: &'static mut LinkMem) -> ! {
+pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut LinkMem) -> ! {
     let LinkMem { rx, line } = mem;
     // Auto mode: the next attempt goes through the tunnel (the radio was
     // not reachable directly).

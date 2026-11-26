@@ -406,19 +406,8 @@ async fn main(spawner: Spawner) -> ! {
         ui::setup_screen(panel, fb).await;
     }
 
-    // Scan every channel and join the strongest AP with this SSID. The
-    // default fast scan took the first one heard: on 2026-11-25 that was a
-    // far AP at -89 dBm, and HA, the rotator GO and the meter feeds kept
-    // failing while the dial felt sluggish.
-    let sta = StationConfig::default()
-        .with_scan_method(ScanMethod::AllChannels)
-        .with_ssid(st.ssid.as_str().try_into().unwrap_or_default())
-        .with_authentication(if st.pass.is_empty() {
-            AuthenticationMethodConfig::Open
-        } else {
-            AuthenticationMethodConfig::Wpa2Personal(st.pass.as_str().try_into().unwrap_or_default())
-        });
-    if let Err(e) = controller.set_config(&WifiConfig::Station(sta)) {
+    // The station; `wifi_task` picks which remembered network to join.
+    if let Err(e) = controller.set_config(&WifiConfig::Station(station(st.net(0)))) {
         warn!("wifi config: {e:?}");
     }
     let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(Default::default()), resources, seed);
@@ -429,8 +418,12 @@ async fn main(spawner: Spawner) -> ! {
     for b in http_mem.by_ref() {
         spawner.spawn(http_task(stack, false, b).unwrap());
     }
-    spawner.spawn(radio_task(stack, st.clone(), link_mem).unwrap());
-    spawner.spawn(ha_task(stack, st.clone(), ha_buf).unwrap());
+    // One copy of the settings for the radio and HA tasks: each took
+    // three copies by value (task argument, run's argument, its future),
+    // so every byte of settings cost six off core 0's stack (2026-11-27).
+    let st_boot: &'static Settings = mk_static!(Settings, st.clone());
+    spawner.spawn(radio_task(stack, st_boot, link_mem).unwrap());
+    spawner.spawn(ha_task(stack, st_boot, ha_buf).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
     // UberSDR's web page over the USB port (the log shares it, framed).
@@ -581,12 +574,14 @@ async fn net_task(mut runner: Runner<'static, Interface>) {
 
 /// Scan every channel: the log gets each access point, the setup page's
 /// list each network name with its best signal.
-async fn scan_nets(controller: &mut WifiController<'static>) {
+async fn scan_nets(controller: &mut WifiController<'static>, log: bool) {
     match controller.scan_async(&esp_radio::wifi::scan::ScanConfig::default().with_max(24)).await {
         Ok(aps) => {
             shared::nets_clear();
             for a in aps {
-                info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
+                if log {
+                    info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
+                }
                 shared::net_seen(a.ssid.as_str(), a.signal_strength);
             }
         }
@@ -595,17 +590,78 @@ async fn scan_nets(controller: &mut WifiController<'static>) {
     shared::SCAN_DONE.signal(());
 }
 
-/// Keep the station connected; reconnect after drops.
+/// The station's config for one remembered network. It scans every channel
+/// and joins the strongest AP with that name: the default fast scan took the
+/// first one heard, on 2026-11-25 a far AP at -89 dBm, and HA, the rotator
+/// GO and the meter feeds kept failing while the dial felt sluggish.
+fn station((ssid, pass): (&str, &str)) -> StationConfig {
+    StationConfig::default()
+        .with_scan_method(ScanMethod::AllChannels)
+        .with_ssid(ssid.try_into().unwrap_or_default())
+        .with_authentication(if pass.is_empty() {
+            AuthenticationMethodConfig::Open
+        } else {
+            AuthenticationMethodConfig::Wpa2Personal(pass.try_into().unwrap_or_default())
+        })
+}
+
+/// The remembered networks in the order to try them: those heard in the
+/// last scan, strongest first, then the rest (a hidden one is never heard).
+fn join_order() -> heapless::Vec<u8, { knob_dial::settings::NETS }> {
+    let st = shared::settings();
+    let heard = shared::nets();
+    let mut order: heapless::Vec<u8, { knob_dial::settings::NETS }> = heapless::Vec::new();
+    for (name, _) in heard.iter() {
+        if let Some(i) = (0..knob_dial::settings::NETS).find(|&i| st.net(i).0 == name.as_str())
+            && !order.contains(&(i as u8))
+        {
+            let _ = order.push(i as u8);
+        }
+    }
+    for i in 0..knob_dial::settings::NETS {
+        if !st.net(i).0.is_empty() && !order.contains(&(i as u8)) {
+            let _ = order.push(i as u8);
+        }
+    }
+    order
+}
+
+/// Set the station to the remembered network for try number `tries`.
+fn pick_net(controller: &mut WifiController<'static>, tries: usize) {
+    let st = shared::settings();
+    let order = join_order();
+    let Some(&i) = order.get(tries % order.len().max(1)) else { return };
+    let net = st.net(i as usize);
+    match shared::nets().iter().find(|n| n.0.as_str() == net.0).map(|n| n.1) {
+        Some(d) => info!("wifi: joining {} ({d} dBm)", net.0),
+        None => info!("wifi: joining {} (not heard)", net.0),
+    }
+    if let Err(e) = controller.set_config(&WifiConfig::Station(station(net))) {
+        warn!("wifi config: {e:?}");
+    }
+}
+
+/// Keep the station connected to the best remembered network; reconnect
+/// after drops. With more than one remembered, each try starts with a scan
+/// and goes to the strongest one heard, the next try to the next one.
 #[embassy_executor::task]
 async fn wifi_task(mut controller: WifiController<'static>) {
+    let mut tries: usize = 0;
     loop {
         radio::update(|s| {
             if s.link == radio::Link::Up {
                 s.link = radio::Link::NoWifi;
             }
         });
+        // Nothing of the settings is held across an await: this task's
+        // state comes off core 0's stack.
+        if shared::settings().nets().count() > 1 {
+            scan_nets(&mut controller, !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed)).await;
+            pick_net(&mut controller, tries);
+        }
         match controller.connect_async().await {
             Ok(c) => {
+                tries = 0;
                 info!("wifi: connected to {:02x?} ch {}", c.bssid, c.channel);
                 // No modem sleep: asleep between beacons the dial could send
                 // only ~20 packets a second (Flex TRX's mic audio needs 188).
@@ -614,7 +670,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                 // What the dial hears, once, for the log: its antenna is weak (about
                 // 20 dB below the Mac beside it, 2026-11-26).
                 if !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed) {
-                    scan_nets(&mut controller).await;
+                    scan_nets(&mut controller, true).await;
                 }
                 // The signal, every 2 s, for the transmit log line.
                 let gone = loop {
@@ -630,7 +686,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                             }
                         }
                         // The setup page's "Scan again".
-                        Either3::Third(()) => scan_nets(&mut controller).await,
+                        Either3::Third(()) => scan_nets(&mut controller, true).await,
                     }
                 };
                 match gone {
@@ -642,6 +698,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
             }
             Err(e) => {
                 warn!("wifi: connect failed: {e:?}");
+                tries += 1;
                 radio::update(|s| s.link = radio::Link::NoWifi);
                 Timer::after(Duration::from_secs(5)).await;
             }
@@ -842,7 +899,7 @@ async fn ap_keep(mut controller: WifiController<'static>) {
     // when the page asks.
     Timer::after(Duration::from_secs(2)).await;
     loop {
-        scan_nets(&mut controller).await;
+        scan_nets(&mut controller, true).await;
         shared::SCAN.wait().await;
     }
 }
@@ -883,7 +940,7 @@ async fn dhcp_task(stack: Stack<'static>) {
 }
 
 #[embassy_executor::task]
-async fn radio_task(stack: Stack<'static>, st: Settings, mem: &'static mut radio::flex::LinkMem) {
+async fn radio_task(stack: Stack<'static>, st: &'static Settings, mem: &'static mut radio::flex::LinkMem) {
     // One task for whichever link is set: two tasks each kept room for
     // their whole state although only one ever runs.
     match st.backend {
@@ -893,7 +950,7 @@ async fn radio_task(stack: Stack<'static>, st: Settings, mem: &'static mut radio
 }
 
 #[embassy_executor::task]
-async fn ha_task(stack: Stack<'static>, st: Settings, buf: &'static mut [u8]) {
+async fn ha_task(stack: Stack<'static>, st: &'static Settings, buf: &'static mut [u8]) {
     ha::run(stack, st, buf).await
 }
 

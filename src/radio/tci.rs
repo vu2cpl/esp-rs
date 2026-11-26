@@ -39,7 +39,7 @@ fn db_to_pct(db: i32) -> u8 {
     PCT_TO_DB.iter().position(|&d| d as i32 >= db).unwrap_or(100) as u8
 }
 
-pub async fn run(stack: Stack<'static>, st: Settings) -> ! {
+pub async fn run(stack: Stack<'static>, st: &'static Settings) -> ! {
     loop {
         update(|s| {
             s.link = Link::Connecting;

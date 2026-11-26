@@ -275,7 +275,12 @@ pub fn net_seen(ssid: &str, dbm: i8) {
         } else {
             let mut name: String<32> = String::new();
             let _ = name.push_str(&ssid[..ssid.len().min(32)]);
-            let _ = n.push((name, dbm));
+            // Full: a stronger one takes the weakest one's place.
+            if let Err(e) = n.push((name, dbm))
+                && n.last().is_some_and(|l| l.1 < dbm)
+            {
+                *n.last_mut().unwrap() = e;
+            }
         }
         n.sort_unstable_by(|a, b| b.1.cmp(&a.1));
     });
