@@ -527,7 +527,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     Later the same day: the frequency is one line there, "14.200" big and
     ".000" (F_SUB, teal) after it on the same baseline, no "Hz" (Manoj:
     under the frequency the Hz digits read like a bandwidth next to the
-    picture's scale). The Controller screen keeps the digits underneath.
+    picture's scale). The plain Flex screen (Controller, or Background:
+    Off) has the same one line at y 160 ("both - do it"):
+    `flex_view::freq_line`; `tools/render` writes `flex-controller.png`.
   - **2026-11-26, TX arc:** follows the **peak hold** (cyan tick =
     average) and **ranges by itself** (`Ui::tx_check`: up at once, down
     after 3 s that fit a smaller range, kept between transmissions;

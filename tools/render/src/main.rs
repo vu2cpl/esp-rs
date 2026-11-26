@@ -346,6 +346,13 @@ fn main() {
         }
         save(&sheet, &out.join("flex.png"), false);
         println!("flex.png");
+        // The plain Flex screen (Controller, or Background: Off).
+        let mut cv = Canvas::new(D, D, BG);
+        flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
+        theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
+        ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+        ha_view::menu_cog(&mut cv);
+        save(&cv, &out.join("flex-controller.png"), true);
     }
 
     // UberSDR screen (view/src/uber_view.rs), madpsy's Controller layout,

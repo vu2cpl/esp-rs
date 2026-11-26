@@ -90,8 +90,7 @@ fn scale<D: Target>(fb: &mut D, t: &Top) {
         .draw(fb);
 }
 
-/// Scale, band and mode pills, and the frequency: "14.074" big, "000 Hz"
-/// under it.
+/// Scale, band and mode pills, and the frequency on one line.
 pub fn top<D: Target>(fb: &mut D, t: &Top) {
     scale(fb, t);
     pill(fb, 116, 74, 60, t.band, BLUE_BG, BLUE);
@@ -99,14 +98,22 @@ pub fn top<D: Target>(fb: &mut D, t: &Top) {
     if t.freq_hz == 0 {
         text(fb, &F_BIG, "--.---", 180, 160, DIM);
     } else {
-        let mut f: String<12> = String::new();
-        let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
-        text(fb, &F_BIG, &f, 180, 160, FG);
-        let mut h: String<6> = String::new();
-        let _ = write!(h, "{:03}", t.freq_hz % 1_000);
-        text_at(fb, &F_SUB, &h, 194, 196, ACCENT, H::Right);
-        text_at(fb, &F_MID, "Hz", 200, 196, DIM, H::Left);
+        freq_line(fb, t.freq_hz, 160);
     }
+}
+
+/// The frequency on one line: "14.200" big, ".000" smaller after it on the
+/// same baseline `y`, the pair centred. (Under the frequency the Hz digits
+/// read like a bandwidth: Manoj, 2026-11-26; on both Flex screens.)
+fn freq_line<D: Target>(fb: &mut D, hz: u32, y: i32) {
+    let mut f: String<12> = String::new();
+    let _ = write!(f, "{}.{:03}", hz / 1_000_000, (hz / 1_000) % 1_000);
+    let mut h: String<6> = String::new();
+    let _ = write!(h, ".{:03}", hz % 1_000);
+    let (wf, wh) = (width(&F_BIG, &f), width(&F_SUB, &h));
+    let x0 = 180 - (wf + 2 + wh) / 2;
+    text_at(fb, &F_BIG, &f, x0, y, FG, H::Left);
+    text_at(fb, &F_SUB, &h, x0 + wf + 2, y, ACCENT, H::Left);
 }
 
 // ---- The panadapter strip (Flex TRX, TUNE page) -------------------------
@@ -206,18 +213,7 @@ pub fn top_bg<D: Target>(fb: &mut D, t: &Top) {
     if t.freq_hz == 0 {
         text(fb, &F_BIG, "--.---", 180, 108, DIM);
     } else {
-        // One line: "14.200" big, ".000" smaller after it on the same
-        // baseline, the pair centred. (Under the frequency the Hz digits
-        // sat over the picture's scale and read like a bandwidth: Manoj,
-        // 2026-11-26.)
-        let mut f: String<12> = String::new();
-        let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
-        let mut h: String<6> = String::new();
-        let _ = write!(h, ".{:03}", t.freq_hz % 1_000);
-        let (wf, wh) = (width(&F_BIG, &f), width(&F_SUB, &h));
-        let x0 = 180 - (wf + 2 + wh) / 2;
-        text_at(fb, &F_BIG, &f, x0, 108, FG, H::Left);
-        text_at(fb, &F_SUB, &h, x0 + wf + 2, 108, ACCENT, H::Left);
+        freq_line(fb, t.freq_hz, 108);
     }
 }
 
