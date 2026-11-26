@@ -861,6 +861,19 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-26 late, WireGuard on the dial: crypto speed measured
+    (temporary build, flashed once, code not kept; copy in
+    `claude-scratch/esp-rs/wgbench.rs.keep`):** RustCrypto no_std
+    `chacha20poly1305` 0.10, `x25519-dalek` 2, `blake2` 0.10 on core 0:
+    ChaCha20-Poly1305 encrypt 651 us per 1420 B packet = **2.2 MB/s**
+    (decrypt costs the same; the 237 us measured was a tag mismatch
+    stopping early), BLAKE2s 227 us/KB, X25519 21 ms (handshake ~85 ms,
+    every 2 min). Flex TRX receive is ~200 kB/s: ~10% of core 0. The test
+    task cost 1.8 KB of core 0 stack (18.5 -> 16.7 KB): the real client
+    must keep its buffers in PSRAM. Manoj chose the **Radio VPN,
+    vu2cpl.ddns.net:51821** (192.168.4.0/24, Flex .148 + dashboard only;
+    :51820 is Admin, full access). Not built yet; needs a peer for the
+    dial created in UniFi, its key entered on the setup page.
   - **2026-11-26 late, the 5 s hold never reached setup mode (fixed,
     flashed, verified on the dial):** main.rs cleared `force_setup` with
     `shared::save_settings` right at boot, deep in main's frame: the save's
