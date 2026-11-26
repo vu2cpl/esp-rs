@@ -678,11 +678,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     ESP-IDF pins them). `[patch.crates-io]` in Cargo.toml. Reasoning:
     the dial started its second core on 2026-11-24/25 for the screen;
     the radio blob is not written for its tasks moving between cores.
+    First run with it: 11 min without a freeze (before: 3.5 and 9.5
+    min), then Manoj moved the dial to his phone, which ended the run.
     **Unproven until the watch shows no guard restarts** (`freezes N` on
     /status stays, uptime keeps climbing). `tools`: the watch is
     `curl /status` once a minute.
-  - **2026-11-26 night, Wi-Fi scan list on the setup page (built, NOT
-    flashed):** the page lists up to 10 networks the dial hears
+  - **2026-11-26 night, Wi-Fi scan list on the setup page (flashed;
+    tested on the LAN page: 4 networks listed, "Scan again" answers in
+    3.4 s and the dial stays up; setup mode's AP + station NOT tested):** the page lists up to 10 networks the dial hears
     (strongest first, name and dBm; tap = fills "Wi-Fi network") with a
     "Scan again" link (`GET /?scan=1`: `shared::SCAN` -> the task that
     owns the controller runs `scan_nets` -> `SCAN_DONE`; 2-3 s, audio
