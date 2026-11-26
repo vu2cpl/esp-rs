@@ -861,6 +861,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, Flex TRX through the VPN on the phone hotspot (WORKS):**
+    after the UI fix Manoj chose his hotspot **<phone-hotspot>** in Dial menu ->
+    Wi-Fi (`wifi: joining <phone-hotspot> (-52 dBm)`, IP 172.20.10.4; no hang), then
+    Flex TRX: `flex: connecting to <flex-ip>:4992 through the VPN`,
+    audio + TX streams created, `wg: ~2000 packets in / 10 s`. LP-700 and
+    SPE feeds (<meters-host>:8089/8888) get ConnectionReset there: the
+    Radio VPN only reaches .148 and .169:1880, expected. His VPN setting is
+    **Always** (at home it also went straight through the tunnel, no
+    direct try): Auto would go direct at home. UberSDR home receiver not
+    reached from the hotspot (the dial offered the receiver list).
   - **2026-11-27, choosing a Wi-Fi network crashed the UI core (fixed,
     flashed, booted clean; the tap not yet retried):** "write to the stack
     guard value on AppCpu" at the tap in the Wi-Fi list: `wifi_rows` and the

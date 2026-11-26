@@ -186,7 +186,7 @@ receiver cannot be reached twice in a row, the list opens by itself.
 Tested on the dial: 75 receivers in 2 s, VU24DX and OE6ADD-1 (Graz) chosen
 and heard.
 
-## Flex away from home: the VPN tunnel (since 2026-11-26, not yet tested on the dial)
+## Flex away from home: the VPN tunnel (since 2026-11-26, works on a phone hotspot)
 
 The dial has its own WireGuard client, so Flex TRX (and Controller) work
 over any internet connection, the phone's hotspot included. It connects to
@@ -203,6 +203,10 @@ Flex and the dashboard) as a peer of its own.
 - Through the tunnel the top line reads `Flex VPN <flex-ip>`, and the
   dial asks the radio for packets that fit the tunnel (MTU 1380).
 - The dial gets the time from an NTP server first: WireGuard needs it.
+- Tried on 2026-11-27: the dial on the phone hotspot (via **Dial menu →
+  Wi-Fi**), Flex TRX through the tunnel, ~200 audio packets a second.
+  Only the Flex and the dashboard are reachable that way, so the LP-700
+  and SPE meter feeds (<meters-host>) stay off away from home.
 
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
