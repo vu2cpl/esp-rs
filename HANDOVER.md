@@ -487,6 +487,32 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     the radio's default (14.1345 USB). `flex.rs` now tunes it back to
     where our slice last was (`LAST_HZ`, `LAST_MODE`, RAM only: lost at
     power-off; `Conn::restored`).
+  - **2026-11-26, panadapter on the TUNE page (flashed; Manoj approved the
+    render, not yet his verdict on the dial):** the dial **keeps its
+    panafall** now. `flex.rs`: on our `display pan` status it sends
+    `display pan set <id> xpixels=240 ypixels=50 fps=8` and keeps the pan
+    centred on our slice, 48 kHz wide (`center=.. bandwidth=0.048000`, at
+    most every 100 ms); on our `display waterfall` status it sends
+    `display panafall set <wf id> line_duration=1`, which slows the
+    waterfall stream to nothing (**larger values are faster**: 80 = 65
+    kB/s, 100 = 128 kB/s; "can't be slowed" on 2026-11-25 was wrong).
+    Pan frames are VITA class 0x8003: payload = start bin, bins here, bin
+    size (2), bins in frame (u16 each), frame number (u32), then u16 y
+    pixels (0 = top). 240 points = one 524-byte packet, 8 a second, ~4
+    kB/s. `flexaudio.rs` `pan_packet` -> `PAN`; `view/src/flex_view.rs`
+    draws the strip (`pan`) and now also the scale, pills and frequency
+    (`top`, moved out of `ui.rs` so `tools/render` can draw the Flex
+    screen: `flex.png`). In TRX the TUNE page redraws rows 0..264 per frame
+    (80 frames / 10 s, draw 15 ms + flush 10 ms). Receive audio is
+    unaffected (1882 packets / 10 s, 0 underruns). Core 0 `.stack` 20.5 KB.
+    **Why keeping the pan matters:** a slice whose panafall was removed
+    outlives its client (the orphans) and is taken away when another
+    client that got panadapter 0x40000000 disconnects (my probe did that
+    to the dial's slice). With the pan kept, the slice goes with the dial.
+    Probe: `tools/flex/panprobe.py` (its own client id).
+  - **2026-11-26, TX screen:** the big number is the LP-700 **peak hold**
+    (highest `power_peak_w`, held 2.5 s, `PK_HOLD` in `ui.rs`), labelled
+    PEAK HOLD; the small line keeps avg and the live peak (Manoj's ask).
   - How it is built: `flex.rs` in TRX sends `client gui <fixed id>`,
     `client station KnobDial`, `client udpport 4993`, subscribes, creates
     `remote_audio_rx compression=none` and `dax_tx`. `flexaudio.rs`: UDP
@@ -737,8 +763,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    receive stream is off while PTT is held, which doubled the packets that
    get out in the dry test; **Manoj has not yet tried it on the air.** The
    link still has bad stretches (see the Flex TRX entry: weak antenna,
-   what is not yet tried). Also: the dial's orphan-slice sweep fails when
-   the dial has no slice itself. Then: panadapter / waterfall on the TRX
+   what is not yet tried). SSB with the panadapter running is untested.
+   Panadapter: Manoj's verdict on the dial is open; ideas: span choice,
+   tap to tune, dBm range. The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
 9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

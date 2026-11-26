@@ -246,7 +246,7 @@ fn main() {
     // TX screen (view/src/tx_view.rs) with sample transmissions.
     {
         use dial_view::tx_view::{self, Lp, Spe, Tx};
-        let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { avg, peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
+        let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { avg, peak: peak * 0.8, hold: peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
         let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap() });
         let txs: Vec<(&str, &str, Tx)> = vec![
             ("t1-barefoot.png", "95 W, amp in standby", Tx { lp: lp(95.0, 131.0, 1.06, ""), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap() }),
@@ -272,6 +272,59 @@ fn main() {
         }
         save(&sheet, &out.join("tx.png"), false);
         println!("tx.png");
+    }
+
+    // Flex TRX, TUNE page with the panadapter strip (view/src/flex_view.rs).
+    {
+        use dial_view::flex_view::{self, PAN_H, PAN_W, Pan, Top};
+        let mut seed = 777u32;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            (seed >> 16) as f32 / 65535.0
+        };
+        // (offset Hz, height 0..1, width Hz)
+        let mut bins = |span: f32, sig: &[(f32, f32, f32)]| -> Vec<u8> {
+            (0..PAN_W)
+                .map(|i| {
+                    let hz = (i as f32 + 0.5) / PAN_W as f32 * span - span / 2.0;
+                    let mut v = 0.10 + rnd() * 0.07;
+                    for (off, lvl, bw) in sig {
+                        let d = (hz - off) / (bw / 2.0);
+                        if d.abs() < 1.0 {
+                            v = v.max(lvl * (1.0 - d * d).sqrt() * (0.75 + 0.25 * rnd()));
+                        }
+                    }
+                    ((1.0 - v) * (PAN_H - 1) as f32) as u8
+                })
+                .collect()
+        };
+        let ssb = bins(48_000.0, &[(-17_000.0, 0.55, 2700.0), (-6_500.0, 0.8, 2700.0), (1_400.0, 0.62, 2600.0), (9_800.0, 0.4, 2700.0), (18_500.0, 0.7, 2500.0)]);
+        let cw = bins(48_000.0, &[(-15_000.0, 0.6, 400.0), (-9_200.0, 0.45, 400.0), (-3_100.0, 0.85, 400.0), (0.0, 0.7, 400.0), (2_600.0, 0.5, 400.0), (7_700.0, 0.75, 400.0), (13_300.0, 0.35, 400.0), (20_100.0, 0.6, 400.0)]);
+        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &Vec<u8>, &str, Rgb565)> = vec![
+            ("f1-ssb.png", "Flex TRX, USB: panadapter", 14_200_000, "20m", "USB", (100, 2800), &ssb, "hold frequency to talk", MUTED),
+            ("f2-cw.png", "Flex TRX, CW", 14_027_000, "20m", "CW", (-250, 250), &cw, "", MUTED),
+            ("f3-ptt.png", "Finger down, before the TX screen", 14_200_000, "20m", "USB", (100, 2800), &ssb, "TRANSMIT", theme::BAD),
+        ];
+        let mut sheet = Canvas::new(shots.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
+        for (i, (file, cap, hz, band, mode, filter, b, right, rc)) in shots.iter().enumerate() {
+            let mut cv = Canvas::new(D, D, BG);
+            flex_view::top(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
+            flex_view::pan(&mut cv, &Pan { bins: b, center_hz: *hz, span_hz: 48_000, freq_hz: *hz, filter: *filter, left: "step AUTO 10 Hz", right, right_colour: *rc });
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            ha_view::menu_cog(&mut cv);
+            save(&cv, &out.join(file), true);
+            let ox = i * (D + 24) + 12;
+            for y in 0..D {
+                for x in 0..D {
+                    if inside(x, y) {
+                        sheet.px[(8 + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                    }
+                }
+            }
+            theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (8 + D + 26) as i32, MUTED);
+        }
+        save(&sheet, &out.join("flex.png"), false);
+        println!("flex.png");
     }
 
     // UberSDR screen (view/src/uber_view.rs), madpsy's Controller layout,

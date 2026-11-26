@@ -28,6 +28,7 @@ use embassy_time::{Duration, Instant, Timer};
 use dial_view::{
     ha_input::Action,
     ha_view::{self, BAR_H, BAR_Y, BTN_PITCH, BTN_W, BTN_X0, Bat, HaUi},
+    flex_view::{self, PAN_END},
     tx_view,
     theme::*,
     uber_view::{self, Page as UPage, UberUi, Waterfall},
@@ -36,11 +37,10 @@ use dial_view::{
 use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
-    primitives::{Line, PrimitiveStyle, Rectangle, RoundedRectangle, Triangle},
+    primitives::{PrimitiveStyle, Rectangle, RoundedRectangle},
 };
 use heapless::String;
 use smart_leds::RGB8;
-use u8g2_fonts::types::HorizontalAlignment;
 
 use crate::{
     display::{Frame, Panel},
@@ -78,12 +78,6 @@ const HA_Y1: i32 = BAR_Y - 2;
 const FREQ_Y0: i32 = 110;
 const FREQ_Y1: i32 = 205;
 
-// VFO scale: ticks on the rim over +-SCALE_HALF degrees from 12 o'clock.
-const CX: f32 = 180.0;
-const CY: f32 = 180.0;
-const SCALE_HALF: f32 = 100.0;
-/// Degrees between labelled (major) ticks; 5 minor ticks per major.
-const MAJOR_DEG: f32 = 24.0;
 const FRAME: Duration = Duration::from_millis(20);
 /// The longest one push-to-talk may last.
 const PTT_MAX: Duration = Duration::from_secs(60);
@@ -163,7 +157,15 @@ pub struct Ui {
     sleeping: bool,
     /// The centre readout's text as last drawn (it redraws at most 5/s).
     u_ro: Option<String<16>>,
+    /// The panadapter frame being drawn (Flex TRX).
+    pan: [u8; flex_view::PAN_W],
+    /// The LP-700's peak hold: the highest peak, and when it was set.
+    pk_hold: f32,
+    pk_at: Instant,
 }
+
+/// The TX screen's peak hold lasts this long after its peak.
+const PK_HOLD: Duration = Duration::from_millis(2500);
 
 /// UberSDR's tuning steps (v2 `TUNING_STEPS`), for digit tuning.
 const U_STEPS: [u32; 9] = [1, 10, 100, 500, 1000, 5000, 9000, 10000, 100000];
@@ -222,6 +224,9 @@ impl Ui {
             bg_set: 3,
             sleeping: false,
             u_ro: None,
+            pan: [0; flex_view::PAN_W],
+            pk_hold: 0.0,
+            pk_at: Instant::from_ticks(0),
         }
     }
 
@@ -730,6 +735,11 @@ impl Ui {
             log::info!("ui: TX screen {}", if on { "on" } else { "off" });
         }
         self.tx_on = on;
+        // Peak hold: up at once, down to the present peak after PK_HOLD.
+        if m.peak >= self.pk_hold || self.pk_at.elapsed() > PK_HOLD {
+            self.pk_hold = m.peak;
+            self.pk_at = Instant::now();
+        }
         self.tx_scale = if on { self.tx_scale.max(tx_view::scale_for(m.peak.max(m.avg))) } else { 0.0 };
     }
 
@@ -746,6 +756,7 @@ impl Ui {
             lp: m.lp_up.then(|| tx_view::Lp {
                 avg: m.avg,
                 peak: m.peak,
+                hold: self.pk_hold.max(m.peak),
                 swr: m.swr,
                 scale: self.tx_scale.max(10.0),
                 alarm: m.alarm.clone(),
@@ -778,8 +789,11 @@ impl Ui {
             return Some(self.draw_uber(fb));
         }
         self.u_full = true;
+        // Flex TRX, TUNE page: the panadapter strip redraws with the top.
+        let pan = self.page == Page::Tune && self.pan_fresh();
         if top_only && self.page != Page::Ha {
-            let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, SCALE_ROWS as u32)), BG);
+            let rows = if pan { PAN_END } else { SCALE_ROWS };
+            let _ = fb.fill_solid(&Rectangle::new(Point::zero(), Size::new(360, rows as u32)), BG);
         } else {
             let _ = fb.clear(BG);
         }
@@ -790,27 +804,19 @@ impl Ui {
             return None;
         }
 
-        self.draw_scale(fb, &st);
-
-        // Band and mode pills.
+        // Scale, band and mode pills, frequency.
         let band = band_of(st.freq_hz).map(|b| BANDS[b].name).unwrap_or("--");
         let mode = st.mode.map(|m| m.flex_name()).unwrap_or("---");
-        pill(fb, 116, 74, 60, band, BLUE_BG, BLUE);
-        pill(fb, 184, 74, 60, mode, ACCENT_BG, ACCENT);
+        flex_view::top(fb, &flex_view::Top { freq_hz: st.freq_hz, disp_x16: self.disp_x16, step_hz: self.step_hz(), band, mode });
 
-        // Frequency: "14.074" big, "000 Hz" under it.
-        if st.freq_hz == 0 {
-            text(fb, &F_BIG, "--.---", 180, 160, DIM);
-        } else {
-            let mut f: String<12> = String::new();
-            let _ = write!(f, "{}.{:03}", st.freq_hz / 1_000_000, (st.freq_hz / 1_000) % 1_000);
-            text(fb, &F_BIG, &f, 180, 160, FG);
-            let mut h: String<6> = String::new();
-            let _ = write!(h, "{:03}", st.freq_hz % 1_000);
-            text_at(fb, &F_SUB, &h, 194, 196, ACCENT, HorizontalAlignment::Right);
-            text_at(fb, &F_MID, "Hz", 200, 196, DIM, HorizontalAlignment::Left);
+        if pan {
+            self.draw_pan(fb, &st);
+            if top_only {
+                return Some((0, PAN_END));
+            }
+            self.draw_bottom(fb, &st);
+            return None;
         }
-
         if top_only {
             return None;
         }
@@ -861,6 +867,53 @@ impl Ui {
         None
     }
 
+    /// Flex TRX has a panadapter frame less than 2 s old.
+    fn pan_fresh(&self) -> bool {
+        use core::sync::atomic::Ordering::Relaxed;
+        let at = radio::flexaudio::PAN_AT.load(Relaxed);
+        radio::mode_now() == 3
+            && at != 0
+            && (Instant::now().as_millis() as u32).wrapping_sub(at) < 2_000
+            && radio::flexaudio::PAN_SPAN.load(Relaxed) != 0
+    }
+
+    /// The TUNE page's panadapter strip (Flex TRX), with the step and the
+    /// push-to-talk hint in its top corners.
+    fn draw_pan(&mut self, fb: &mut Frame, st: &radio::RadioState) {
+        use core::sync::atomic::Ordering::Relaxed;
+        let n = radio::flexaudio::PAN.lock(|d| {
+            let d = d.borrow();
+            self.pan[..d.n].copy_from_slice(&d.bins[..d.n]);
+            d.n
+        });
+        let mut l: String<24> = String::new();
+        if STEPS[self.step_idx] == 0 {
+            let _ = write!(l, "step AUTO {}", step_name(self.auto_hz));
+        } else {
+            let _ = write!(l, "step {}", step_name(STEPS[self.step_idx]));
+        }
+        let (right, rc) = if !Self::ptt_allowed(st) {
+            ("", MUTED)
+        } else if self.ptt.is_some() {
+            ("TRANSMIT", BAD)
+        } else {
+            ("hold frequency to talk", MUTED)
+        };
+        flex_view::pan(
+            fb,
+            &flex_view::Pan {
+                bins: &self.pan[..n],
+                center_hz: radio::flexaudio::PAN_CENTER.load(Relaxed),
+                span_hz: radio::flexaudio::PAN_SPAN.load(Relaxed),
+                freq_hz: st.freq_hz,
+                filter: (radio::flexaudio::FILTER_LO.load(Relaxed), radio::flexaudio::FILTER_HI.load(Relaxed)),
+                left: &l,
+                right,
+                right_colour: rc,
+            },
+        );
+    }
+
     /// Page bar, link status and battery/IP line: identical on every page.
     fn draw_bottom(&self, fb: &mut Frame, st: &radio::RadioState) {
         let page = PAGES.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
@@ -887,56 +940,6 @@ impl Ui {
         if !self.tx_on {
             ha_view::menu_cog(fb);
         }
-    }
-
-    /// Rim ticks for the frequencies either side of `disp_hz`. The major
-    /// spacing is ten tuning steps, so the scale moves a fixed amount per
-    /// detent at every step size.
-    fn draw_scale(&self, fb: &mut Frame, st: &radio::RadioState) {
-        // Background track, then the ticks over it.
-        if st.freq_hz == 0 || self.disp_x16 == 0 {
-            return;
-        }
-        let major = self.step_hz() as i64 * 10;
-        let minor = major / 5;
-        let disp = self.disp_x16 as f32 / 16.0; // f32 is fine for an angle
-        let deg_per_hz = MAJOR_DEG / major as f32;
-        let span_hz = (SCALE_HALF / deg_per_hz) as i64;
-        let d = self.disp_x16 / 16;
-        let mut t = (d - span_hz).div_euclid(minor) * minor;
-        while t <= d + span_hz + minor {
-            let ang = (t as f32 - disp) * deg_per_hz;
-            if ang.abs() <= SCALE_HALF {
-                let is_major = t.rem_euclid(major) == 0;
-                // Fade towards the ends of the scale.
-                let near = 1.0 - ang.abs() / SCALE_HALF;
-                let (r_in, col, wid) = if is_major {
-                    (150.0, if near > 0.35 { MUTED } else { DIM }, 2)
-                } else {
-                    (162.0, if near > 0.35 { DIM } else { FAINT }, 1)
-                };
-                let a = ang.to_radians();
-                let (s, c) = (libm::sinf(a), libm::cosf(a));
-                let p0 = Point::new((CX + 174.0 * s) as i32, (CY - 174.0 * c) as i32);
-                let p1 = Point::new((CX + r_in * s) as i32, (CY - r_in * c) as i32);
-                let _ = Line::new(p0, p1).into_styled(PrimitiveStyle::with_stroke(col, wid)).draw(fb);
-                // Labels on majors, upright, clear of the pointer.
-                if is_major && ang.abs() > 7.0 && ang.abs() < 80.0 {
-                    let lp = Point::new((CX + 134.0 * s) as i32, (CY - 134.0 * c) as i32 + 5);
-                    let mut l: String<12> = String::new();
-                    scale_label(&mut l, t as u32, major as u32);
-                    text(fb, &F_SCALE, &l, lp.x, lp.y, if near > 0.35 { MUTED } else { DIM });
-                }
-            }
-            t += minor;
-        }
-        // Pointer: a bright index line at 12 o'clock and a teal notch.
-        let _ = Line::new(Point::new(180, 4), Point::new(180, 36))
-            .into_styled(PrimitiveStyle::with_stroke(ACCENT, 3))
-            .draw(fb);
-        let _ = Triangle::new(Point::new(180, 40), Point::new(172, 52), Point::new(188, 52))
-            .into_styled(PrimitiveStyle::with_fill(ACCENT))
-            .draw(fb);
     }
 
     fn ring(&mut self) {
@@ -1041,16 +1044,6 @@ fn carousel(fb: &mut Frame, cur: Option<i32>, n: i32, name: impl Fn(i32) -> &'st
     text(fb, &F_SMALL, name((c - 1).rem_euclid(n)), 92, 244, DIM);
     text(fb, &F_SMALL, name((c + 1).rem_euclid(n)), 268, 244, DIM);
     text(fb, &F_PAGE, name(c), 180, 246, FG);
-}
-
-/// Label for a major tick: as many digits as the spacing needs.
-fn scale_label(l: &mut String<12>, hz: u32, major: u32) {
-    let khz = (hz / 1_000) % 1_000;
-    let _ = match major {
-        0..=999 => write!(l, "{khz:03}.{}", (hz / 100) % 10),
-        1_000..=99_999 => write!(l, "{khz:03}"),
-        _ => write!(l, "{}.{:03}", hz / 1_000_000, khz),
-    };
 }
 
 /// A colour breathing at about 1 Hz.

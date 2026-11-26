@@ -5,8 +5,9 @@
 //! `compression=none` is packet class 0x03E3: a 28-byte header (stream id at
 //! 4, class code at 14), then 128 stereo frames of big-endian f32 at 24 kHz
 //! (checked against the 6600 from the Mac, 2026-11-25; AetherSDR's
-//! `PanadapterStream` reads the same). The panadapter (0x8003) and waterfall
-//! (0x8004) packets our GUI client also gets are dropped here.
+//! `PanadapterStream` reads the same). Our GUI client's panadapter frames
+//! (0x8003, 240 points, 8 a second, ~4 kB/s) go to [`PAN`] for the TUNE
+//! page; its waterfall (0x8004) is slowed to nothing by flex.rs.
 //!
 //! Transmit: while push-to-talk is held the mic's 16 kHz blocks
 //! ([`crate::mic::TXQ`]) are resampled to 24 kHz and sent to the radio's UDP
@@ -54,6 +55,59 @@ pub static RX_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBo
 pub static RX_BACK_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub static RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 const PCC_AUDIO: u16 = 0x03E3;
+/// Our panadapter's frames (FFT as y pixels).
+const PCC_PAN: u16 = 0x8003;
+
+/// The latest panadapter frame, for the TUNE page of Flex TRX.
+pub struct PanData {
+    /// A y pixel per point (0 = top), as the radio sends them.
+    pub bins: [u8; PAN_W],
+    pub n: usize,
+    /// Counts complete frames.
+    pub seq: u32,
+}
+pub const PAN_W: usize = dial_view::flex_view::PAN_W;
+pub static PAN: embassy_sync::blocking_mutex::Mutex<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, core::cell::RefCell<PanData>> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(PanData { bins: [0; PAN_W], n: 0, seq: 0 }));
+/// When the last complete frame came (ms since boot; 0 = never).
+pub static PAN_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The panadapter's centre and width, Hz, and our slice's filter edges
+/// (flex.rs writes them from the radio's statuses).
+pub static PAN_CENTER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static PAN_SPAN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static FILTER_LO: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+pub static FILTER_HI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
+/// A panadapter packet: start bin, bins here, bin size, bins in the frame
+/// (u16 each), frame number (u32), then the bins (u16, big-endian).
+fn pan_packet(p: &[u8]) {
+    if p.len() < 12 {
+        return;
+    }
+    let w = |i: usize| u16::from_be_bytes([p[i], p[i + 1]]) as usize;
+    let (start, num, size, total) = (w(0), w(2), w(4), w(6));
+    if size != 2 || p.len() < 12 + num * 2 {
+        return;
+    }
+    let done = PAN.lock(|d| {
+        let mut d = d.borrow_mut();
+        for i in 0..num {
+            if start + i < PAN_W {
+                d.bins[start + i] = w(12 + i * 2).min(255) as u8;
+            }
+        }
+        let done = start + num >= total;
+        if done {
+            d.n = total.min(PAN_W);
+            d.seq = d.seq.wrapping_add(1);
+        }
+        done
+    });
+    if done {
+        PAN_AT.store((Instant::now().as_millis() as u32).max(1), Ordering::Relaxed);
+        super::CHANGED.signal(());
+    }
+}
 const PCC_DAX_TX: u32 = 0x0123;
 /// The radio's VITA-49 port.
 const RADIO_UDP: u16 = 4991;
@@ -228,6 +282,9 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                     let r = f32::from_be_bytes([f[4], f[5], f[6], f[7]]);
                     audio::ext_push(((l + r) * 16383.5).clamp(-32768.0, 32767.0) as i16);
                 }
+            } else if pcc == PCC_PAN && flex::TRX.load(Ordering::Relaxed) && !super::uber_active() {
+                pan_packet(&p[28..]);
+                other += 1;
             } else {
                 other += 1;
             }

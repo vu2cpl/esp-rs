@@ -7,6 +7,7 @@
 #![no_std]
 
 pub mod ha_input;
+pub mod flex_view;
 pub mod ha_view;
 pub mod icons;
 pub mod lvfont;

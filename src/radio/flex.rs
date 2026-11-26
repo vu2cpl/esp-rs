@@ -49,14 +49,12 @@ pub static KEYED: AtomicBool = AtomicBool::new(false);
 /// The radio says it is transmitting (interlock state).
 pub static ON_AIR: AtomicBool = AtomicBool::new(false);
 /// The link's own limit on one transmission, a little over the UI's 60 s.
-/// Remove our panadapter and waterfall (see `handle_line`). Keeping them
-/// was tried on 2026-11-26 for low CW power: not the cause (the LP-700 was
-/// not on peak hold).
-const REMOVE_PAN: bool = true;
 /// Where our own slice (Flex TRX) last was: Hz (0 = not known) and the
 /// mode's place in `Mode::ALL`.
 static LAST_HZ: AtomicU32 = AtomicU32::new(0);
 static LAST_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// The panadapter's width as the radio takes it (MHz): 200 Hz a point.
+const PAN_BW: &str = "0.048000";
 const PTT_MAX: Duration = Duration::from_secs(65);
 /// Where the radio sends our streams (VITA-49 over UDP).
 pub const UDP_PORT: u16 = 4993;
@@ -222,8 +220,14 @@ struct Conn {
     /// Our new slice has been put back on the last frequency (and when).
     restored: bool,
     restore_at: Option<Instant>,
-    /// Our waterfall display has been removed (see `handle_line`).
-    wf_removed: bool,
+    /// Our waterfall has been slowed to nothing (see `handle_line`).
+    wf_slowed: bool,
+    /// Our panadapter (0 = not seen yet), whether it has been sized for the
+    /// dial, the centre last asked for and when.
+    pan_id: u32,
+    pan_sized: bool,
+    pan_want: u32,
+    pan_sent: Instant,
     /// Handles of the GUI clients connected now.
     clients: [u32; 6],
     /// Orphan slices have been looked for (once a session).
@@ -260,7 +264,11 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         rx_asked: false,
         restored: false,
         restore_at: None,
-        wf_removed: false,
+        wf_slowed: false,
+        pan_id: 0,
+        pan_sized: false,
+        pan_want: 0,
+        pan_sent: Instant::now(),
         clients: [0; 6],
         swept: false,
     };
@@ -288,6 +296,19 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 Timer::after(Duration::from_millis(200)).await;
             }
             return Err(End::Mode);
+        }
+        // The panadapter stays centred on our slice, 48 kHz wide.
+        if trx && c.pan_id != 0 && c.pan_sent.elapsed() > Duration::from_millis(100)
+            && let Some(i) = active_slice(&c.slices, true)
+        {
+            let f = c.slices[i].freq_hz;
+            if f != 0 && f != c.pan_want {
+                c.pan_want = f;
+                c.pan_sent = Instant::now();
+                let mut cmd: String<80> = String::new();
+                let _ = write!(cmd, "display pan set 0x{:08X} center={}.{:06} bandwidth={}", c.pan_id, f / 1_000_000, f % 1_000_000, PAN_BW);
+                send(&mut w, &mut c.seq, &cmd).await?;
+            }
         }
         // No receive audio while we transmit. It is 1.6 Mbit/s of silence
         // then, and while it arrives the dial's Wi-Fi gets only half the
@@ -513,22 +534,52 @@ async fn handle_line(
                     }
                 }
             } else if let Some(rest) = body.strip_prefix("display waterfall ") {
-                // Our GUI client gets a panadapter and waterfall (4 + 65..130
-                // kB/s over UDP) the dial doesn't show, and while they
-                // arrive the dial's Wi-Fi can hardly send: transmit audio
-                // took up to 1 s a packet (2026-11-25). Removing the
-                // waterfall display removes both and leaves the slice and
-                // its audio. The price: the slice then outlives our client
-                // (see `orphans` and the slice removal on leaving TRX).
+                // Our GUI client gets a panadapter and a waterfall. The
+                // waterfall is 65..130 kB/s over UDP that the dial doesn't
+                // show: `line_duration=1` slows it to nothing (measured
+                // 2026-11-26; larger values are FASTER). Until 2026-11-26
+                // the dial removed the whole panafall instead; the slice
+                // then had no panadapter, outlived our client, and went
+                // away with whichever client next got panadapter 0x40000000.
                 let mine = kv(rest, "client_handle")
                     .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
                     .is_some_and(|h| h == c.handle);
-                if REMOVE_PAN && c.trx && mine && !c.wf_removed && let Some(id) = rest.split(' ').next() {
-                    c.wf_removed = true;
-                    let mut cmd: String<48> = String::new();
-                    let _ = write!(cmd, "display panafall remove {id}");
+                if c.trx && mine && !c.wf_slowed && let Some(id) = rest.split(' ').next() {
+                    c.wf_slowed = true;
+                    let mut cmd: String<64> = String::new();
+                    let _ = write!(cmd, "display panafall set {id} line_duration=1");
                     log::info!("flex: {cmd}");
                     send(w, &mut c.seq, &cmd).await?;
+                }
+            } else if let Some(rest) = body.strip_prefix("display pan ") {
+                // Our panadapter: 240 points by 50 rows, 8 frames a second
+                // (~4 kB/s), 48 kHz wide, for the TUNE page's strip.
+                let id = rest.split(' ').next().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+                let mine = kv(rest, "client_handle")
+                    .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+                    .is_some_and(|h| h == c.handle);
+                if c.trx && mine && id != 0 {
+                    c.pan_id = id;
+                }
+                if c.trx && id != 0 && id == c.pan_id {
+                    if let Some(hz) = kv(rest, "center").and_then(mhz_str_to_hz) {
+                        super::flexaudio::PAN_CENTER.store(hz, Ordering::Relaxed);
+                    }
+                    if let Some(hz) = kv(rest, "bandwidth").and_then(mhz_str_to_hz) {
+                        super::flexaudio::PAN_SPAN.store(hz, Ordering::Relaxed);
+                    }
+                    if !c.pan_sized {
+                        c.pan_sized = true;
+                        let mut cmd: String<96> = String::new();
+                        let _ = write!(
+                            cmd,
+                            "display pan set 0x{id:08X} xpixels={} ypixels={} fps=8",
+                            dial_view::flex_view::PAN_W,
+                            dial_view::flex_view::PAN_H
+                        );
+                        log::info!("flex: {cmd}");
+                        send(w, &mut c.seq, &cmd).await?;
+                    }
                 }
             } else if let Some(rest) = body.strip_prefix("client 0x") {
                 // Which GUI clients are connected (for `orphans`).
@@ -633,6 +684,14 @@ fn slice_status(rest: &str, c: &mut Conn) {
     }
     if let Some(v) = kv(body, "audio_level").and_then(|v| v.parse().ok()) {
         s.audio_level = v;
+    }
+    if trx && s.mine {
+        if let Some(v) = kv(body, "filter_lo").and_then(|v| v.parse::<i32>().ok()) {
+            super::flexaudio::FILTER_LO.store(v, Ordering::Relaxed);
+        }
+        if let Some(v) = kv(body, "filter_hi").and_then(|v| v.parse::<i32>().ok()) {
+            super::flexaudio::FILTER_HI.store(v, Ordering::Relaxed);
+        }
     }
     publish(&c.slices, trx);
 }

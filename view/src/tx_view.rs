@@ -48,6 +48,9 @@ pub struct Tx {
 pub struct Lp {
     pub avg: f32,
     pub peak: f32,
+    /// Peak hold: the highest peak of the last few seconds (the big number;
+    /// Manoj 2026-11-26, as the LP-700's own PK HOLD).
+    pub hold: f32,
     pub swr: f32,
     /// Full scale in watts (the meter's range, or chosen from the peak).
     pub scale: f32,
@@ -140,10 +143,11 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
 
     match &t.lp {
         Some(lp) => {
-            rim(fb, lp.avg / lp.scale, lp.peak / lp.scale);
-            // Big average power, white, grey unit.
+            rim(fb, lp.avg / lp.scale, lp.hold / lp.scale);
+            // Big peak-hold power, white, grey unit.
+            text(fb, &F_TINY, "PEAK HOLD", 180, 68, G_LABEL);
             let mut p: String<8> = String::new();
-            let _ = write!(p, "{}", libm::roundf(lp.avg) as i32);
+            let _ = write!(p, "{}", libm::roundf(lp.hold) as i32);
             let pw = width(&F_BIG, &p);
             text_at(fb, &F_BIG, &p, 180 - pw / 2 - 12, 116, FG, H::Left);
             text_at(fb, &F_PAGE, "W", 180 + pw / 2 - 6, 116, G_LABEL, H::Left);

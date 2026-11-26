@@ -57,8 +57,9 @@ Embassy, `no_std`).
     The LED ring follows: one LED per row, the brightness bar while
     dimming, heading and target on the compass.
 - **TX screen:** while you transmit, the area above the page bar (on any
-  page) shows the LP-700 wattmeter and the SPE amplifier: average power
-  big, avg / peak, a power arc round the rim with a peak tick, the SWR bar,
+  page) shows the LP-700 wattmeter and the SPE amplifier: the peak-hold
+  power big (the highest peak, held 2.5 s), avg / peak under it, a power
+  arc round the rim with a tick at the held peak, the SWR bar,
   and the amp's OPER / STBY, output and PA temperature; a meter or amp
   alarm shows as a red bar. It comes up when the LP-700 sees more than
   2 W or the amp reports TX, and goes 3 s after. Colours follow the
@@ -137,8 +138,13 @@ mode instead: the dial's DAX TX stream may hold the transmit route.
 makes it again on release (receive audio returns about a second later),
 which doubled the packets that get out in a test without RF; not yet
 tried on the air, and the link still has bad stretches.
-See HANDOVER for what has been measured. No panadapter or waterfall on
-this screen yet.
+See HANDOVER for what has been measured.
+
+**Panadapter (2026-11-26):** the TUNE page shows the radio's panadapter
+in a strip under the frequency: 48 kHz wide, centred on the dial's slice,
+8 frames a second, the filter shaded and the tuned frequency a teal line.
+No waterfall. A new TRX session comes back on the frequency and mode the
+dial's slice last had (until power-off).
 
 ## Receiver mode (UberSDR without a page)
 

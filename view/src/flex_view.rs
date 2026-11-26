@@ -1,0 +1,183 @@
+//! The Flex screens' top part (VFO scale, band and mode pills, frequency)
+//! and the panadapter strip of Flex TRX, as plain drawing code so
+//! `tools/render` can show them before they are flashed.
+
+use core::fmt::Write as _;
+
+use embedded_graphics::{
+    pixelcolor::Rgb565,
+    prelude::*,
+    primitives::{Line, PrimitiveStyle, Rectangle, Triangle},
+};
+use heapless::String;
+use u8g2_fonts::types::HorizontalAlignment as H;
+
+use crate::theme::*;
+
+// VFO scale: ticks on the rim over +-SCALE_HALF degrees from 12 o'clock.
+const CX: f32 = 180.0;
+const CY: f32 = 180.0;
+pub const SCALE_HALF: f32 = 100.0;
+/// Degrees between labelled (major) ticks; 5 minor ticks per major.
+pub const MAJOR_DEG: f32 = 24.0;
+
+/// What the top of a Flex page shows.
+pub struct Top<'a> {
+    /// The radio's frequency (0 = not known yet).
+    pub freq_hz: u32,
+    /// The frequency the scale shows, x16 (it glides to `freq_hz`).
+    pub disp_x16: i64,
+    /// The tuning step in use, Hz.
+    pub step_hz: u32,
+    pub band: &'a str,
+    pub mode: &'a str,
+}
+
+/// Label for a major tick: as many digits as the spacing needs.
+fn scale_label(l: &mut String<12>, hz: u32, major: u32) {
+    let khz = (hz / 1_000) % 1_000;
+    let _ = match major {
+        0..=999 => write!(l, "{khz:03}.{}", (hz / 100) % 10),
+        1_000..=99_999 => write!(l, "{khz:03}"),
+        _ => write!(l, "{}.{:03}", hz / 1_000_000, khz),
+    };
+}
+
+/// Rim ticks for the frequencies either side of the shown one. The major
+/// spacing is ten tuning steps, so the scale moves a fixed amount per
+/// detent at every step size.
+fn scale<D: Target>(fb: &mut D, t: &Top) {
+    if t.freq_hz == 0 || t.disp_x16 == 0 {
+        return;
+    }
+    let major = t.step_hz.max(1) as i64 * 10;
+    let minor = major / 5;
+    let disp = t.disp_x16 as f32 / 16.0; // f32 is fine for an angle
+    let deg_per_hz = MAJOR_DEG / major as f32;
+    let span_hz = (SCALE_HALF / deg_per_hz) as i64;
+    let d = t.disp_x16 / 16;
+    let mut f = (d - span_hz).div_euclid(minor) * minor;
+    while f <= d + span_hz + minor {
+        let ang = (f as f32 - disp) * deg_per_hz;
+        if ang.abs() <= SCALE_HALF {
+            let is_major = f.rem_euclid(major) == 0;
+            // Fade towards the ends of the scale.
+            let near = 1.0 - ang.abs() / SCALE_HALF;
+            let (r_in, col, wid) = if is_major {
+                (150.0, if near > 0.35 { MUTED } else { DIM }, 2)
+            } else {
+                (162.0, if near > 0.35 { DIM } else { FAINT }, 1)
+            };
+            let a = ang.to_radians();
+            let (s, c) = (libm::sinf(a), libm::cosf(a));
+            let p0 = Point::new((CX + 174.0 * s) as i32, (CY - 174.0 * c) as i32);
+            let p1 = Point::new((CX + r_in * s) as i32, (CY - r_in * c) as i32);
+            let _ = Line::new(p0, p1).into_styled(PrimitiveStyle::with_stroke(col, wid)).draw(fb);
+            // Labels on majors, upright, clear of the pointer.
+            if is_major && ang.abs() > 7.0 && ang.abs() < 80.0 {
+                let lp = Point::new((CX + 134.0 * s) as i32, (CY - 134.0 * c) as i32 + 5);
+                let mut l: String<12> = String::new();
+                scale_label(&mut l, f as u32, major as u32);
+                text(fb, &F_SCALE, &l, lp.x, lp.y, if near > 0.35 { MUTED } else { DIM });
+            }
+        }
+        f += minor;
+    }
+    // Pointer: a bright index line at 12 o'clock and a teal notch.
+    let _ = Line::new(Point::new(180, 4), Point::new(180, 36)).into_styled(PrimitiveStyle::with_stroke(ACCENT, 3)).draw(fb);
+    let _ = Triangle::new(Point::new(180, 40), Point::new(172, 52), Point::new(188, 52))
+        .into_styled(PrimitiveStyle::with_fill(ACCENT))
+        .draw(fb);
+}
+
+/// Scale, band and mode pills, and the frequency: "14.074" big, "000 Hz"
+/// under it.
+pub fn top<D: Target>(fb: &mut D, t: &Top) {
+    scale(fb, t);
+    pill(fb, 116, 74, 60, t.band, BLUE_BG, BLUE);
+    pill(fb, 184, 74, 60, t.mode, ACCENT_BG, ACCENT);
+    if t.freq_hz == 0 {
+        text(fb, &F_BIG, "--.---", 180, 160, DIM);
+    } else {
+        let mut f: String<12> = String::new();
+        let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
+        text(fb, &F_BIG, &f, 180, 160, FG);
+        let mut h: String<6> = String::new();
+        let _ = write!(h, "{:03}", t.freq_hz % 1_000);
+        text_at(fb, &F_SUB, &h, 194, 196, ACCENT, H::Right);
+        text_at(fb, &F_MID, "Hz", 200, 196, DIM, H::Left);
+    }
+}
+
+// ---- The panadapter strip (Flex TRX, TUNE page) -------------------------
+
+/// Points across: the radio is asked for this many (`xpixels`).
+pub const PAN_W: usize = 240;
+/// The strip, between the frequency and the page bar.
+pub const PAN_X: i32 = 60;
+pub const PAN_Y: i32 = 212;
+/// Its height; the radio is asked for `ypixels` = this.
+pub const PAN_H: i32 = 50;
+/// The last row the strip uses (for partial redraws).
+pub const PAN_END: usize = (PAN_Y + PAN_H + 2) as usize;
+
+/// One frame of the radio's panadapter.
+pub struct Pan<'a> {
+    /// A y pixel per point as the radio sends it: 0 = top (strongest),
+    /// `PAN_H - 1` = bottom.
+    pub bins: &'a [u8],
+    /// The strip's centre and width, Hz.
+    pub center_hz: u32,
+    pub span_hz: u32,
+    /// Our slice, and its filter's edges relative to it, Hz.
+    pub freq_hz: u32,
+    pub filter: (i32, i32),
+    /// Top-left note (the tuning step) and top-right note (the PTT hint).
+    pub left: &'a str,
+    pub right: &'a str,
+    pub right_colour: Rgb565,
+}
+
+/// The strip: dark panel, the filter's passband as a lighter band, the
+/// spectrum filled sky blue with a bright edge, and the tuned frequency as
+/// a teal line.
+pub fn pan<D: Target>(fb: &mut D, p: &Pan) {
+    let (x0, y0, w, h) = (PAN_X, PAN_Y, PAN_W as i32, PAN_H);
+    let _ = Rectangle::new(Point::new(x0, y0), Size::new(w as u32, h as u32)).into_styled(PrimitiveStyle::with_fill(P_PANEL)).draw(fb);
+    // Frequency -> x. The span is never 0 in use.
+    let span = p.span_hz.max(1) as i64;
+    let x_of = |hz: i64| -> i32 { x0 + (((hz - p.center_hz as i64) * w as i64) / span) as i32 + w / 2 };
+    let fx = x_of(p.freq_hz as i64);
+    // Passband.
+    let (lo, hi) = (x_of(p.freq_hz as i64 + p.filter.0 as i64), x_of(p.freq_hz as i64 + p.filter.1 as i64));
+    let (lo, hi) = (lo.clamp(x0, x0 + w), hi.clamp(x0, x0 + w));
+    if hi > lo {
+        let _ = Rectangle::new(Point::new(lo, y0), Size::new((hi - lo) as u32, h as u32))
+            .into_styled(PrimitiveStyle::with_fill(mix(P_PANEL, ACCENT, 46)))
+            .draw(fb);
+    }
+    // Spectrum: a filled column per point, a brighter pixel pair on top.
+    let fill = tint(P_SKY, 38);
+    let n = p.bins.len().min(PAN_W);
+    for (i, &b) in p.bins[..n].iter().enumerate() {
+        let top = (b as i32).clamp(0, h - 1);
+        let x = x0 + (i as i32 * w) / n as i32;
+        let col_h = h - top;
+        if col_h > 0 {
+            let _ = Rectangle::new(Point::new(x, y0 + top), Size::new(1, col_h as u32)).into_styled(PrimitiveStyle::with_fill(fill)).draw(fb);
+            let _ = Rectangle::new(Point::new(x, y0 + top), Size::new(1, col_h.min(2) as u32)).into_styled(PrimitiveStyle::with_fill(P_SKY)).draw(fb);
+        }
+    }
+    // The tuned frequency.
+    if (x0..x0 + w).contains(&fx) {
+        let _ = Line::new(Point::new(fx, y0), Point::new(fx, y0 + h - 1)).into_styled(PrimitiveStyle::with_stroke(ACCENT, 1)).draw(fb);
+    }
+    // Frame, then the notes over it.
+    rbox_line(fb, x0 - 1, y0 - 1, w as u32 + 2, h as u32 + 2, 3, P_EDGE, 1);
+    if !p.left.is_empty() {
+        text_at(fb, &F_TINY, p.left, x0 + 5, y0 + 11, MUTED, H::Left);
+    }
+    if !p.right.is_empty() {
+        text_at(fb, &F_TINY, p.right, x0 + w - 5, y0 + 11, p.right_colour, H::Right);
+    }
+}
