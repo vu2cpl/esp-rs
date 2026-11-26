@@ -230,3 +230,19 @@ pub fn set_reset_reason(s: &str) {
 pub fn reset_reason() -> String<32> {
     RESET_REASON.lock(|r| r.borrow().clone())
 }
+
+/// What the guard recorded at the last freeze (set once at boot; empty =
+/// none since the last power-on).
+static FREEZE_NOTE: Mutex<CriticalSectionRawMutex, RefCell<String<128>>> = Mutex::new(RefCell::new(String::new()));
+
+pub fn set_freeze_note(s: &str) {
+    FREEZE_NOTE.lock(|r| {
+        let mut r = r.borrow_mut();
+        r.clear();
+        let _ = r.push_str(&s[..s.len().min(128)]);
+    });
+}
+
+pub fn freeze_note() -> String<128> {
+    FREEZE_NOTE.lock(|r| r.borrow().clone())
+}

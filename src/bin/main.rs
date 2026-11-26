@@ -77,6 +77,18 @@ async fn main(spawner: Spawner) -> ! {
         let _ = write!(r, "{:?}", esp_hal::system::reset_reason());
         info!("reset reason: {r}");
         shared::set_reset_reason(&r);
+        // What the guard saw at the last freeze (kept over its restart).
+        let d = unsafe { core::ptr::addr_of!(DIAG).read() };
+        if d[0] == DIAG_MAGIC {
+            let mut n: heapless::String<128> = heapless::String::new();
+            let _ = write!(
+                n,
+                "freezes {}; clock moved {} then {}; systimer conf {:08x}; clk_en0 {:08x}; timg0 cfg {:08x} alarm {:08x}; repair tried {}",
+                d[1], d[2], d[7], d[3], d[4], d[5], d[6], d[8]
+            );
+            warn!("guard: last freeze: {n}");
+            shared::set_freeze_note(&n);
+        }
     }
 
     // ---- settings
@@ -607,6 +619,21 @@ static BEAT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(
 static BEAT_SEEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static STALE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+/// What the guard saw at the last freeze, kept over the restart it causes:
+/// [magic, freezes, time moved in that second (1/0), SYSTIMER CONF,
+/// PERIP_CLK_EN0, TIMG0 T0CONFIG, TIMG0 alarm low, time moved between the
+/// 2nd and 4th second (1/0), repair tried (1/0), spare...].
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut DIAG: [u32; 12] = [0; 12];
+const DIAG_MAGIC: u32 = 0xD1A6_0002;
+static PREV_NOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static NOW_AT_2: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+const SYSTIMER_CONF: *mut u32 = 0x6002_3000 as *mut u32;
+const PERIP_CLK_EN0: *mut u32 = 0x600C_0018 as *mut u32;
+const TIMG0_T0CONFIG: *const u32 = 0x6001_F000 as *const u32;
+const TIMG0_T0ALARMLO: *const u32 = 0x6001_F010 as *const u32;
+
 #[esp_hal::handler]
 fn guard_tick() {
     use core::sync::atomic::Ordering::Relaxed;
@@ -615,13 +642,51 @@ fn guard_tick() {
             t.clear_interrupt();
         }
     });
+    // Milliseconds since start, as the firmware's clock (SYSTIMER) tells it.
+    let now = (esp_hal::time::Instant::now().duration_since_epoch().as_micros() / 1000) as u32;
+    let prev = PREV_NOW.swap(now, Relaxed);
     let beat = BEAT.load(Relaxed);
     if BEAT_SEEN.swap(beat, Relaxed) != beat {
         STALE.store(0, Relaxed);
         return;
     }
     let n = STALE.fetch_add(1, Relaxed) + 1;
-    if n == 2 || n == 4 {
+    if n == 2 {
+        // Does the clock itself still run? This tick is a second after the
+        // last one by TIMG1's count.
+        let moved = now.wrapping_sub(prev) > 500;
+        NOW_AT_2.store(now, Relaxed);
+        // SAFETY: only this handler and the start-up code touch DIAG.
+        unsafe {
+            let d = &mut *core::ptr::addr_of_mut!(DIAG);
+            let count = if d[0] == DIAG_MAGIC { d[1] } else { 0 };
+            *d = [
+                DIAG_MAGIC,
+                count + 1,
+                moved as u32,
+                SYSTIMER_CONF.read_volatile(),
+                PERIP_CLK_EN0.read_volatile(),
+                TIMG0_T0CONFIG.read_volatile(),
+                TIMG0_T0ALARMLO.read_volatile(),
+                2,
+                (!moved) as u32,
+                0,
+                0,
+                0,
+            ];
+            if !moved {
+                // The clock stands still: switch its clock and counter on.
+                PERIP_CLK_EN0.write_volatile(PERIP_CLK_EN0.read_volatile() | (1 << 29));
+                SYSTIMER_CONF.write_volatile(SYSTIMER_CONF.read_volatile() | (1 << 31) | (1 << 30));
+            }
+        }
+        shared::GUARD_REARMS.fetch_add(1, Relaxed);
+        esp_rtos::rearm_alarm();
+    } else if n == 4 {
+        unsafe {
+            let d = &mut *core::ptr::addr_of_mut!(DIAG);
+            d[7] = (now.wrapping_sub(NOW_AT_2.load(Relaxed)) > 1000) as u32;
+        }
         shared::GUARD_REARMS.fetch_add(1, Relaxed);
         esp_rtos::rearm_alarm();
     } else if n >= 8 {

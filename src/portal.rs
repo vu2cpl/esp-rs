@@ -144,7 +144,11 @@ async fn handle(
     if head.starts_with("GET /status") {
         use core::sync::atomic::Ordering::Relaxed;
         let st = crate::radio::snapshot();
-        let mut t: String<256> = String::new();
+        let mut t: String<420> = String::new();
+        let note = shared::freeze_note();
+        if !note.is_empty() {
+            let _ = write!(t, "last freeze: {}\n", note.as_str());
+        }
         let _ = write!(
             t,
             "up {} s; last start: {}; guard re-arms: {}; wifi {} dBm; radio link {:?}; mode {}; freq {} Hz\n",
