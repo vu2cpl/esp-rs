@@ -49,16 +49,22 @@ use crate::{net, shared};
 
 /// The tunnel's packet size (WireGuard's usual).
 pub const MTU: usize = 1420;
-/// Packets queued each way.
+/// Packets queued to send.
 const NQ: usize = 8;
+/// Packets queued in, for the tunnel stack. 8 overflowed on a phone hotspot,
+/// which delivers in bursts (~30 packets after a 160 ms gap): ~15% of the
+/// Flex audio was lost and RX audio dropped out (2026-11-27). In PSRAM.
+const NRX: usize = 48;
+/// Packets lost because the in-queue was full (for the 10 s log line).
+static RX_DROPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// The radio is asked for packets that fit the tunnel (`flex.rs`).
 pub const RADIO_MTU: u32 = 1380;
 
 /// Buffers in PSRAM (main.rs places them). All-zero is a valid `WgMem`
 /// apart from the packet metadata, which [`run`] writes before use.
 pub struct WgMem {
-    rx_q: [[u8; MTU]; NQ],
-    rx_len: [u16; NQ],
+    rx_q: [[u8; MTU]; NRX],
+    rx_len: [u16; NRX],
     tx_q: [[u8; MTU]; NQ],
     tx_len: [u16; NQ],
     udp_rx: [u8; 16384],
@@ -119,10 +125,11 @@ fn push_rx(data: &[u8]) -> bool {
         return false;
     }
     let s = q();
-    if s.rx_n == NQ {
+    if s.rx_n == NRX {
+        RX_DROPS.fetch_add(1, Ordering::Relaxed);
         return false;
     }
-    let idx = (s.rx_head + s.rx_n) % NQ;
+    let idx = (s.rx_head + s.rx_n) % NRX;
     // SAFETY: the slot is outside the queued range, so nothing reads it.
     unsafe {
         (&mut *p).rx_q[idx][..data.len()].copy_from_slice(data);
@@ -225,7 +232,7 @@ impl embassy_net_driver::RxToken for RxTok {
             f(&mut (&mut *p).rx_q[s.rx_head][..n])
         };
         q_set(|s| {
-            s.rx_head = (s.rx_head + 1) % NQ;
+            s.rx_head = (s.rx_head + 1) % NRX;
             s.rx_n = s.rx_n.saturating_sub(1);
         });
         r
@@ -606,7 +613,8 @@ async fn tunnel(wifi: Stack<'static>, m: &mut WgMem) -> End {
             return End::Stopped;
         }
         if now - stat_at >= Duration::from_secs(10) {
-            log::info!("wg: {n_in} packets in, {n_out} out in 10 s");
+            let drops = RX_DROPS.swap(0, Ordering::Relaxed);
+            log::info!("wg: {n_in} packets in ({drops} lost, queue full), {n_out} out in 10 s");
             (n_in, n_out, stat_at) = (0, 0, now);
         }
     }

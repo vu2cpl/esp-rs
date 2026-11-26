@@ -30,7 +30,12 @@ use crate::audio;
 
 /// Buffers in PSRAM (main.rs places them).
 pub struct FlexMem {
-    pub rx: [u8; 16384],
+    /// 48 KB / 48 packets: a phone hotspot delivers in bursts of ~30
+    /// (16 KB / 16 lost ~15% of the audio through the VPN, 2026-11-27).
+    pub rx: [u8; 49152],
+    /// The socket's packet slots, written before use (all-zero is not a
+    /// valid `PacketMetadata`).
+    pub rm: [PacketMetadata; 48],
     pub tx: [u8; 2048],
     pub pkt: [u8; 1600],
 }
@@ -129,15 +134,18 @@ pub fn dry() -> bool {
 }
 
 pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
-    let FlexMem { rx, tx, pkt } = mem;
+    let FlexMem { rx, rm, tx, pkt } = mem;
     // The socket lives on the network the Flex link uses: Wi-Fi, or the
     // WireGuard tunnel's stack (`crate::wg`).
     loop {
     let via = flex::VIA_TUN.load(Ordering::Relaxed);
     let net = if via { crate::wg::stack().unwrap_or(stack) } else { stack };
-    let mut rm = [PacketMetadata::EMPTY; 16];
+    for m in rm.iter_mut() {
+        // SAFETY: writing a valid value over memory nothing reads yet.
+        unsafe { core::ptr::write(m, PacketMetadata::EMPTY) };
+    }
     let mut tm = [PacketMetadata::EMPTY; 4];
-    let mut sock = UdpSocket::new(net, &mut rm, &mut rx[..], &mut tm, &mut tx[..]);
+    let mut sock = UdpSocket::new(net, &mut rm[..], &mut rx[..], &mut tm, &mut tx[..]);
     if let Err(e) = sock.bind(flex::udp_port()) {
         log::warn!("flex audio: bind: {e:?}");
     }

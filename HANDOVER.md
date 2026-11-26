@@ -861,6 +861,19 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, RX audio dropped out on the hotspot (fixed, flashed,
+    measured):** through the tunnel the dial decrypted ~1970 packets / 10 s
+    at home and on the hotspot alike, but only ~1630 reached the Flex audio
+    socket on the hotspot (~1860 at home); 4-5 underruns / 10 s. The
+    hotspot delivers in bursts (~30 packets after up to 160 ms) and two
+    queues overflowed silently: `wg` in-queue 8 packets (`push_rx` result
+    ignored) and the Flex audio socket's 16 slots / 16 KB. Now `NRX` 48
+    (PSRAM `WgMem`), Flex audio socket 48 slots / 48 KB in PSRAM
+    (`FlexMem.rm`, written before use), and the 10 s line reads `wg: N
+    packets in (M lost, queue full)`. After: ~1880 audio / 10 s, 0 lost,
+    0 underruns; TX through the tunnel also ran (~1870 sent / 10 s). When
+    the hotspot vanished (BeaconTimeout) the dial tried <phone-hotspot>, then fell
+    back to <home-wifi> by itself and the audio resumed.
   - **2026-11-27, Flex TRX through the VPN on the phone hotspot (WORKS):**
     after the UI fix Manoj chose his hotspot **<phone-hotspot>** in Dial menu ->
     Wi-Fi (`wifi: joining <phone-hotspot> (-52 dBm)`, IP 172.20.10.4; no hang), then
