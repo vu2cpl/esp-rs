@@ -738,6 +738,24 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     The retest of the dial over the tunnel has NOT been done (he chose
     Flex TRX at the chooser); the setting is still the tunnel address
     and `start_mode` 2.
+  - **2026-11-26 night, the tunnel test with a rested server (flashed;
+    result: not usable yet):** Receiver mode over
+    `https://vu2cpl.tunnel.ubersdr.org`: callsign read; **spectrum 50
+    frames / 10 s for about a minute**, then the server closed the link
+    (`TLS read: ConnectionClosed`), and re-registering the same session
+    id got `HTTP/1.1 410 Gone`: an id cannot be reused, so
+    `audio::session_id` is a fresh id per attempt again (the proper
+    close stays). **Audio "streaming" but starving:** 8-10 speaker
+    underruns per 10 s, buffer 0-240 ms, with `core 0: worst task
+    delay` a steady **~40 ms** (2-6 ms on the plain LAN link). Something
+    in the TLS path holds core 0 that long, longer than the I2S DMA
+    buffer lasts: not measured which (software AES-GCM in `aes-gcm`,
+    record size, or the reads). Heap free 35 KB with one TLS link, 26 KB
+    with two. **Next:** time `TlsConnection::read` per record and record
+    sizes; try `with_max_fragment_length`; consider the chip's AES
+    hardware; find why the server closes the spectrum link after ~60 s.
+    The dial was left on the home server (setting blank) and start mode
+    Flex TRX.
   - **2026-11-26 night, ALL SETTINGS LOST, and the two-copy store
     (flashed, verified):** after an evening of resets and one crash
     (both cores in `_DoubleExceptionVector`, last log line `receiver:

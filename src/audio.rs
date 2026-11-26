@@ -399,23 +399,14 @@ fn wanted() -> Option<Tune> {
     Some((s.freq, mode, s.bw_lo, s.bw_hi))
 }
 
-/// The session id of the audio link (0) or the spectrum link (1): made
-/// once per start and reused at every reconnect. A fresh id each time left
-/// a dead session on the server per attempt; a spectrum link that
-/// reconnected every 20 s for 15 minutes ended with the server sending no
-/// spectrum to any new client until it was left alone (2026-11-26).
-pub fn session_id(which: usize) -> String<36> {
-    static IDS: embassy_sync::blocking_mutex::Mutex<
-        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-        core::cell::RefCell<[String<36>; 2]>,
-    > = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new([String::new(), String::new()]));
-    IDS.lock(|ids| {
-        let mut ids = ids.borrow_mut();
-        if ids[which].is_empty() {
-            ids[which] = new_session_id();
-        }
-        ids[which].clone()
-    })
+/// A session id for one connection attempt. A fixed id per link was tried
+/// (2026-11-26) so reconnects would not leave dead sessions behind: the
+/// server answers `410 Gone` to an id whose session it has ended, so an id
+/// cannot be used again. What keeps the server from filling up with dead
+/// sessions is closing each link properly (a WebSocket close frame; see
+/// the session ends here and in receiver.rs).
+pub fn session_id(_which: usize) -> String<36> {
+    new_session_id()
 }
 
 fn new_session_id() -> String<36> {
