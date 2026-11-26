@@ -189,7 +189,7 @@ pub fn pan<D: Target>(fb: &mut D, p: &Pan) {
 // ---- Flex TRX over the background picture (as the UberSDR screen) -------
 
 /// The frequency's touch zone in this layout (tap = step, hold = talk).
-pub const BG_FREQ_Y0: i32 = 54;
+pub const BG_FREQ_Y0: i32 = 56;
 pub const BG_FREQ_Y1: i32 = 150;
 
 /// A dark plate so text reads over the spectrum or waterfall.
@@ -204,15 +204,20 @@ pub fn top_bg<D: Target>(fb: &mut D, t: &Top) {
     pill(fb, 116, 22, 60, t.band, BLUE_BG, BLUE);
     pill(fb, 184, 22, 60, t.mode, ACCENT_BG, ACCENT);
     if t.freq_hz == 0 {
-        text(fb, &F_BIG, "--.---", 180, 100, DIM);
+        text(fb, &F_BIG, "--.---", 180, 108, DIM);
     } else {
+        // One line: "14.200" big, ".000" smaller after it on the same
+        // baseline, the pair centred. (Under the frequency the Hz digits
+        // sat over the picture's scale and read like a bandwidth: Manoj,
+        // 2026-11-26.)
         let mut f: String<12> = String::new();
         let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
-        text(fb, &F_BIG, &f, 180, 100, FG);
         let mut h: String<6> = String::new();
-        let _ = write!(h, "{:03}", t.freq_hz % 1_000);
-        text_at(fb, &F_SUB, &h, 194, 132, ACCENT, H::Right);
-        text_at(fb, &F_MID, "Hz", 200, 132, TEXT2, H::Left);
+        let _ = write!(h, ".{:03}", t.freq_hz % 1_000);
+        let (wf, wh) = (width(&F_BIG, &f), width(&F_SUB, &h));
+        let x0 = 180 - (wf + 2 + wh) / 2;
+        text_at(fb, &F_BIG, &f, x0, 108, FG, H::Left);
+        text_at(fb, &F_SUB, &h, x0 + wf + 2, 108, ACCENT, H::Left);
     }
 }
 
