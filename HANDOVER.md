@@ -861,6 +861,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, choose the Wi-Fi network on the dial (flashed, booted
+    clean; choosing not yet tried by Manoj):** he asked "where is the option
+    to select wifi network? i need that". Dial menu row **Wi-Fi** (item
+    `WIFI`, before Restart, every mode; value "Auto: <network>" or the
+    chosen name) opens `Menu::Wifi`: Back, **Auto** (strongest heard), then
+    each saved network with "on, -66 dBm" / "-48 dBm" (heard) / "not heard",
+    "chosen" on the picked one (short values: the row cuts text at its
+    edge). A tap saves setting `wifi_pick` (the name; empty = Auto) and
+    signals `shared::WIFI_REJOIN`: `wifi_task` disconnects and joins again,
+    the chosen network first in `join_order`, then the others if it fails.
+    `shared::wifi_now()` = the network being joined. Renders m19, m20.
   - **2026-11-27, several Wi-Fi networks (flashed; page checked from the
     Mac, joining a second network not yet tried):** Manoj asked for an easy
     way to change networks and chose "remember several". Settings keep up to

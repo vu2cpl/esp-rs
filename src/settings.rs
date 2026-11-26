@@ -45,6 +45,9 @@ pub struct Settings {
     pub pass: String<64>,
     /// Networks 2 to 4 (keys `ssid2`/`pass2` ...); unused ones are empty.
     pub more: [Net; NETS - 1],
+    /// The network chosen on the dial (its name); empty = Auto, the
+    /// strongest remembered one heard.
+    pub wifi_pick: String<32>,
     pub backend: Backend,
     /// Radio IP. Empty = listen for the radio's discovery broadcast (only
     /// works on the radio's own subnet).
@@ -119,6 +122,7 @@ impl Default for Settings {
             ssid: String::new(),
             pass: String::new(),
             more: Default::default(),
+            wifi_pick: String::new(),
             backend: Backend::Flex,
             flex_host: String::new(),
             flex_bind: false,
@@ -251,6 +255,7 @@ impl Settings {
                 "wg_peer" => st.wg_peer = s(v),
                 "wg_psk" => st.wg_psk = s(v),
                 "wg_endpoint" => st.wg_endpoint = s(v),
+                "wifi_pick" => st.wifi_pick = s(v),
                 _ => {
                     if let Some((n, pass)) = net_key(k) {
                         let (a, b) = st.net_mut(n);
@@ -309,7 +314,7 @@ impl Settings {
             let (a, b) = self.net(i);
             write!(out, "ssid{}={}\npass{}={}\n", i + 1, a, i + 1, b)?;
         }
-        Ok(())
+        write!(out, "wifi_pick={}\n", self.wifi_pick)
     }
 
     /// The newest valid copy (see [`SLOTS`]); the defaults if there is none.

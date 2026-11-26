@@ -235,6 +235,9 @@ Flex and the dashboard) as a peer of its own.
   - **Mic test:** the board's microphone level, and **Record 3 s**, which
     plays the recording back on the speaker (UberSDR audio pauses
     meanwhile). The first step towards a Flex client with transmit.
+  - **Wi-Fi:** Auto (the strongest saved network heard) or one of the
+    saved networks, with its signal; a tap joins it at once and is kept.
+    Networks are added on the setup page.
   - **Restart** (back to the start-up choice), or **Wi-Fi setup**
     (restarts into the setup hotspot, like the 5 s hold).
 - Settings are saved to flash by core 0, and only while no page is on

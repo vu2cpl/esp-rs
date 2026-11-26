@@ -618,6 +618,26 @@ fn main() {
                 m::list(f, "S E T T I N G S", ACCENT, &r, 0)
             })),
             ("m18-vpn-sheet.png", "VPN tunnel sheet", Box::new(|f: &mut Canvas| m::sheet(f, "VPN tunnel", ACCENT2, &["Off", "Auto", "Always"], Some(1)))),
+            ("m19-menu-wifi.png", "Menu: the Wi-Fi row (before Restart)", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f019}", title: "Sleep after", value: Some("Never") },
+                    Row { icon: "\u{f095}", title: "Mic test", value: Some("level and playback") },
+                    Row { icon: "\u{f1eb}", title: "Wi-Fi", value: Some("Auto: <home-wifi>") },
+                    Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+                    Row { icon: "\u{f00d}", title: "Close", value: None },
+                ];
+                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+            })),
+            ("m20-wifi-list.png", "Wi-Fi list: tap one to join it", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f1eb}", title: "Auto\tin use", value: Some("strongest heard") },
+                    Row { icon: "\u{f1eb}", title: "<home-wifi>", value: Some("on, -66 dBm") },
+                    Row { icon: "\u{f1eb}", title: "Phone hotspot", value: Some("-48 dBm") },
+                    Row { icon: "\u{f1eb}", title: "MacBook", value: Some("not heard") },
+                ];
+                m::list(f, "W I - F I", ACCENT, &r, 0)
+            })),
         ];
         let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, draw)) in shots.iter().enumerate() {

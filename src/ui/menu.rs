@@ -30,6 +30,8 @@ pub(super) enum Menu {
     Mic,
     /// Receiver mode: the receivers to choose from.
     Receivers,
+    /// The remembered Wi-Fi networks to choose from.
+    Wifi,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -62,7 +64,9 @@ const CLOSE: usize = 14;
 const RECV: usize = 15;
 /// The Flex modes only: the WireGuard tunnel (after the switch rows).
 const VPN: usize = 16;
-const N_ITEMS: usize = 17;
+/// Every mode: the Wi-Fi network (before Restart).
+const WIFI: usize = 17;
+const N_ITEMS: usize = 18;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -82,6 +86,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f00d}", "Close"),
     ("\u{f028}", "Choose receiver"),
     ("\u{f1eb}", "VPN tunnel"),
+    ("\u{f1eb}", "Wi-Fi"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -175,6 +180,9 @@ fn switch_row(item: usize, at: u8) -> (&'static str, &'static str, &'static str,
 fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
     let mut v = heapless::Vec::new();
     for i in 0..RECV {
+        if i == RESTART {
+            let _ = v.push(WIFI);
+        }
         let _ = v.push(i);
         if i == BACK && at == 2 {
             let _ = v.push(RECV);
@@ -188,7 +196,7 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
 
 /// The list; three of its rows switch the dial (see [`switch_row`]).
 /// `recv` = the receiver in use, for the "Choose receiver" row.
-fn rows<'a>(s: &Prefs, at: u8, recv: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
+fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
     order(at)
         .into_iter()
         .map(|i| {
@@ -204,11 +212,68 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS>
                     RESTART => Some("choose the mode"),
                     MIC => Some("level and playback"),
                     RECV => Some(recv),
+                    WIFI => Some(wifi),
                     _ => current(i, s).map(|c| choices(i)[c]),
                 },
             }
         })
         .collect()
+}
+
+/// The Wi-Fi row's value: the chosen network, or Auto and the one in use.
+fn wifi_label() -> heapless::String<48> {
+    use core::fmt::Write as _;
+    let pick = shared::settings().wifi_pick;
+    let now = shared::wifi_now();
+    let up = crate::radio::flexaudio::RSSI.load(core::sync::atomic::Ordering::Relaxed) != 0;
+    let mut s = heapless::String::new();
+    let _ = match (pick.is_empty(), up && !now.is_empty()) {
+        (true, true) => write!(s, "Auto: {now}"),
+        (true, false) => write!(s, "Auto"),
+        (false, _) => write!(s, "{pick}"),
+    };
+    s
+}
+
+/// The Wi-Fi list's rows: Back, Auto, then each remembered network with
+/// how the dial hears it. (icon, title, value)
+fn wifi_rows() -> heapless::Vec<(&'static str, heapless::String<48>, heapless::String<40>), { 2 + crate::settings::NETS }> {
+    use core::fmt::Write as _;
+    let st = shared::settings();
+    let now = shared::wifi_now();
+    let rssi = crate::radio::flexaudio::RSSI.load(core::sync::atomic::Ordering::Relaxed);
+    let heard = shared::nets();
+    let mut v = heapless::Vec::new();
+    let mut t: heapless::String<48> = heapless::String::new();
+    let _ = t.push_str("Back");
+    let _ = v.push(("\u{f053}", t, heapless::String::new()));
+    let mut t: heapless::String<48> = heapless::String::new();
+    let _ = t.push_str("Auto");
+    if st.wifi_pick.is_empty() {
+        let _ = t.push_str("\tin use");
+    }
+    let mut val: heapless::String<40> = heapless::String::new();
+    let _ = val.push_str("strongest heard");
+    let _ = v.push(("\u{f1eb}", t, val));
+    // The name over "on, -66 dBm" / "-48 dBm" (heard) / "not heard"; the
+    // chosen one says "chosen". Short: the row cuts text at its edge.
+    for (name, _) in st.nets() {
+        let on = now.as_str() == name && rssi != 0;
+        let dbm = if on { Some(rssi) } else { heard.iter().find(|n| n.0.as_str() == name).map(|n| n.1 as i32) };
+        let mut t: heapless::String<48> = heapless::String::new();
+        let _ = t.push_str(name);
+        let mut val: heapless::String<40> = heapless::String::new();
+        let chosen = st.wifi_pick.as_str() == name;
+        let _ = match (chosen, on, dbm) {
+            (true, _, Some(d)) => write!(val, "chosen, {d} dBm"),
+            (true, _, None) => write!(val, "chosen, not heard"),
+            (false, true, Some(d)) => write!(val, "on, {d} dBm"),
+            (false, _, Some(d)) => write!(val, "{d} dBm"),
+            (false, _, None) => write!(val, "not heard"),
+        };
+        let _ = v.push(("\u{f1eb}", t, val));
+    }
+    v
 }
 
 /// The receiver in use, as the menu names it.
@@ -223,6 +288,14 @@ fn recv_name() -> heapless::String<64> {
         let _ = s.push_str(host.strip_suffix(".ubersdr.org").and_then(|h| h.rsplit_once('.')).map_or(host.as_str(), |(call, _)| call));
     }
     s
+}
+
+/// How far the Wi-Fi list scrolls.
+fn wifi_max() -> i32 {
+    let w = wifi_rows();
+    let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
+        w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
+    (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0)
 }
 
 /// The home receiver (the setting left blank) in the receiver list.
@@ -477,9 +550,13 @@ impl Ui {
             Menu::Receivers => {
                 self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, self.recv_max());
             }
+            Menu::Wifi => {
+                self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, wifi_max());
+            }
             Menu::List => {
                 let name = recv_name();
-                let r = rows(&self.cfg(), where_now(), &name);
+                let wifi = wifi_label();
+                let r = rows(&self.cfg(), where_now(), &name, &wifi);
                 let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
                 self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, max);
             }
@@ -500,12 +577,16 @@ impl Ui {
     pub(super) fn menu_swipe(&mut self, dy: i32) {
         if self.menu == Menu::List {
             let name = recv_name();
-            let r = rows(&self.cfg(), where_now(), &name);
+            let wifi = wifi_label();
+            let r = rows(&self.cfg(), where_now(), &name, &wifi);
             let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
             self.m_scroll = (self.m_scroll - dy).clamp(0, max);
             self.m_dirty = true;
         } else if self.menu == Menu::Receivers {
             self.m_scroll = (self.m_scroll - dy).clamp(0, self.recv_max());
+            self.m_dirty = true;
+        } else if self.menu == Menu::Wifi {
+            self.m_scroll = (self.m_scroll - dy).clamp(0, wifi_max());
             self.m_dirty = true;
         }
     }
@@ -557,11 +638,53 @@ impl Ui {
                     None => return,
                 }
             }
+            Menu::Wifi => {
+                let w = wifi_rows();
+                let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
+                    w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
+                match m::row_at(&r, self.m_scroll, x, y) {
+                    Some(0) => {
+                        self.menu = Menu::List;
+                        self.m_scroll = self.m_keep;
+                    }
+                    Some(i) => {
+                        // Auto (row 1) or a network by its name.
+                        let pick = if i == 1 { "" } else { w[i].1.split('\t').next().unwrap_or("") };
+                        let mut s = shared::settings();
+                        if let Some(p) = self.m_edit.take() {
+                            p.write(&mut s);
+                        }
+                        if s.wifi_pick.as_str() != pick {
+                            log::info!("menu: Wi-Fi {}", if pick.is_empty() { "Auto" } else { pick });
+                            s.wifi_pick.clear();
+                            let _ = s.wifi_pick.push_str(pick);
+                            shared::save_soon(s, false);
+                            // Join again unless Auto keeps the network in use.
+                            if !pick.is_empty() || shared::wifi_now().is_empty() {
+                                shared::WIFI_REJOIN.signal(());
+                            }
+                        }
+                        self.menu_close();
+                        return;
+                    }
+                    None if !(m::LIST_Y0..m::LIST_Y1).contains(&y) => {
+                        self.menu_close();
+                        return;
+                    }
+                    None => return,
+                }
+            }
             Menu::List => {
                 let name = recv_name();
-                let r = rows(&self.cfg(), where_now(), &name);
+                let wifi = wifi_label();
+                let r = rows(&self.cfg(), where_now(), &name, &wifi);
                 match m::row_at(&r, self.m_scroll, x, y).map(|i| order(where_now())[i]) {
                     Some(RECV) => self.receivers_open(false),
+                    Some(WIFI) => {
+                        self.m_keep = self.m_scroll;
+                        self.menu = Menu::Wifi;
+                        self.m_scroll = 0;
+                    }
                     Some(i @ (BACK | SWITCH | SWITCH2)) => {
                         let mode = switch_row(i, where_now()).3;
                         log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
@@ -665,7 +788,8 @@ impl Ui {
                 let at = where_now();
                 let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX][at as usize];
                 let name = recv_name();
-                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at, &name), self.m_scroll)
+                let wifi = wifi_label();
+                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at, &name, &wifi), self.m_scroll)
             }
             Menu::Receivers => {
                 use core::fmt::Write as _;
@@ -682,6 +806,12 @@ impl Ui {
                     let _ = write!(title, "   {have}");
                 }
                 m::list(fb, &title, ACCENT2, &r, self.m_scroll - recv_top(first))
+            }
+            Menu::Wifi => {
+                let w = wifi_rows();
+                let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
+                    w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
+                m::list(fb, "W I - F I", ACCENT, &r, self.m_scroll)
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Mic => {

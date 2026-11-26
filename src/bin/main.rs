@@ -605,12 +605,16 @@ fn station((ssid, pass): (&str, &str)) -> StationConfig {
         })
 }
 
-/// The remembered networks in the order to try them: those heard in the
-/// last scan, strongest first, then the rest (a hidden one is never heard).
+/// The remembered networks in the order to try them: the one chosen on the
+/// dial (if any), then those heard in the last scan, strongest first, then
+/// the rest (a hidden one is never heard).
 fn join_order() -> heapless::Vec<u8, { knob_dial::settings::NETS }> {
     let st = shared::settings();
     let heard = shared::nets();
     let mut order: heapless::Vec<u8, { knob_dial::settings::NETS }> = heapless::Vec::new();
+    if let Some(i) = (0..knob_dial::settings::NETS).find(|&i| !st.wifi_pick.is_empty() && st.net(i).0 == st.wifi_pick.as_str()) {
+        let _ = order.push(i as u8);
+    }
     for (name, _) in heard.iter() {
         if let Some(i) = (0..knob_dial::settings::NETS).find(|&i| st.net(i).0 == name.as_str())
             && !order.contains(&(i as u8))
@@ -632,6 +636,7 @@ fn pick_net(controller: &mut WifiController<'static>, tries: usize) {
     let order = join_order();
     let Some(&i) = order.get(tries % order.len().max(1)) else { return };
     let net = st.net(i as usize);
+    shared::set_wifi_now(net.0);
     match shared::nets().iter().find(|n| n.0.as_str() == net.0).map(|n| n.1) {
         Some(d) => info!("wifi: joining {} ({d} dBm)", net.0),
         None => info!("wifi: joining {} (not heard)", net.0),
@@ -655,6 +660,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
         });
         // Nothing of the settings is held across an await: this task's
         // state comes off core 0's stack.
+        shared::set_wifi_now(shared::settings().net(0).0);
         if shared::settings().nets().count() > 1 {
             scan_nets(&mut controller, !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed)).await;
             pick_net(&mut controller, tries);
@@ -674,10 +680,16 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                 }
                 // The signal, every 2 s, for the transmit log line.
                 let gone = loop {
-                    use embassy_futures::select::{Either3, select3};
-                    match select3(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2)), shared::SCAN.wait()).await {
-                        Either3::First(d) => break d,
-                        Either3::Second(()) => {
+                    use embassy_futures::select::{Either4, select4};
+                    match select4(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2)), shared::SCAN.wait(), shared::WIFI_REJOIN.wait()).await {
+                        Either4::First(d) => break d,
+                        // The dial menu chose a network: join again.
+                        Either4::Fourth(()) => {
+                            info!("wifi: menu chose a network, joining again");
+                            tries = 0;
+                            break controller.disconnect_async().await;
+                        }
+                        Either4::Second(()) => {
                             if let Ok(r) = controller.rssi()
                                 && knob_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
                             {
@@ -686,7 +698,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                             }
                         }
                         // The setup page's "Scan again".
-                        Either3::Third(()) => scan_nets(&mut controller, true).await,
+                        Either4::Third(()) => scan_nets(&mut controller, true).await,
                     }
                 };
                 match gone {

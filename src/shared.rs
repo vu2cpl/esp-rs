@@ -250,6 +250,24 @@ pub fn freeze_note() -> String<128> {
 // ---- The Wi-Fi networks the dial hears, for the setup page ---------------
 
 /// A network: its name and the strongest signal heard for it, dBm.
+/// Join this network now (the dial menu's Wi-Fi list): `wifi_task` drops
+/// the link and joins again by the saved `wifi_pick`.
+pub static WIFI_REJOIN: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
+static WIFI_NOW: Mutex<CriticalSectionRawMutex, RefCell<String<32>>> = Mutex::new(RefCell::new(String::new()));
+
+/// The network the dial is on (empty = none).
+pub fn wifi_now() -> String<32> {
+    WIFI_NOW.lock(|n| n.borrow().clone())
+}
+
+pub fn set_wifi_now(name: &str) {
+    WIFI_NOW.lock(|n| {
+        let mut n = n.borrow_mut();
+        n.clear();
+        let _ = n.push_str(&name[..name.len().min(32)]);
+    });
+}
+
 pub type Net = (String<32>, i8);
 static NETS: Mutex<CriticalSectionRawMutex, RefCell<heapless::Vec<Net, 10>>> = Mutex::new(RefCell::new(heapless::Vec::new()));
 /// The setup page asks for a new scan; the task that owns the radio does it.
