@@ -563,15 +563,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     -70 to -90 earlier in the day). Manoj: "working fine". So the
     transmit path is sound when the signal is; position and the hand on
     the dial are what broke it. (Lines with ~41 sent were the 10 s line
-    zeroing the shared counter: fixed in the code, **not yet flashed**.)
+    zeroing the shared counter: fixed and flashed that evening.)
     Open: about 110 "other" UDP packets a second arrive in receive
     (expected 8 pan frames): find what they are (pan fps not kept at 8?
     meters?). **A total freeze once** after some minutes on receive
     (nothing on the log, USB still up, radio still listing the session;
     reset over USB): cause unknown, a 25 min recording after it stayed
     clean; suspect core 1's stack (20 KB) on the new drawing path.
-  - **2026-11-26, the freezes, read with a debugger (watchdog built, NOT
-    flashed):** the dial froze twice (once ~15 min after a start, once
+  - **2026-11-26, the freezes, read with a debugger:** the dial froze twice (once ~15 min after a start, once
     25-29 min after), both times soon after the Mac stopped reading its
     USB log; a 25 min run with the log being read did not freeze. Screen
     stuck, no log output, web page dead, radio still listing the session.
@@ -593,15 +592,21 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     embassy executor on core 0 never runs again. Why it starts is not
     known (the USB log with no reader? weak signal and `esp_wifi_internal_tx
     error 257`?). Not something in this repo's code path.
-    **Mitigation built:** TIMG1 watchdog, 6 s, fed every 0.5 s by
-    `lag_task` (core 0's executor): the chip restarts itself instead of
-    staying frozen; `reset reason:` is logged at start. Enabled only in
-    the normal path (not in setup mode). **If the dial hangs while it
-    holds PTT, the radio stays keyed until its session to the dial
-    ends**: the restart reconnects with the same client id, which makes
-    the radio drop the old session.
-  - **2026-11-26, Wi-Fi signal on every screen (built and rendered, NOT
-    flashed: Manoj said "dont flash"):** `flexaudio::RSSI` (read every 2 s
+    **Watchdog tried and taken out the same evening:** TIMG1's MWDT (6 s,
+    ResetSystem, fed every 0.5 s by `lag_task`) never fired, but with it
+    enabled the dial got its IP and then **no TCP connection completed**
+    (three starts, up to 130 s; connects "reset", the Flex connect hung);
+    the same build with only `wdt.enable()` left out connected at once.
+    Cause unknown. So there is **no watchdog**: a freeze still needs a
+    restart by hand (USB: `espflash board-info`; or power). To try: the
+    RTC watchdog (LPWR is with `knob_task` for deep sleep), or a software
+    reset from core 1. `reset reason:` is logged at start. **If the dial
+    hangs while it holds PTT, the radio stays keyed** until its session
+    to the dial ends: unkey from AetherSDR or the radio.
+    **On the dial now (flashed 2026-11-26 evening):** this state: Wi-Fi
+    signal on every screen, the AUDIO SENT counter fix, no watchdog.
+  - **2026-11-26, Wi-Fi signal on every screen (flashed that evening
+    with his OK):** `flexaudio::RSSI` (read every 2 s
     in `wifi_task`, 0 = no Wi-Fi, signals `CHANGED` when it moves). Flex
     and HA screens: bars and dBm on the battery line (`ha_view::bottom`'s
     new `rssi` argument, `rssi_bars`, `rssi_colour`); **the IP address
@@ -878,7 +883,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    WebSocket push instead of polling.
 8. **The freeze** (Wi-Fi task busy-waiting, see the Flex TRX entry of
    2026-11-26): find what starts it (test: run with nobody reading the
-   USB log; try a newer esp-radio / esp-rtos), flash the watchdog build.
+   USB log; try a newer esp-radio / esp-rtos), and a watchdog that works
+   (TIMG1's broke networking).
    Manoj's next asks: try the dial over a **mobile network**, and
    whether **SmartLink** is possible.
    **Flex TRX transmit audio: good on the air when the signal holds
