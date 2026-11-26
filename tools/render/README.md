@@ -15,7 +15,7 @@ cd /Volumes/HUB_NVME/claude-scratch/esp-rs && RUSTFLAGS="" CARGO_TARGET_DIR=/Vol
 It writes one PNG per screen plus `sheet.png` (all HA screens with captions)
 and `tx.png` (the TX screen with four sample transmissions), `flex.png` (Flex TRX with the panadapter behind the screen and the TALK button), `mic-tx.png` (the screen while the dial itself transmits), plus the
 UberSDR screens (`uber.png`, including Receiver mode), its backgrounds (`backgrounds.png`) and the
-menu, sheets and the four-way start-up chooser, the menu as seen from Controller, Receiver and the Flex, the receiver list (`m13`-`m16`), the VPN switch (`m17`, `m18`), and the mic test (`menu.png`), into the folder given (default `out`). The HA content is sample data in
+menu, sheets and the four-way start-up chooser, the menu as seen from Controller, Receiver and the Flex, the receiver list (`m13`-`m16`), the VPN switch (`m17`, `m18`), the Wi-Fi row and list (`m19`, `m20`), and the mic test (`menu.png`), into the folder given (default `out`). The HA content is sample data in
 `src/sample.txt`, in the format HA's template returns (`src/ha_pages.j2`).
 
 It also checks that the UberSDR screen's partial redraw (frequency rows
