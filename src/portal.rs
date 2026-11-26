@@ -43,8 +43,9 @@ pub const AP_IP_STR: &str = "192.168.71.1";
 pub struct HttpMem {
     rx: [u8; 2048],
     tx: [u8; 4096],
-    /// The request. Room for Safari's headers plus the HA token.
-    req: [u8; 3072],
+    /// The request. Room for Safari's headers plus the HA token and the
+    /// VPN keys.
+    req: [u8; 4096],
     page: String<FORM_MAX>,
 }
 
@@ -77,7 +78,7 @@ pub async fn http_task(stack: Stack<'static>, captive: bool, mem: &'static mut H
 async fn handle(
     sock: &mut TcpSocket<'_>,
     captive: bool,
-    buf: &mut [u8; 3072],
+    buf: &mut [u8; 4096],
     page: &mut String<FORM_MAX>,
 ) -> Result<(), embassy_net::tcp::Error> {
     // Read the request: headers, then Content-Length bytes of body.
@@ -278,6 +279,28 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str("<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = http://<ubersdr-host>:8080 at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=64 value=\"");
     esc(p, &st.uber_server);
     let _ = p.push_str("\" placeholder=\"http://<ubersdr-host>:8080\"></label></fieldset>");
+    // WireGuard: the Flex link away from home (`src/wg`). The keys come
+    // from the dial's peer on the shack's Radio VPN (UniFi: VPN, VPN
+    // Server, Radio, add a client; its config file has the values).
+    let _ = p.push_str("<fieldset><legend>VPN tunnel <small>(Flex away from home, WireGuard)</small></legend>");
+    for (v, name) in [(0u8, "Off"), (1, "Auto: only when the radio isn't reachable directly"), (2, "Always")] {
+        let _ = write!(
+            p,
+            "<label class=r><input type=radio name=wg_mode value={v}{}> {name}</label>",
+            if st.wg_mode == v { " checked" } else { "" }
+        );
+    }
+    let _ = p.push_str("<label>Dial's tunnel address <small>(Address in its config)</small><input name=wg_addr maxlength=24 value=\"");
+    esc(p, &st.wg_addr);
+    let _ = p.push_str("\" placeholder=\"192.168.4.20/32\"></label><label>Dial's private key <small>(PrivateKey)</small><input name=wg_key type=password autocomplete=off maxlength=48 placeholder=\"");
+    let _ = p.push_str(if st.wg_key.is_empty() { "" } else { "(unchanged)" });
+    let _ = p.push_str("\"></label><label>Server's public key <small>(PublicKey under [Peer])</small><input name=wg_peer maxlength=48 value=\"");
+    esc(p, &st.wg_peer);
+    let _ = p.push_str("\"></label><label>Preshared key <small>(PresharedKey, if there is one; type none to remove)</small><input name=wg_psk type=password autocomplete=off maxlength=48 placeholder=\"");
+    let _ = p.push_str(if st.wg_psk.is_empty() { "" } else { "(unchanged)" });
+    let _ = p.push_str("\"></label><label>Server <small>(Endpoint)</small><input name=wg_endpoint maxlength=64 value=\"");
+    esc(p, &st.wg_endpoint);
+    let _ = p.push_str("\" placeholder=\"vu2cpl.ddns.net:51821\"></label></fieldset>");
     // Home Assistant: the HA page on the dial.
     let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
     esc(p, &st.ha_host);
@@ -288,7 +311,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str(FORM_TAIL);
 }
 
-const FORM_MAX: usize = 6144;
+const FORM_MAX: usize = 8192;
 
 const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
 const FORM_TAIL: &str = "<button type=submit>Save and restart</button></form></body></html>";

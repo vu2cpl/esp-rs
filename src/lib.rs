@@ -14,3 +14,4 @@ pub mod settings;
 pub mod shared;
 pub mod st77916_init;
 pub mod ui;
+pub mod wg;

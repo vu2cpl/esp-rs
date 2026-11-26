@@ -100,8 +100,15 @@ pub struct LinkMem {
     pub line: String<4096>,
 }
 
+/// The link goes through the WireGuard tunnel (`crate::wg`) now: the
+/// audio socket follows it (`flexaudio.rs`).
+pub static VIA_TUN: AtomicBool = AtomicBool::new(false);
+
 pub async fn run(stack: Stack<'static>, st: Settings, mem: &'static mut LinkMem) -> ! {
     let LinkMem { rx, line } = mem;
+    // Auto mode: the next attempt goes through the tunnel (the radio was
+    // not reachable directly).
+    let mut try_tun = false;
     loop {
         update(|s| {
             s.link = Link::Connecting;
@@ -123,17 +130,56 @@ pub async fn run(stack: Stack<'static>, st: Settings, mem: &'static mut LinkMem)
                 }
             },
         };
-        log::info!("flex: connecting to {ip}:{API_PORT}");
+        // Directly, or through the WireGuard tunnel (setting wg_mode: off,
+        // auto = when direct fails, always).
+        let mode = crate::wg::mode();
+        let via_tun = mode == 2 || (mode == 1 && try_tun);
+        let net = if via_tun {
+            crate::wg::want(true);
+            update(|s| {
+                s.label.clear();
+                let _ = s.label.push_str("Flex: VPN starting");
+            });
+            let t0 = embassy_time::Instant::now();
+            while !crate::wg::up() && t0.elapsed() < Duration::from_secs(30) {
+                Timer::after(Duration::from_millis(200)).await;
+            }
+            match crate::wg::stack() {
+                Some(s) if crate::wg::up() => s,
+                _ => {
+                    log::warn!("flex: the VPN tunnel did not come up");
+                    // Auto: try the radio directly again next time.
+                    try_tun = false;
+                    update(|s| {
+                        s.label.clear();
+                        let _ = s.label.push_str("Flex: VPN not up");
+                    });
+                    Timer::after(Duration::from_secs(3)).await;
+                    continue;
+                }
+            }
+        } else {
+            crate::wg::want(false);
+            stack
+        };
+        VIA_TUN.store(via_tun, Ordering::Relaxed);
+        log::info!("flex: connecting to {ip}:{API_PORT}{}", if via_tun { " through the VPN" } else { "" });
         update(|s| {
             s.label.clear();
-            let _ = write!(s.label, "Flex {ip}");
+            let _ = write!(s.label, "Flex {}{ip}", if via_tun { "VPN " } else { "" });
         });
 
         let mut tx = [0u8; 512];
-        let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx);
+        let mut sock = TcpSocket::new(net, &mut rx[..], &mut tx);
         sock.set_timeout(Some(Duration::from_secs(60)));
         sock.set_keep_alive(Some(Duration::from_secs(15)));
-        match sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), API_PORT)).await {
+        // Away from home a direct attempt goes nowhere: give up on it soon.
+        let wait = if via_tun { 15 } else { 6 };
+        let conn = match embassy_time::with_timeout(Duration::from_secs(wait), sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), API_PORT))).await {
+            Ok(r) => r,
+            Err(_) => Err(embassy_net::tcp::ConnectError::TimedOut),
+        };
+        match conn {
             Ok(()) => {
                 RADIO_IP.store(u32::from_be_bytes(ip.octets()), Ordering::Relaxed);
                 let r = session(&mut sock, &st, line).await;
@@ -146,7 +192,13 @@ pub async fn run(stack: Stack<'static>, st: Settings, mem: &'static mut LinkMem)
                 ON_AIR.store(false, Ordering::Relaxed);
                 log::warn!("flex: session ended: {r:?}");
             }
-            Err(e) => log::warn!("flex: connect failed: {e:?}"),
+            Err(e) => {
+                log::warn!("flex: connect failed: {e:?}");
+                // Auto: the other way next time.
+                if mode == 1 {
+                    try_tun = !via_tun;
+                }
+            }
         }
         sock.abort();
         update(|s| s.link = Link::Connecting);
@@ -307,6 +359,16 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
     let mut idle = 0u32;
 
     loop {
+        // The tunnel this session runs through went down.
+        if VIA_TUN.load(Ordering::Relaxed) && !crate::wg::up() {
+            log::warn!("flex: VPN tunnel down");
+            return Err(End::Closed);
+        }
+        // Switched to "Always" on a direct session: reconnect through it.
+        if !VIA_TUN.load(Ordering::Relaxed) && crate::wg::mode() == 2 {
+            log::info!("flex: VPN set to always, reconnecting through it");
+            return Err(End::Closed);
+        }
         if TRX.load(Ordering::Relaxed) != trx {
             if c.keyed.is_some() {
                 send(&mut w, &mut c.seq, "xmit 0").await?;
@@ -538,6 +600,13 @@ async fn handle_line(
                     let _ = write!(cmd, "client udpport {}", udp_port());
                     c.seq_udp = c.seq;
                     send(w, &mut c.seq, &cmd).await?;
+                    // Through the tunnel: packets small enough for it (the
+                    // radio's waterfall packets are 1436 B at its default).
+                    if VIA_TUN.load(Ordering::Relaxed) {
+                        cmd.clear();
+                        let _ = write!(cmd, "client set enforce_network_mtu=1 network_mtu={}", crate::wg::RADIO_MTU);
+                        send(w, &mut c.seq, &cmd).await?;
+                    }
                 }
                 // No "client program": SmartSDR 1.4 rejects it, and nothing
                 // needs it (esp32-vukeyer).

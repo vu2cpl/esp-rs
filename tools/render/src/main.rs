@@ -606,6 +606,18 @@ fn main() {
                 r[1] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
                 m::list(f, "S E T T I N G S", ACCENT, &r, 0)
             })),
+            ("m17-flex-menu-vpn.png", "Menu on the Flex screen: the VPN switch", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") },
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    rows[2],
+                    Row { icon: "\u{f1eb}", title: "VPN tunnel", value: Some("Auto") },
+                    rows[3],
+                    rows[4],
+                ];
+                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+            })),
+            ("m18-vpn-sheet.png", "VPN tunnel sheet", Box::new(|f: &mut Canvas| m::sheet(f, "VPN tunnel", ACCENT2, &["Off", "Auto", "Always"], Some(1)))),
         ];
         let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, draw)) in shots.iter().enumerate() {

@@ -130,9 +130,14 @@ pub fn dry() -> bool {
 
 pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let FlexMem { rx, tx, pkt } = mem;
+    // The socket lives on the network the Flex link uses: Wi-Fi, or the
+    // WireGuard tunnel's stack (`crate::wg`).
+    loop {
+    let via = flex::VIA_TUN.load(Ordering::Relaxed);
+    let net = if via { crate::wg::stack().unwrap_or(stack) } else { stack };
     let mut rm = [PacketMetadata::EMPTY; 16];
     let mut tm = [PacketMetadata::EMPTY; 4];
-    let mut sock = UdpSocket::new(stack, &mut rm, &mut rx[..], &mut tm, &mut tx[..]);
+    let mut sock = UdpSocket::new(net, &mut rm, &mut rx[..], &mut tm, &mut tx[..]);
     if let Err(e) = sock.bind(flex::udp_port()) {
         log::warn!("flex audio: bind: {e:?}");
     }
@@ -154,6 +159,12 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut synth_at = Instant::now();
     let ab = 0u32;
     loop {
+        // The link moved between direct and the tunnel: a new socket on
+        // the other network stack.
+        if flex::VIA_TUN.load(Ordering::Relaxed) != via {
+            log::info!("flex audio: moving to the {}", if via { "direct link" } else { "VPN tunnel" });
+            break;
+        }
         // The mic's blocks first: the radio's packets never stop (187 a
         // second, silence too while we transmit), and served first they
         // starved the transmit side (69 packets in 10 s, 2026-11-25).
@@ -326,5 +337,6 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             }
             (pkts, other, sent10, stat_at) = (0, 0, 0, Instant::now());
         }
+    }
     }
 }

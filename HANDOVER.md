@@ -861,6 +861,34 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-26 night, WireGuard client (BUILT, NOT FLASHED, not tested
+    against the real server):** `src/wg/proto.rs` = initiator side of
+    Noise_IKpsk2 + transport (RustCrypto chacha20poly1305 / x25519-dalek /
+    blake2 / hmac SimpleHmac<Blake2s256>), 64-packet replay window;
+    **verified on the Mac against boringtun 0.7** (`tools/wgtest`: handshake
+    with and without PSK, 1-1392 B both ways, replay and damage refused).
+    `src/wg/mod.rs`: `TunDev` (embassy-net-driver, Medium::Ip, MTU 1420,
+    8-packet queues each way in PSRAM `WgMem`), a second embassy-net stack
+    at the dial's tunnel address /24 with gateway .1 (`StackResources<4>`
+    in PSRAM), the task: SNTP first (pool.ntp.org etc.: the handshake
+    timestamp must grow across reboots), handshake (6 tries x 5 s),
+    keepalive after 10 s quiet, rekey at 120 s (old session kept for
+    in-flight packets), down after 35 s silent or 180 s unrekeyed; the
+    `tunnel` future boxed on the heap. Settings `wg_mode` (0 off, 1 auto
+    default, 2 always; off while keys are missing), `wg_addr`, `wg_key`,
+    `wg_peer`, `wg_psk`, `wg_endpoint` (default vu2cpl.ddns.net:51821);
+    setup page fieldset "VPN tunnel" (keys never echoed; PSK "none"
+    clears); dial menu row "VPN tunnel" on the Flex screens (`VPN` item,
+    sheet Off/Auto/Always). `flex.rs`: Auto tries direct (6 s) then the
+    tunnel (15 s) alternately; `VIA_TUN`; label "Flex VPN <ip>"; session
+    ends when the tunnel drops or the mode becomes Always; TRX over the
+    tunnel sends `client set enforce_network_mtu=1 network_mtu=1380`
+    (AetherSDR's command). `flexaudio.rs`: the UDP socket is recreated on
+    the tunnel stack when `VIA_TUN` changes. `.stack` 15.9 KB (18.5 before;
+    the tunnel's tables in .bss had taken it to 11.4). FORM_MAX 8192, HTTP
+    request buffer 4096. **To test:** Manoj adds a peer for the dial on the
+    Radio VPN in UniFi and enters its values on the setup page; then Flex
+    TRX on the phone hotspot.
   - **2026-11-26 late, WireGuard on the dial: crypto speed measured
     (temporary build, flashed once, code not kept; copy in
     `claude-scratch/esp-rs/wgbench.rs.keep`):** RustCrypto no_std

@@ -81,6 +81,20 @@ pub struct Settings {
     pub rx_mode: u8,
     pub rx_zoom: u8,
     pub rx_vol: u8,
+    /// WireGuard tunnel to the shack's Radio VPN for the Flex link away
+    /// from home (`src/wg`): 0 off, 1 auto (only when the radio is not
+    /// reachable directly), 2 always.
+    pub wg_mode: u8,
+    /// This dial's tunnel address (`Address` in the peer's config).
+    pub wg_addr: String<24>,
+    /// This dial's private key (base64). Secret: never shown back.
+    pub wg_key: String<48>,
+    /// The server's public key (base64).
+    pub wg_peer: String<48>,
+    /// The preshared key (base64), if the peer has one. Secret.
+    pub wg_psk: String<48>,
+    /// The server, `host:port`.
+    pub wg_endpoint: String<64>,
 }
 
 impl Default for Settings {
@@ -115,6 +129,12 @@ impl Default for Settings {
             rx_mode: 1,
             rx_zoom: 9,
             rx_vol: 50,
+            wg_mode: 1,
+            wg_addr: String::new(),
+            wg_key: String::new(),
+            wg_peer: String::new(),
+            wg_psk: String::new(),
+            wg_endpoint: s("vu2cpl.ddns.net:51821"),
         }
     }
 }
@@ -167,6 +187,12 @@ impl Settings {
                 "rx_mode" => st.rx_mode = v.parse().unwrap_or(1).min(7),
                 "rx_zoom" => st.rx_zoom = v.parse().unwrap_or(9).min(10),
                 "rx_vol" => st.rx_vol = v.parse().unwrap_or(50).min(100),
+                "wg_mode" => st.wg_mode = v.parse().unwrap_or(1).min(2),
+                "wg_addr" => st.wg_addr = s(v),
+                "wg_key" => st.wg_key = s(v),
+                "wg_peer" => st.wg_peer = s(v),
+                "wg_psk" => st.wg_psk = s(v),
+                "wg_endpoint" => st.wg_endpoint = s(v),
                 _ => {}
             }
         }
@@ -178,7 +204,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -206,6 +232,12 @@ impl Settings {
             self.rx_zoom,
             self.rx_vol,
             self.uber_server,
+            self.wg_mode,
+            self.wg_addr,
+            self.wg_key,
+            self.wg_peer,
+            self.wg_psk,
+            self.wg_endpoint,
         );
         out
     }
@@ -371,6 +403,15 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "ha_port" => st.ha_port = url_decode::<8>(v).parse().unwrap_or(8123),
             // Like the Wi-Fi password: empty keeps the stored token.
             "ha_token" if !v.is_empty() => st.ha_token = url_decode(v),
+            "wg_mode" => st.wg_mode = url_decode::<4>(v).parse().unwrap_or(st.wg_mode).min(2),
+            "wg_addr" => st.wg_addr = url_decode(v),
+            "wg_peer" => st.wg_peer = url_decode(v),
+            "wg_endpoint" => st.wg_endpoint = url_decode(v),
+            // Secrets, like the Wi-Fi password: empty keeps the stored one.
+            // "none" clears the preshared key.
+            "wg_key" if !v.is_empty() => st.wg_key = url_decode(v),
+            "wg_psk" if url_decode::<8>(v).as_str() == "none" => st.wg_psk.clear(),
+            "wg_psk" if !v.is_empty() => st.wg_psk = url_decode(v),
             _ => {}
         }
     }

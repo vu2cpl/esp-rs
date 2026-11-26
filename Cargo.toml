@@ -23,7 +23,9 @@ esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3", "log-04"] }
 log                    = "0.4.27"
 libm                   = "0.2"
 
-embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "log", "medium-ethernet", "tcp", "udp"] }
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "log", "medium-ethernet", "medium-ip", "tcp", "udp"] }
+# The WireGuard tunnel's network interface (src/wg).
+embassy-net-driver = "0.2"
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
 esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
@@ -90,6 +92,11 @@ ruzstd            = { version = "0.8.3", default-features = false }
 miniz_oxide       = { version = "0.8", default-features = false }
 embedded-tls = { version = "0.19", default-features = false }
 rand_core = { version = "0.6", default-features = false }
+# WireGuard (src/wg): its three primitives and HMAC, all no_std.
+chacha20poly1305 = { version = "0.10", default-features = false }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+blake2 = { version = "0.10", default-features = false }
+hmac = { version = "0.12", default-features = false }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]

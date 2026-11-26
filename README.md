@@ -186,6 +186,24 @@ receiver cannot be reached twice in a row, the list opens by itself.
 Tested on the dial: 75 receivers in 2 s, VU24DX and OE6ADD-1 (Graz) chosen
 and heard.
 
+## Flex away from home: the VPN tunnel (since 2026-11-26, not yet tested on the dial)
+
+The dial has its own WireGuard client, so Flex TRX (and Controller) work
+over any internet connection, the phone's hotspot included. It connects to
+the shack's **Radio VPN** (`vu2cpl.ddns.net:51821`, which reaches only the
+Flex and the dashboard) as a peer of its own.
+
+- **Setup page → VPN tunnel:** Off, **Auto** (the dial tries the radio
+  directly first and uses the tunnel only when that fails, so nothing
+  changes at home) or Always; the dial's tunnel address and private key
+  and the server's public key from the peer's config file (UniFi: VPN →
+  VPN Server → Radio → add a client), the preshared key if there is one.
+  The private and preshared keys are never shown back.
+- **Dial menu (Flex screens) → VPN tunnel:** Off / Auto / Always.
+- Through the tunnel the top line reads `Flex VPN <flex-ip>`, and the
+  dial asks the radio for packets that fit the tunnel (MTU 1380).
+- The dial gets the time from an NTP server first: WireGuard needs it.
+
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
 - **Start-up:** "How shall we start?" with four modes, two for each
@@ -304,6 +322,8 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
 | `src/radio/instances.rs` | Receiver mode's list of public UberSDR receivers (directory fetch, closest first) |
 | `src/net.rs` | Plain TCP or TLS 1.3 links for UberSDR (tunnels, the directory) |
+| `src/wg/` | WireGuard client: the Flex link through the shack's Radio VPN away from home (`proto.rs` the protocol, `mod.rs` the tunnel interface and task) |
+| `tools/wgtest/` | Mac test of `src/wg/proto.rs` against boringtun |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
 | `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |

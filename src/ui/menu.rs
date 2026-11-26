@@ -60,7 +60,9 @@ const RESTART: usize = 13;
 const CLOSE: usize = 14;
 /// Receiver mode only (shown second, see [`order`]).
 const RECV: usize = 15;
-const N_ITEMS: usize = 16;
+/// The Flex modes only: the WireGuard tunnel (after the switch rows).
+const VPN: usize = 16;
+const N_ITEMS: usize = 17;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -79,6 +81,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f021}", "Restart"),
     ("\u{f00d}", "Close"),
     ("\u{f028}", "Choose receiver"),
+    ("\u{f1eb}", "VPN tunnel"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -103,6 +106,7 @@ fn choices(item: usize) -> &'static [&'static str] {
         OFF_AFTER => &["Auto", "5 min", "10 min", "20 min", "30 min", "1 h"],
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
         RESTART => &["Cancel", "Restart"],
+        VPN => &["Off", "Auto", "Always"],
         _ => &[],
     }
 }
@@ -124,6 +128,7 @@ fn current(item: usize, s: &Prefs) -> Option<usize> {
         SAVER_AFTER => nearest(&SAVER_SECS, s.saver_secs),
         OFF_AFTER => OFF_SECS.iter().position(|v| *v == s.saver_off_secs).unwrap_or_else(|| nearest(&OFF_SECS, s.saver_off_secs)),
         SLEEP => SLEEP_MINS.iter().position(|v| *v == s.sleep_mins).unwrap_or_else(|| nearest(&SLEEP_MINS, s.sleep_mins)),
+        VPN => s.wg_mode.min(2) as usize,
         _ => return None,
     })
 }
@@ -139,6 +144,7 @@ fn set(item: usize, i: usize, s: &mut Prefs) {
         SAVER_AFTER => s.saver_secs = SAVER_SECS[i],
         OFF_AFTER => s.saver_off_secs = OFF_SECS[i],
         SLEEP => s.sleep_mins = SLEEP_MINS[i],
+        VPN => s.wg_mode = i as u8,
         _ => {}
     }
 }
@@ -172,6 +178,9 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
         let _ = v.push(i);
         if i == BACK && at == 2 {
             let _ = v.push(RECV);
+        }
+        if i == SWITCH2 && (at == 0 || at == 3) {
+            let _ = v.push(VPN);
         }
     }
     v
@@ -319,6 +328,7 @@ pub(super) struct Prefs {
     saver_secs: u16,
     saver_off_secs: u16,
     sleep_mins: u16,
+    wg_mode: u8,
 }
 
 impl Prefs {
@@ -333,6 +343,7 @@ impl Prefs {
             saver_secs: s.saver_secs,
             saver_off_secs: s.saver_off_secs,
             sleep_mins: s.sleep_mins,
+            wg_mode: s.wg_mode,
         }
     }
 
@@ -346,6 +357,7 @@ impl Prefs {
         s.saver_secs = self.saver_secs;
         s.saver_off_secs = self.saver_off_secs;
         s.sleep_mins = self.sleep_mins;
+        s.wg_mode = self.wg_mode;
     }
 }
 

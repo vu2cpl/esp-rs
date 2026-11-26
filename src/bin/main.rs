@@ -254,6 +254,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The WireGuard tunnel's packet queues and UDP buffers (~46 KB), after those.
+    let wg_mem: &'static mut knob_dial::wg::WgMem = {
+        use knob_dial::wg::WgMem;
+        let at = (inst_mem as *mut radio::instances::InstMem as usize + core::mem::size_of::<radio::instances::InstMem>())
+            .next_multiple_of(core::mem::align_of::<WgMem>());
+        assert!(at + core::mem::size_of::<WgMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses. All-zero is valid for its byte
+            // buffers; `wg::run` writes the packet metadata before use.
+            let p = at as *mut WgMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -428,6 +443,36 @@ async fn main(spawner: Spawner) -> ! {
     // Receiver mode: the dial as its own UberSDR client (spectrum + state).
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
     spawner.spawn(instances_task(stack, inst_mem).unwrap());
+    // The WireGuard tunnel: a second network stack whose interface is the
+    // tunnel (`wg::TunDev`), at the dial's tunnel address. Idle unless the
+    // Flex link needs it (setting wg_mode).
+    {
+        use embassy_net::{Config, Ipv4Address, StaticConfigV4};
+        let addr = knob_dial::wg::address(&st).unwrap_or(Ipv4Address::new(192, 168, 4, 254));
+        let o = addr.octets();
+        let cfg = Config::ipv4_static(StaticConfigV4 {
+            address: Ipv4Cidr::new(addr, 24),
+            gateway: Some(Ipv4Address::new(o[0], o[1], o[2], 1)),
+            dns_servers: Default::default(),
+        });
+        // Its socket tables (3 KB) in PSRAM, after the tunnel's buffers: in
+        // .bss they came off core 0's stack (2026-11-26).
+        let res: &'static mut StackResources<4> = {
+            let at = (wg_mem as *mut knob_dial::wg::WgMem as usize + core::mem::size_of::<knob_dial::wg::WgMem>())
+                .next_multiple_of(core::mem::align_of::<StackResources<4>>());
+            assert!(at + core::mem::size_of::<StackResources<4>>() <= ptr as usize + len);
+            // SAFETY: PSRAM nobody else uses, written with a valid value.
+            unsafe {
+                let p = at as *mut StackResources<4>;
+                p.write(StackResources::new());
+                &mut *p
+            }
+        };
+        let (tun, tun_runner) = embassy_net::new(knob_dial::wg::TunDev, cfg, res, seed ^ 0x5a5a_5a5a);
+        knob_dial::wg::set_stack(tun);
+        spawner.spawn(tun_net_task(tun_runner).unwrap());
+        spawner.spawn(wg_task(stack, wg_mem).unwrap());
+    }
     // The speaker's player runs on its own executor at interrupt priority,
     // so it refills the DMA buffer even while the main executor is busy:
     // decrypting one 16 KB TLS record (UberSDR through its tunnel sends the
@@ -624,6 +669,17 @@ async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
 async fn receiver_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::receiver::RecvMem) {
     knob_dial::radio::receiver::run(stack, mem).await
 }
+
+#[embassy_executor::task]
+async fn tun_net_task(mut runner: Runner<'static, knob_dial::wg::TunDev>) {
+    runner.run().await
+}
+
+#[embassy_executor::task]
+async fn wg_task(stack: Stack<'static>, mem: &'static mut knob_dial::wg::WgMem) {
+    knob_dial::wg::run(stack, mem).await
+}
+
 
 #[embassy_executor::task]
 async fn instances_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::instances::InstMem) {
