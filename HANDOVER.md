@@ -570,6 +570,36 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     (nothing on the log, USB still up, radio still listing the session;
     reset over USB): cause unknown, a 25 min recording after it stayed
     clean; suspect core 1's stack (20 KB) on the new drawing path.
+  - **2026-11-26, the freezes, read with a debugger (watchdog built, NOT
+    flashed):** the dial froze twice (once ~15 min after a start, once
+    25-29 min after), both times soon after the Mac stopped reading its
+    USB log; a 25 min run with the log being read did not freeze. Screen
+    stuck, no log output, web page dead, radio still listing the session.
+    `openocd` from PlatformIO attaches over the same USB cable without
+    resetting the chip:
+    `~/.platformio/packages/tool-openocd-esp32/bin/openocd -s .../share/openocd/scripts -c "adapter serial 44:BD:8D:6E:40:1C" -f board/esp32s3-builtin.cfg -c init -c halt`,
+    then `xtensa-esp32s3-elf-gdb` (PlatformIO's) `target extended-remote
+    :3333`, with an ELF built from **the commit that is on the dial**
+    (`git checkout <commit>`, `CARGO_TARGET_DIR=.../target-dbg`).
+    Found, in 30 samples: **core 1 always in `esp_rtos::task::idle_hook`;
+    core 0 always in the Wi-Fi driver's `ppTask` -> `queue_recv` ->
+    `CompatSemaphore::take_with_deadline` (esp-radio-rtos-driver 0.4.2,
+    semaphore.rs:727), taking and releasing the semaphore's lock in a
+    tight loop** (the lock itself was free: owner 0x100). That loop is
+    `try_take` fails -> `wait_with_deadline` -> again; it only ends when
+    the task really sleeps. esp-rtos 0.4.0 `timer/mod.rs`
+    `schedule_wakeup` has a FIXME for exactly this (repeated calls don't
+    sleep). So the Wi-Fi task busy-waits at its high priority and the
+    embassy executor on core 0 never runs again. Why it starts is not
+    known (the USB log with no reader? weak signal and `esp_wifi_internal_tx
+    error 257`?). Not something in this repo's code path.
+    **Mitigation built:** TIMG1 watchdog, 6 s, fed every 0.5 s by
+    `lag_task` (core 0's executor): the chip restarts itself instead of
+    staying frozen; `reset reason:` is logged at start. Enabled only in
+    the normal path (not in setup mode). **If the dial hangs while it
+    holds PTT, the radio stays keyed until its session to the dial
+    ends**: the restart reconnects with the same client id, which makes
+    the radio drop the old session.
   - **2026-11-26, Wi-Fi signal on every screen (built and rendered, NOT
     flashed: Manoj said "dont flash"):** `flexaudio::RSSI` (read every 2 s
     in `wifi_task`, 0 = no Wi-Fi, signals `CHANGED` when it moves). Flex
@@ -846,7 +876,13 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
-8. **Flex TRX transmit audio: still choppy on the air (2026-11-26).**
+8. **The freeze** (Wi-Fi task busy-waiting, see the Flex TRX entry of
+   2026-11-26): find what starts it (test: run with nobody reading the
+   USB log; try a newer esp-radio / esp-rtos), flash the watchdog build.
+   Manoj's next asks: try the dial over a **mobile network**, and
+   whether **SmartLink** is possible.
+   **Flex TRX transmit audio: good on the air when the signal holds
+   (2026-11-26, he made contacts), choppy below about -80 dBm.**
    Leading cause: the hand on the dial shadows the antenna (RSSI to -87
    dBm during PTT). TALK (tap on / off) is flashed to test that; if
    AUDIO SENT is still low with the hand off, next: Bluetooth off during

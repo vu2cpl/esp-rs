@@ -70,6 +70,8 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     info!("knob-dial {} starting", env!("CARGO_PKG_VERSION"));
+    // (A watchdog restart shows here as a TG1 watchdog reset.)
+    info!("reset reason: {:?}", esp_hal::system::reset_reason());
 
     // ---- settings
     // The UI runs on the second core, and esp-storage refuses to write flash
@@ -394,7 +396,16 @@ async fn main(spawner: Spawner) -> ! {
     // The PDM microphone on I2S0 (only the mic test uses it so far).
     spawner.spawn(mic_task(peripherals.I2S0, peripherals.DMA_CH2, peripherals.GPIO5, peripherals.GPIO4, mic_mem).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
-    spawner.spawn(lag_task().unwrap());
+    // Watchdog (TIMG1): the dial froze twice on 2026-11-26 with core 0
+    // stuck inside the Wi-Fi driver's own task (ppTask, spinning in its
+    // queue's semaphore wait: read with a debugger) and every other task
+    // starved. Nothing here can break that loop, so if this core's tasks
+    // stop running for 6 s the chip restarts. `lag_task` feeds it.
+    let mut wdt = TimerGroup::new(peripherals.TIMG1).wdt;
+    wdt.set_timeout(esp_hal::timer::timg::MwdtStage::Stage0, esp_hal::time::Duration::from_secs(6));
+    wdt.set_stage_action(esp_hal::timer::timg::MwdtStage::Stage0, esp_hal::timer::timg::MwdtStageAction::ResetSystem);
+    wdt.enable();
+    spawner.spawn(lag_task(wdt).unwrap());
     spawner.spawn(save_task().unwrap());
     spawner.spawn(i2c_task(i2c, tp_int, st.haptic).unwrap());
     spawner.spawn(led_task(leds).unwrap());
@@ -578,13 +589,18 @@ async fn save_task() {
 
 /// Over ~10 ms the knob and the Bluetooth link feel sluggish.
 #[embassy_executor::task]
-async fn lag_task() {
+async fn lag_task(mut wdt: esp_hal::timer::timg::Wdt<esp_hal::peripherals::TIMG1<'static>>) {
     let mut worst = 0u64;
+    let mut fed = embassy_time::Instant::now();
     let mut since = embassy_time::Instant::now();
     loop {
         let t = embassy_time::Instant::now();
         Timer::after(Duration::from_millis(5)).await;
         worst = worst.max(t.elapsed().as_micros().saturating_sub(5000));
+        if fed.elapsed() >= Duration::from_millis(500) {
+            wdt.feed();
+            fed = embassy_time::Instant::now();
+        }
         if since.elapsed() >= Duration::from_secs(10) {
             info!("core 0: worst task delay {} us in 10 s", worst);
             worst = 0;
