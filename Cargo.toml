@@ -106,3 +106,10 @@ codegen-units = 1     # LLVM can perform better optimizations using a single thr
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
+
+# esp-rtos 0.4.0 with one change (patches/esp-rtos/src/esp_radio/mod.rs,
+# "KNOB DIAL PATCH"): the radio driver's tasks are all pinned to core 0.
+# See HANDOVER, the freezes of 2026-11-26. Drop this when upstream pins them
+# or the freeze is explained otherwise.
+[patch.crates-io]
+esp-rtos = { path = "patches/esp-rtos" }

@@ -656,6 +656,31 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     scheduler's timer; counted in `REARMS`, logged with the 10 s line);
     stale 8 s -> `esp_hal::system::software_reset()`. Started only in
     the normal path. Interrupts work during the freeze, so this can run.
+  - **2026-11-26 night, the guard at work and a test fix (flashed, under
+    watch):** with the guard flashed the dial restarted itself (reset
+    reason `CoreSw`) after 3.5 and 9.5 min of running: it is a working
+    net (about 40 s outage each time), and "frozen again" was the dial
+    mid-restart. `http://<dial>/status` (portal.rs) gives uptime, last
+    start reason, guard count, signal and the last freeze record without
+    touching USB (opening the USB port restarts the dial, pyserial with
+    DTR/RTS low too). **The guard's record of a freeze** (RTC memory,
+    `DIAG` in main.rs): "clock moved 1 then 1; systimer conf 46000000;
+    clk_en0 f960eadf; timg0 cfg c0002600 alarm 045ca25c": the clock runs
+    and the scheduler's timer is armed ~2 s ahead, i.e. **time is fine;
+    core 0's main thread is simply never scheduled** while the Wi-Fi
+    task (higher priority) spins. `rearm_alarm` did not help (as
+    expected then). So the first reading stands: `ppTask` busy-waits in
+    `CompatSemaphore::take_with_deadline`.
+    **Test fix:** `patches/esp-rtos` = esp-rtos 0.4.0 with one change in
+    `src/esp_radio/mod.rs` ("KNOB DIAL PATCH"): `task_create` pins every
+    radio task to core 0 (upstream leaves tasks created without a core,
+    e.g. Bluetooth and timer tasks, free to run on either core;
+    ESP-IDF pins them). `[patch.crates-io]` in Cargo.toml. Reasoning:
+    the dial started its second core on 2026-11-24/25 for the screen;
+    the radio blob is not written for its tasks moving between cores.
+    **Unproven until the watch shows no guard restarts** (`freezes N` on
+    /status stays, uptime keeps climbing). `tools`: the watch is
+    `curl /status` once a minute.
   - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
     `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
     drop back to receive and took it for a watchdog: it was the 60 s
