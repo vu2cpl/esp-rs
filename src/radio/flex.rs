@@ -110,6 +110,16 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
     // not reachable directly).
     let mut try_tun = false;
     loop {
+        // Idle in the UberSDR modes: nothing uses the radio there, and with
+        // the VPN on "Always" the tunnel's heap and the link's TLS-sized
+        // buffers left the UberSDR receiver too little heap for its TLS
+        // connections (out of memory, frozen dial, 2026-11-27).
+        if crate::radio::uber_active() {
+            crate::wg::want(false);
+            while crate::radio::uber_active() {
+                Timer::after(Duration::from_millis(500)).await;
+            }
+        }
         update(|s| {
             s.link = Link::Connecting;
             s.label.clear();
@@ -368,6 +378,10 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         if !VIA_TUN.load(Ordering::Relaxed) && crate::wg::mode() == 2 {
             log::info!("flex: VPN set to always, reconnecting through it");
             return Err(End::Closed);
+        }
+        // Switched to an UberSDR mode: leave the radio alone.
+        if crate::radio::uber_active() {
+            return Err(End::Mode);
         }
         if TRX.load(Ordering::Relaxed) != trx {
             if c.keyed.is_some() {

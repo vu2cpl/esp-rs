@@ -861,6 +861,19 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, frozen dial = out of heap in UberSDR Receiver (fixed,
+    flashed, verified):** "memory allocation of 712 bytes failed" in
+    `net::Conn::open` (TLS `Box::pin(tls.open)`) from `receiver::describe`,
+    right after `wg: tunnel up`; the panic handler halts, so the dial
+    looked frozen. The Flex link ran in every mode, and with the VPN on
+    Always the tunnel (its boxed `tunnel()` future) came up in Receiver
+    mode too; heap free there was ~25-37 KB. Now `flex::run` idles while
+    `radio::uber_active()` (and `want(false)`), a session ends with
+    `End::Mode` when an UberSDR mode starts, and `wg::wanted()` / the
+    tunnel loop stop in the UberSDR modes. Verified: Receiver on the hotspot
+    with no tunnel (TLS up, heap free 26-37 KB), then Flex TRX brought the
+    tunnel up. Open idea (not done): restart on panic instead of halting
+    (esp-backtrace `custom-halt` -> `software_reset`).
   - **2026-11-27, "No Wi-Fi" stuck after the hotspot went (fixed, flashed,
     booted clean; the switch not yet retried):** Manoj switched the hotspot
     off; the dial joined <home-wifi> by itself and the Flex session lived

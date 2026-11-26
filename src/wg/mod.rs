@@ -324,6 +324,10 @@ impl Config {
 }
 
 fn wanted() -> bool {
+    // Only the Flex link uses the tunnel: never in the UberSDR modes.
+    if crate::radio::uber_active() {
+        return false;
+    }
     match mode() {
         2 => true,
         1 => WANT.load(Ordering::Relaxed),
@@ -609,7 +613,7 @@ async fn tunnel(wifi: Stack<'static>, m: &mut WgMem) -> End {
         if now - last_heard >= SILENT {
             return End::Silent;
         }
-        if mode() == 0 || (mode() == 1 && !WANT.load(Ordering::Relaxed) && now - last_used >= LINGER) {
+        if mode() == 0 || crate::radio::uber_active() || (mode() == 1 && !WANT.load(Ordering::Relaxed) && now - last_used >= LINGER) {
             return End::Stopped;
         }
         if now - stat_at >= Duration::from_secs(10) {
