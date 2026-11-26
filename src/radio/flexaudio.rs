@@ -45,6 +45,14 @@ const MIC_TOO: bool = true;
 /// DEBUG test D: wake the screen 10 times a second, as the mic did.
 const WAKE_UI: bool = false;
 static DRY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The AP's signal at the dial, dBm (main's Wi-Fi task writes it; 0 = not
+/// known). In the transmit log line.
+/// DEBUG: the dry test wants the receive stream off, as push-to-talk does
+/// (flex.rs removes / re-creates it).
+pub static RX_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// When it was last wanted back on (ms since boot), to time its return.
+pub static RX_BACK_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 const PCC_AUDIO: u16 = 0x03E3;
 const PCC_DAX_TX: u32 = 0x0123;
 /// The radio's VITA-49 port.
@@ -77,9 +85,11 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut out = [0u8; 28 + TX_SAMPLES * 2];
     let (mut fill, mut count, mut sent) = (0usize, 0u32, 0u32);
     let (mut blocks, mut fails, mut slow, mut tx_at) = (0u32, 0u32, 0u32, Instant::now());
+    // Sends that had to wait (over 5 ms): how many, and their total time.
+    let (mut waits, mut wait_us) = (0u32, 0u32);
     let burst_at = Instant::now();
     let mut synth_at = Instant::now();
-    let mut ab = 0u32;
+    let ab = 0u32;
     loop {
         // The mic's blocks first: the radio's packets never stop (187 a
         // second, silence too while we transmit), and served first they
@@ -95,8 +105,13 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
         // DEBUG: fake blocks at the mic's pace (10 ms).
         let source = async {
             if UPLINK_TEST && SYNTH && DRY.load(Ordering::Relaxed) {
-                synth_at = synth_at.max(Instant::now() - Duration::from_millis(40)) + Duration::from_millis(10);
-                embassy_time::Timer::at(synth_at).await;
+                // The deadline moves only when it is reached: this future is
+                // dropped whenever a packet from the radio wins the select
+                // (187 a second), and moving it before the wait pushed it
+                // out of reach (no blocks at all once the radio streamed).
+                let due = synth_at.max(Instant::now() - Duration::from_millis(40)) + Duration::from_millis(10);
+                embassy_time::Timer::at(due).await;
+                synth_at = due;
                 if WAKE_UI && (synth_at.as_millis() / 10) % 10 == 0 {
                     super::CHANGED.signal(());
                 }
@@ -153,20 +168,31 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                                     }
                                 }
                             }
-                            slow = slow.max(t0.elapsed().as_micros() as u32);
+                            let us = t0.elapsed().as_micros() as u32;
+                            slow = slow.max(us);
+                            if us > 5000 {
+                                waits += 1;
+                                wait_us += us;
+                            }
                         }
                     }
                 }
                 blocks += 1;
                 if tx_at.elapsed() >= Duration::from_secs(2) {
                     let mic = crate::mic::TX.load(Ordering::Relaxed);
-                    log::info!("flex audio: tx {blocks} blocks, {sent} sent, slowest send {slow} us in 2 s; mic {mic}, in {} pkts", pkts + other);
+                    log::info!(
+                        "flex audio: tx {blocks} blocks, {sent} sent, slowest send {slow} us, {waits} waits {} ms in 2 s; mic {mic}, in {} pkts, rssi {}",
+                        wait_us / 1000,
+                        pkts + other,
+                        RSSI.load(Ordering::Relaxed)
+                    );
                     (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
+                    (waits, wait_us) = (0, 0);
                     (pkts, other) = (0, 0);
                     if dry {
-                        // A/B: the mic on for 10 s, off for 10 s.
-                        ab += 1;
-                        crate::mic::TX.store((ab / 5) % 2 == 1, Ordering::Relaxed);
+                        // As in a real transmission: no receive stream.
+                        let _ = ab;
+                        RX_OFF.store(true, Ordering::Relaxed);
                     }
                 }
                 continue;
@@ -187,6 +213,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             let pcc = u16::from_be_bytes([p[14], p[15]]);
             if want && pcc == PCC_AUDIO && sid == id {
                 if !playing {
+                    let back = RX_BACK_AT.swap(0, Ordering::Relaxed);
+                    if back != 0 {
+                        log::info!("flex audio: back {} ms after asking", (Instant::now().as_millis() as u32).wrapping_sub(back));
+                    }
                     log::info!("flex audio: playing");
                     audio::ext_start(RATE, VOLUME);
                     playing = true;

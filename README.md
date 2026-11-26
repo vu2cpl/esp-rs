@@ -131,8 +131,12 @@ CW (the keyer's) and digital modes (the Mac's) never key from the mic.
 While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller
 mode instead: the dial's DAX TX stream may hold the transmit route.
 
-**Not finished:** receive works; transmit audio is choppy (as of
-2026-11-25 only part of the mic's packets leave the dial's Wi-Fi in time).
+**Not finished:** receive works; transmit audio was choppy on 2026-11-25
+(only part of the mic's packets left the dial's Wi-Fi in time). Since
+2026-11-26 the dial removes the receive stream while you hold PTT and
+makes it again on release (receive audio returns about a second later),
+which doubled the packets that get out in a test without RF; not yet
+tried on the air, and the link still has bad stretches.
 See HANDOVER for what has been measured. No panadapter or waterfall on
 this screen yet.
 

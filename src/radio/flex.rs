@@ -209,6 +209,8 @@ struct Conn {
     keyed: Option<Instant>,
     /// `stream create type=dax_tx` sent, reply not yet in.
     tx_asked: bool,
+    /// `stream create type=remote_audio_rx` sent, reply not yet in.
+    rx_asked: bool,
     /// Our waterfall display has been removed (see `handle_line`).
     wf_removed: bool,
     /// Handles of the GUI clients connected now.
@@ -244,6 +246,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         dax_changed: false,
         keyed: None,
         tx_asked: false,
+        rx_asked: false,
         wf_removed: false,
         clients: [0; 6],
         swept: false,
@@ -273,6 +276,28 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             }
             return Err(End::Mode);
         }
+        // No receive audio while we transmit. It is 1.6 Mbit/s of silence
+        // then, and while it arrives the dial's Wi-Fi gets only half the
+        // mic's packets out (dry test 2026-11-26: 200 of 376 per 2 s with
+        // it, 340 without; the same on b/g and b/g/n). The stream is removed
+        // before `xmit 1` and made again after `xmit 0`: its audio is back
+        // about 0.9 s after asking.
+        let ptt = trx && c.subscribed && PTT.load(Ordering::Relaxed);
+        let rx_off = ptt || c.keyed.is_some() || super::flexaudio::RX_OFF.load(Ordering::Relaxed);
+        let rx_id = RX_STREAM.load(Ordering::Relaxed);
+        if trx && c.subscribed {
+            if rx_off && rx_id != 0 {
+                let mut cmd: String<32> = String::new();
+                let _ = write!(cmd, "stream remove 0x{rx_id:08X}");
+                RX_STREAM.store(0, Ordering::Relaxed);
+                c.rx_asked = false;
+                send(&mut w, &mut c.seq, &cmd).await?;
+            } else if !rx_off && rx_id == 0 && !c.rx_asked {
+                c.rx_asked = true;
+                c.seq_audio = c.seq;
+                send(&mut w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
+            }
+        }
         // Push-to-talk: key while the UI holds it, never past PTT_MAX.
         let want = trx && c.subscribed && PTT.load(Ordering::Relaxed);
         match c.keyed {
@@ -294,10 +319,6 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                         send(&mut w, &mut c.seq, "transmit set dax=1").await?;
                         c.dax_changed = true;
                     }
-                    // The receive audio stays on while we talk (the radio
-                    // sends silence): with nothing arriving the dial's Wi-Fi
-                    // sends only a third of the mic's packets, even with
-                    // power saving off (measured 2026-11-25).
                     send(&mut w, &mut c.seq, "xmit 1").await?;
                     c.keyed = Some(Instant::now());
                     KEYED.store(true, Ordering::Relaxed);
@@ -429,6 +450,7 @@ async fn handle_line(
                 if c.trx {
                     send(w, &mut c.seq, "sub pan all").await?;
                     send(w, &mut c.seq, "sub tx all").await?;
+                    c.rx_asked = true;
                     c.seq_audio = c.seq;
                     send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
                     // The transmit stream, ready for push-to-talk.
@@ -516,7 +538,7 @@ async fn handle_line(
                 let id = u32::from_str_radix(it.next().unwrap_or("").trim(), 16).unwrap_or(0);
                 log::info!("flex: TX stream {id:08X}");
                 TX_STREAM.store(id, Ordering::Relaxed);
-            } else if c.trx && seq_n == c.seq_audio {
+            } else if c.trx && c.rx_asked && seq_n == c.seq_audio {
                 let id = u32::from_str_radix(it.next().unwrap_or("").trim(), 16).unwrap_or(0);
                 log::info!("flex: audio stream {id:08X}");
                 RX_STREAM.store(id, Ordering::Relaxed);

@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-25 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-26 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -435,6 +435,44 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   - **Open: TX audio is choppy / low average power.** Only part of the
     mic's packets (188/s needed) leave the dial in time; sends stall in
     ~100 ms steps. Receive audio in TRX is also less smooth than UberSDR's.
+  - **2026-11-26: the receive stream goes off while PTT is held (flashed,
+    not yet tried on the air).** Dry test, alternating 20 s with and without
+    the radio's `remote_audio_rx` stream: with it only ~200 of 376 mic
+    packets per 2 s get out, without it ~340 (twice, on b/g and on b/g/n).
+    It is 1.6 Mbit/s (silence while transmitting), and the dial's link is
+    weak. `flex.rs` now sends `stream remove 0x<id>` before `xmit 1` and
+    creates the stream again after `xmit 0` (`Conn::rx_asked`); audio is
+    back ~0.9 s after asking. The old comment "with nothing arriving the
+    Wi-Fi sends a third" was wrong.
+    - **The dial's antenna is weak:** it reads its AP (<home-wifi>,
+      <ap-1>, ch 7; the only one of his SSID it hears) at -70 to
+      -80 dBm, and a neighbour's AP at -86 where the Mac beside it reads
+      -64. The Mac's own link is -66 dBm on 5 GHz. Manoj is metres from
+      the AP: do not blame his Wi-Fi or room.
+    - **Still open:** even with the stream off the uplink has bad
+      stretches. Four 85 s dry runs with no receive stream: 27 % (b/g/n;
+      the whole link was bad: Flex, HA, LP-700 connects failed too), 86 %
+      (b/g), 94 % (b/g/n), 96 % (b/g) of the packets sent. b/g against
+      b/g/n shows no clear difference; RSSI does not predict the bad runs.
+      Not yet tried: Bluetooth off with the stream off (yesterday's test
+      had the stream on), A-MPDU off, a higher AP-side view (which rate,
+      retries), an Opus transmit stream (`remote_audio_tx`, ~10x fewer
+      bytes, needs an encoder).
+    - **Yesterday's dry test had a bug:** its 10 ms timer was moved before
+      the wait, and every packet from the radio (187/s) dropped the future,
+      so no blocks came at all once the radio streamed. Fixed; yesterday's
+      dry-test numbers taken with the radio streaming are not to be trusted.
+    - The log line now has `N waits M ms` (sends over 5 ms) and `rssi`;
+      the Wi-Fi task logs what the dial hears once after connecting
+      (`wifi: hears ...`) and reads the RSSI every 2 s.
+    - **Each reset of the dial in TRX orphans its slice.** After eight test
+      flashes all 4 slots were orphans and the dial got no slice and no
+      audio; its own sweep did not clear them (it has no slice then; look
+      at `c.swept` timing). `python3 tools/flex/cleanup.py` cleared them.
+    - While the dial sends its transmit packets the loop in `flexaudio.rs`
+      waits in `send_to`, so receive packets are dropped at the dial
+      (10 % got through in the dry test). Not a problem now the stream is
+      off during PTT.
   - How it is built: `flex.rs` in TRX sends `client gui <fixed id>`,
     `client station KnobDial`, `client udpport 4993`, subscribes, creates
     `remote_audio_rx compression=none` and `dax_tx`. `flexaudio.rs`: UDP
@@ -681,9 +719,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
-8. **Flex TRX transmit audio is choppy** (2026-11-25): the dial's Wi-Fi
-   uplink stalls in ~100 ms steps; see the Flex TRX entry for what is
-   ruled out and the next ideas. Then: panadapter / waterfall on the TRX
+8. **Flex TRX transmit audio** (choppy 2026-11-25): since 2026-11-26 the
+   receive stream is off while PTT is held, which doubled the packets that
+   get out in the dry test; **Manoj has not yet tried it on the air.** The
+   link still has bad stretches (see the Flex TRX entry: weak antenna,
+   what is not yet tried). Also: the dial's orphan-slice sweep fails when
+   the dial has no slice itself. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
 9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

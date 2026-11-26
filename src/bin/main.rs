@@ -451,6 +451,8 @@ async fn led_task(mut leds: Leds) {
     }
 }
 
+static SCANNED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 #[embassy_executor::task]
 async fn net_task(mut runner: Runner<'static, Interface>) {
     runner.run().await
@@ -472,7 +474,30 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                 // only ~20 packets a second (Flex TRX's mic audio needs 188).
                 let ps = controller.set_power_saving(esp_radio::wifi::PowerSaveMode::None);
                 info!("wifi: power saving off: {ps:?}");
-                match controller.wait_for_disconnect_async().await {
+                // What the dial hears, once, for the log: its antenna is weak (about
+                // 20 dB below the Mac beside it, 2026-11-26).
+                if !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                    match controller.scan_async(&esp_radio::wifi::scan::ScanConfig::default().with_max(24)).await {
+                        Ok(aps) => {
+                            for a in aps {
+                                info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
+                            }
+                        }
+                        Err(e) => warn!("wifi: scan: {e:?}"),
+                    }
+                }
+                // The signal, every 2 s, for the transmit log line.
+                let gone = loop {
+                    match embassy_futures::select::select(controller.wait_for_disconnect_async(), Timer::after(Duration::from_secs(2))).await {
+                        embassy_futures::select::Either::First(d) => break d,
+                        embassy_futures::select::Either::Second(()) => {
+                            if let Ok(r) = controller.rssi() {
+                                knob_dial::radio::flexaudio::RSSI.store(r, core::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    }
+                };
+                match gone {
                     Ok(d) => warn!("wifi: disconnected from {:02x?}: {:?}, rssi {}", d.bssid, d.reason, d.rssi),
                     Err(e) => warn!("wifi: disconnected: {e:?}"),
                 }
