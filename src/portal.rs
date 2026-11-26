@@ -274,6 +274,10 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
         if st.haptic { " checked" } else { "" },
         if st.led_ring { " checked" } else { "" }
     );
+    // UberSDR: the server Receiver mode and its audio use.
+    let _ = p.push_str("<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = http://<ubersdr-host>:8080 at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=64 value=\"");
+    esc(p, &st.uber_server);
+    let _ = p.push_str("\" placeholder=\"http://<ubersdr-host>:8080\"></label></fieldset>");
     // Home Assistant: the HA page on the dial.
     let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
     esc(p, &st.ha_host);

@@ -42,6 +42,9 @@ pub struct Settings {
     pub led_ring: bool,
     /// Home Assistant (the HA page). Empty host = page off.
     pub ha_host: String<40>,
+    /// The UberSDR server for Receiver mode and its audio (see `net.rs`);
+    /// blank = the home server.
+    pub uber_server: String<64>,
     pub ha_port: u16,
     /// Long-lived access token (HA profile -> Security). Never shown back on
     /// the settings page.
@@ -91,6 +94,7 @@ impl Default for Settings {
             haptic: true,
             led_ring: true,
             ha_host: String::new(),
+            uber_server: String::new(),
             ha_port: 8123,
             ha_token: String::new(),
             force_setup: false,
@@ -144,6 +148,7 @@ impl Settings {
                 "haptic" => st.haptic = v != "0",
                 "led_ring" => st.led_ring = v != "0",
                 "ha_host" => st.ha_host = s(v),
+                "uber_server" => st.uber_server = s(v),
                 "ha_port" => st.ha_port = v.parse().unwrap_or(8123),
                 "ha_token" => st.ha_token = s(v),
                 "force_setup" => st.force_setup = v == "1",
@@ -171,7 +176,7 @@ impl Settings {
         let mut out: String<MAX> = String::new();
         let _ = write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -198,6 +203,7 @@ impl Settings {
             self.rx_mode,
             self.rx_zoom,
             self.rx_vol,
+            self.uber_server,
         );
         out
     }
@@ -273,6 +279,7 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "tci_host" => st.tci_host = url_decode(v),
             "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
             "ha_host" => st.ha_host = url_decode(v),
+            "uber_server" => st.uber_server = url_decode(v),
             "ha_port" => st.ha_port = url_decode::<8>(v).parse().unwrap_or(8123),
             // Like the Wi-Fi password: empty keeps the stored token.
             "ha_token" if !v.is_empty() => st.ha_token = url_decode(v),

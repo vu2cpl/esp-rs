@@ -163,22 +163,22 @@ async fn main(spawner: Spawner) -> ! {
             &mut *p
         }
     };
-    // HA's reply buffer (6 KB), after the audio: in DRAM it came off core
+    // HA's reply buffer and request body (11 KB), after the audio: in DRAM it came off core
     // 0's stack, which core 1's bigger stack needed (2026-11-25).
     let ha_buf: &'static mut [u8] = {
         let at = (audio_mem as *mut knob_dial::audio::AudioMem as usize + core::mem::size_of::<knob_dial::audio::AudioMem>()).next_multiple_of(4);
-        assert!(at + ha::REPLY_BYTES <= ptr as usize + len);
+        assert!(at + ha::MEM_BYTES <= ptr as usize + len);
         // SAFETY: PSRAM nobody else uses.
         unsafe {
-            core::ptr::write_bytes(at as *mut u8, 0, ha::REPLY_BYTES);
-            core::slice::from_raw_parts_mut(at as *mut u8, ha::REPLY_BYTES)
+            core::ptr::write_bytes(at as *mut u8, 0, ha::MEM_BYTES);
+            core::slice::from_raw_parts_mut(at as *mut u8, ha::MEM_BYTES)
         }
     };
 
     // Receiver mode's spectrum socket and its inflate state (~31 KB), after HA's.
     let recv_mem: &'static mut knob_dial::radio::receiver::RecvMem = {
         use knob_dial::radio::receiver::RecvMem;
-        let at = (ha_buf.as_ptr() as usize + ha::REPLY_BYTES).next_multiple_of(core::mem::align_of::<RecvMem>());
+        let at = (ha_buf.as_ptr() as usize + ha::MEM_BYTES).next_multiple_of(core::mem::align_of::<RecvMem>());
         assert!(at + core::mem::size_of::<RecvMem>() <= ptr as usize + len);
         unsafe {
             // SAFETY: PSRAM nobody else uses. All-zero is a valid RecvMem:
@@ -337,7 +337,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut controller = WifiController::new(peripherals.WIFI, wifi_cfg).expect("wifi init");
     let rng = esp_hal::rng::Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
-    let resources = mk_static!(StackResources<17>, StackResources::new());
+    let resources = mk_static!(StackResources<18>, StackResources::new());
 
     if setup {
         info!("setup mode: AP {}", portal::AP_SSID);

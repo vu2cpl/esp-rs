@@ -25,9 +25,10 @@ use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 use embassy_futures::select::{Either, select};
-use embassy_net::{IpAddress, IpEndpoint, Ipv4Address, Stack, tcp::TcpSocket};
+use embassy_net::Stack;
+
+use crate::net::{Conn, NetErr, Server, TLS_RD, TLS_WR};
 use embassy_time::{Duration, Instant, Timer};
-use embedded_io_async::{Read, Write};
 use esp_hal::{
     dma_tx_stream_buffer,
     gpio::{Level, Output, OutputConfig},
@@ -39,8 +40,6 @@ use heapless::String;
 
 use crate::radio::uber;
 
-/// The UberSDR server (the shack's, on the LAN).
-pub const SERVER: ([u8; 4], u16) = ([0, 0, 0, 0], 8080);
 
 /// Sent with /connection and the WebSocket: the server refuses a session
 /// whose /connection carried no User-Agent ("Invalid session", websocket.go).
@@ -62,6 +61,9 @@ pub struct AudioMem {
     pub tx: [u8; 512],
     pub frame: [u8; 2048],
     pub pcm: [u8; 4096],
+    /// TLS record buffers, for a server reached over HTTPS (`net.rs`).
+    pub tls_rd: [u8; TLS_RD],
+    pub tls_wr: [u8; TLS_WR],
 }
 
 // ---------------------------------------------------------------- ring
@@ -369,27 +371,18 @@ enum End {
     Closed,
     Refused,
     Silent,
-    #[allow(dead_code)]
-    Connect(embassy_net::tcp::ConnectError),
     PageGone,
+    /// Lookup, connect, TLS handshake or I/O (`net.rs`).
     #[allow(dead_code)]
-    Tcp(embassy_net::tcp::Error),
+    Net(NetErr),
 }
 
-impl From<embassy_net::tcp::Error> for End {
-    fn from(e: embassy_net::tcp::Error) -> Self {
-        End::Tcp(e)
+impl From<NetErr> for End {
+    fn from(e: NetErr) -> Self {
+        End::Net(e)
     }
 }
 
-impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
-    fn from(e: embedded_io_async::ReadExactError<embassy_net::tcp::Error>) -> Self {
-        match e {
-            embedded_io_async::ReadExactError::UnexpectedEof => End::Closed,
-            embedded_io_async::ReadExactError::Other(e) => End::Tcp(e),
-        }
-    }
-}
 
 /// What the audio session should be tuned to: (Hz, mode, low, high).
 type Tune = (u32, &'static str, i32, i32);
@@ -428,8 +421,7 @@ pub fn new_session_id() -> String<36> {
 /// Keep an audio session going while the UberSDR page is connected.
 pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
     BUF.store(mem.ring.as_mut_ptr(), Ordering::Release);
-    let AudioMem { rx, tx, frame, pcm, .. } = mem;
-    let ip = Ipv4Address::new(SERVER.0[0], SERVER.0[1], SERVER.0[2], SERVER.0[3]);
+    let AudioMem { rx, tx, frame, pcm, tls_rd, tls_wr, .. } = mem;
     let mut dec = ruzstd::decoding::FrameDecoder::new();
     let mut pause = 2u64;
     loop {
@@ -438,12 +430,12 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         }
         stack.wait_config_up().await;
         let sid = new_session_id();
+        // The server as the setup page has it now.
+        let srv = Server::current();
         let r = async {
-            register(stack, ip, &sid, rx, tx).await?;
-            let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
-            sock.set_timeout(Some(Duration::from_secs(10)));
-            sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), SERVER.1)).await.map_err(End::Connect)?;
-            let r = session(&mut sock, ip, &sid, &mut dec, frame, pcm).await;
+            register(stack, &srv, &sid, rx, tx, tls_rd, tls_wr).await?;
+            let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], &mut tls_rd[..], &mut tls_wr[..]).await?;
+            let r = session(&mut sock, &srv, &sid, &mut dec, frame, pcm).await;
             sock.abort();
             r
         }
@@ -464,22 +456,36 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
 }
 
 /// `POST /connection` for another socket of the same session (the spectrum).
-pub async fn register_id(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u8], tx: &mut [u8]) -> bool {
-    register(stack, ip, sid, rx, tx).await.is_ok()
+pub async fn register_id(
+    stack: Stack<'static>,
+    srv: &Server,
+    sid: &str,
+    rx: &mut [u8],
+    tx: &mut [u8],
+    tls_rd: &mut [u8],
+    tls_wr: &mut [u8],
+) -> bool {
+    register(stack, srv, sid, rx, tx, tls_rd, tls_wr).await.is_ok()
 }
 
 /// `POST /connection`: registers the session id; the server says if we may listen.
-async fn register(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u8], tx: &mut [u8]) -> Result<(), End> {
-    let mut sock = TcpSocket::new(stack, rx, tx);
-    sock.set_timeout(Some(Duration::from_secs(10)));
-    sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), SERVER.1)).await.map_err(|_| End::Closed)?;
+async fn register(
+    stack: Stack<'static>,
+    srv: &Server,
+    sid: &str,
+    rx: &mut [u8],
+    tx: &mut [u8],
+    tls_rd: &mut [u8],
+    tls_wr: &mut [u8],
+) -> Result<(), End> {
+    let mut sock = Conn::open(stack, srv, rx, tx, tls_rd, tls_wr).await?;
+    let host = srv.host_header();
     let mut body: String<80> = String::new();
     let _ = write!(body, "{{\"user_session_id\":\"{sid}\"}}");
     let mut req: String<256> = String::new();
     let _ = write!(
         req,
-        "POST /connection HTTP/1.1\r\nHost: {ip}:{}\r\nUser-Agent: {UA}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        SERVER.1,
+        "POST /connection HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {UA}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     sock.write_all(req.as_bytes()).await?;
@@ -491,7 +497,7 @@ async fn register(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u
             Ok(k) => n += k,
         }
     }
-    sock.close();
+    sock.abort();
     let text = core::str::from_utf8(&got[..n]).unwrap_or("");
     if text.starts_with("HTTP/1.1 200") && text.contains("\"allowed\":true") {
         Ok(())
@@ -502,20 +508,21 @@ async fn register(stack: Stack<'static>, ip: Ipv4Address, sid: &str, rx: &mut [u
 }
 
 async fn session(
-    sock: &mut TcpSocket<'_>,
-    ip: Ipv4Address,
+    sock: &mut Conn<'_>,
+    srv: &Server,
     sid: &str,
     dec: &mut ruzstd::decoding::FrameDecoder,
     frame: &mut [u8],
     pcm: &mut [u8],
 ) -> Result<(), End> {
     let Some(mut tuned) = wanted() else { return Err(End::PageGone) };
-    let mut req: String<400> = String::new();
+    let host = srv.host_header();
+    let mut req: String<480> = String::new();
     let _ = write!(
         req,
         "GET /ws?frequency={}&mode={}&bandwidthLow={}&bandwidthHigh={}&user_session_id={sid}&format=pcm-zstd&version=3 HTTP/1.1\r\n\
-         Host: {ip}:{}\r\nUser-Agent: {UA}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLXZ1MmNwbA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
-        tuned.0, tuned.1, tuned.2, tuned.3, SERVER.1
+         Host: {host}\r\nUser-Agent: {UA}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLXZ1MmNwbA==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        tuned.0, tuned.1, tuned.2, tuned.3
     );
     sock.write_all(req.as_bytes()).await?;
     let mut head: heapless::Vec<u8, 512> = heapless::Vec::new();
@@ -681,7 +688,7 @@ fn on_audio(dec: &mut ruzstd::decoding::FrameDecoder, z: &[u8], pcm: &mut [u8]) 
 }
 
 /// Send one masked frame (clients must mask; payloads here are short).
-async fn send(sock: &mut TcpSocket<'_>, opcode: u8, data: &[u8]) -> Result<(), End> {
+async fn send(sock: &mut Conn<'_>, opcode: u8, data: &[u8]) -> Result<(), End> {
     let mask = (Instant::now().as_ticks() as u32).wrapping_mul(2_654_435_761).to_le_bytes();
     let mut out: heapless::Vec<u8, 200> = heapless::Vec::new();
     let n = data.len().min(125);

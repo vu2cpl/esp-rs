@@ -23,13 +23,7 @@ esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3", "log-04"] }
 log                    = "0.4.27"
 libm                   = "0.2"
 
-embassy-net = { version = "0.9.1", features = [
-  "dhcpv4",
-  "log",
-  "medium-ethernet",
-  "tcp",
-  "udp",
-] }
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "log", "medium-ethernet", "tcp", "udp"] }
 embedded-io = "0.7.1"
 embedded-io-async = "0.7.0"
 esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
@@ -94,6 +88,8 @@ trouble-host      = { version = "0.7.0", default-features = false, features = [
 # zstd for UberSDR's pcm-zstd audio (no_std + alloc).
 ruzstd            = { version = "0.8.3", default-features = false }
 miniz_oxide       = { version = "0.8", default-features = false }
+embedded-tls = { version = "0.19", default-features = false }
+rand_core = { version = "0.6", default-features = false }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]

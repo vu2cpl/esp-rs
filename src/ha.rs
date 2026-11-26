@@ -34,7 +34,6 @@ use embassy_sync::{
 use embassy_time::{Duration, Timer, with_timeout};
 use embedded_io_async::Write;
 use heapless::String;
-use static_cell::ConstStaticCell;
 
 use crate::{radio, settings::Settings};
 
@@ -91,7 +90,12 @@ fn update(f: impl FnOnce(&mut HaState)) {
 /// The template request body and the reply buffer live in static memory:
 /// inside the task's future they overflowed the boot stack while it was
 /// spawned (2026-11-25).
-static BODY: ConstStaticCell<String<4608>> = ConstStaticCell::new(String::new());
+/// The request body's place in the task's PSRAM (after the reply buffer):
+/// as a static it was 4.6 KB off core 0's stack, which TLS needed
+/// (2026-11-26).
+type Body = String<4608>;
+/// What `run` needs from main: the reply buffer, then the body.
+pub const MEM_BYTES: usize = REPLY_BYTES + core::mem::size_of::<Body>();
 /// The template reply buffer's size (it lives in PSRAM, given to [`run`]).
 pub const REPLY_BYTES: usize = 6144;
 
@@ -124,7 +128,10 @@ pub async fn run(stack: Stack<'static>, st: Settings, buf: &'static mut [u8]) ->
     } else {
         update(|s| s.link = HaLink::Connecting);
     }
-    let body = BODY.take();
+    let (buf, body_mem) = buf.split_at_mut(REPLY_BYTES);
+    // SAFETY: main hands over MEM_BYTES of zeroed, 4-aligned PSRAM nobody
+    // else uses; all-zero is a valid empty heapless String.
+    let body: &'static mut Body = unsafe { &mut *(body_mem.as_mut_ptr() as *mut Body) };
     template_body(body);
     let ha = Ha { stack, ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port), token: &st.ha_token, body };
     // Reply buffer for the template poll (up to ENT_MAX entities at ~90

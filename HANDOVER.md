@@ -710,6 +710,30 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     and Manoj expects the same: "if selected rx is not available, it
     should show all available rx". I wrongly assumed he was testing Flex
     over WireGuard: ask what he is testing before explaining a failure.
+  - **2026-11-26 night, HTTPS for UberSDR Receiver mode (built, NOT
+    flashed, NOT tested on the dial):** `src/net.rs`: `Server` (parsed
+    from the new setting `uber_server`: `https://name`, `http://host:port`,
+    `host:port`, a bare name = HTTPS 443, a bare IP = plain 8080; blank
+    = `http://<ubersdr-host>:8080`), `resolve` (embassy-net `dns`
+    feature, `StackResources<18>`), and `Conn` = plain `TcpSocket` or
+    `embedded-tls` 0.19 `TlsConnection` (TLS 1.3, `Aes128GcmSha256`,
+    **no certificate check**: `UnsecureProvider`; RNG = `esp_hal::rng`).
+    `audio.rs` (POST /connection, the audio WebSocket) and
+    `radio/receiver.rs` (/api/description, the spectrum WebSocket) open
+    their links through it; `audio::SERVER` is gone; `Host:` is the
+    server's name. Setup page: "UberSDR server". TLS record buffers
+    (16 640 + 2 048 B) are in `AudioMem` and `RecvMem` (PSRAM).
+    **Memory:** kept in the tasks, the TLS state and handshake cost 9.5
+    KB of .bss and left core 0 `.stack` at 8.9 KB; now the
+    `TlsConnection` and the `open` future are boxed on the heap (heap
+    free was ~39 KB with Bluetooth up: watch it), and HA's request body
+    moved to PSRAM (`ha::MEM_BYTES`). `.stack` 19.0 KB.
+    His tunnel was checked from the Mac: TLS 1.3, AES-128-GCM,
+    ecdsa_secp256r1, HTTP/1.1 accepted. **To test:** flash, set the
+    server to `https://vu2cpl.tunnel.ubersdr.org` on the setup page (it
+    works from the home network too), Receiver mode, read the log for
+    `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
+    the receiver picker (`instances.ubersdr.org`), as madpsy's.
   - **2026-11-26, transmit limit 180 s (flashed):** `PTT_MAX` 180 s in
     `ui.rs`, 185 s in `flex.rs` (were 60 / 65). Manoj saw a transmission
     drop back to receive and took it for a watchdog: it was the 60 s
