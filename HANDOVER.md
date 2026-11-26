@@ -530,6 +530,33 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     picture's scale). The plain Flex screen (Controller, or Background:
     Off) has the same one line at y 160 ("both - do it"):
     `flex_view::freq_line`; `tools/render` writes `flex-controller.png`.
+  - **2026-11-26, TALK button and mic TX screen (flashed; approved from
+    the renders; his on-air verdict open):** three real SSB transmissions
+    with the meter feeds off, the receive stream off and almost nothing
+    arriving still sent only 123..360 of 375 packets per 2 s, once 25.
+    **The dial's RSSI fell from -75 to -84 / -87 dBm while he held PTT**
+    and the packet count fell with it. Reading (not yet proven with a
+    hand-on / hand-off test): a finger on the screen and a hand round
+    the dial shadow its antenna. So push-to-talk is now **TALK: tap on,
+    tap off** (`flex_view::TALK`, `talk_button`; `Ui::ptt_start(x, y)`
+    from `tap`), STOP at the same place on the mic screen, any tap above
+    the page bar stops; 0.8 s before TALK works again after a stop, 0.4 s
+    before a tap can stop. **Hold-to-talk on the frequency is gone:** a
+    slow press there keyed the radio by accident twice (0.5 s each)
+    after the frequency, and its hold zone, moved up. The 60 s limit and
+    the link / page / mode unkey stay.
+    **Mic TX screen** (`tx_view::draw_mic`, while `Ui::ptt` is set): red
+    ring, TX band mode, frequency, mic level bar, time on air, AUDIO
+    SENT % (`flexaudio::SENT_PCT`: packets sent / 187.5 per second over
+    the 2 s log window). While it shows, `meters::pause(true)` closes the
+    LP-700 and SPE WebSockets (they reopen on unkey): Manoj's idea; the
+    recording shows they were not the cause, but nothing needs them then.
+    The LP-700 TX screen stays for transmissions the dial did not key.
+    Tuning over the picture redraws only rows 60..114 between pan frames
+    (`Ui::bg_ok`).
+    **How to measure a real transmission:** `python3 tools/logser.py
+    <file> 300` in the background (it restarts the dial), ask him to
+    transmit, then grep `flex audio: tx` (sent / waits / rssi per 2 s).
   - **2026-11-26, TX arc:** follows the **peak hold** (cyan tick =
     average) and **ranges by itself** (`Ui::tx_check`: up at once, down
     after 3 s that fit a smaller range, kept between transmissions;
@@ -784,7 +811,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    redraws for marker moves. Also: LP-700 / SPE addresses on the
    settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
    WebSocket push instead of polling.
-8. **Flex TRX transmit audio** (choppy 2026-11-25): since 2026-11-26 the
+8. **Flex TRX transmit audio: still choppy on the air (2026-11-26).**
+   Leading cause: the hand on the dial shadows the antenna (RSSI to -87
+   dBm during PTT). TALK (tap on / off) is flashed to test that; if
+   AUDIO SENT is still low with the hand off, next: Bluetooth off during
+   PTT, A-MPDU off, an Opus transmit stream. Older notes: since 2026-11-26 the
    receive stream is off while PTT is held, which doubled the packets that
    get out in the dry test; **Manoj has not yet tried it on the air.** The
    link still has bad stretches (see the Flex TRX entry: weak antenna,

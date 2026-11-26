@@ -67,7 +67,32 @@ static STATE: Mutex<CriticalSectionRawMutex, RefCell<Meters>> = Mutex::new(RefCe
     spe_tx_at: None,
 }));
 
+/// The feeds are wanted off: the dial's own push-to-talk is held (Flex
+/// TRX). Everything that arrives while the mic's audio goes out costs
+/// part of it, and each telemetry frame is a TCP segment to acknowledge.
+/// The sockets are closed and opened again after.
+pub static PAUSE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn paused() -> bool {
+    PAUSE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Pause or resume the feeds; pausing forgets the last readings, so the
+/// meter screen doesn't come up with stale numbers after.
+pub fn pause(on: bool) {
+    if PAUSE.swap(on, core::sync::atomic::Ordering::Relaxed) != on && on {
+        STATE.lock(|s| {
+            let mut m = s.borrow_mut();
+            (m.avg, m.peak, m.out) = (0.0, 0.0, 0.0);
+            (m.lp_rf_at, m.spe_tx_at, m.spe_tx) = (None, None, false);
+        });
+    }
+}
+
 fn update(f: impl FnOnce(&mut Meters)) {
+    if paused() {
+        return;
+    }
     STATE.lock(|s| f(&mut s.borrow_mut()));
     radio::CHANGED.signal(());
 }
@@ -167,6 +192,8 @@ fn on_spe(j: &str) {
 #[derive(Debug)]
 enum End {
     Closed,
+    /// The dial's push-to-talk wants the feeds off.
+    Paused,
     Handshake,
     #[allow(dead_code)]
     Tcp(embassy_net::tcp::Error),
@@ -194,6 +221,9 @@ async fn feed(stack: Stack<'static>, name: &str, at: ([u8; 4], u16), on_text: fn
     let mut pause = 1u64;
     loop {
         stack.wait_config_up().await;
+        while paused() {
+            Timer::after(Duration::from_millis(100)).await;
+        }
         // Small: frames are read as they arrive (the SPE screen frames are
         // skipped in 256-byte chunks). Core 0's stack is what .bss leaves.
         let mut rx = [0u8; 1024];
@@ -214,6 +244,10 @@ async fn feed(stack: Stack<'static>, name: &str, at: ([u8; 4], u16), on_text: fn
         }
         sock.abort();
         set_up(false);
+        if paused() {
+            pause = 1;
+            continue;
+        }
         Timer::after(Duration::from_secs(pause)).await;
         pause = (pause * 2).min(10);
     }
@@ -243,7 +277,15 @@ async fn session(sock: &mut TcpSocket<'_>, ip: Ipv4Address, port: u16, on_text: 
     let mut payload: Vec<u8, 768> = Vec::new();
     loop {
         let mut h = [0u8; 2];
-        sock.read_exact(&mut h).await?;
+        let wait_pause = async {
+            while !paused() {
+                Timer::after(Duration::from_millis(50)).await;
+            }
+        };
+        match embassy_futures::select::select(sock.read_exact(&mut h), wait_pause).await {
+            embassy_futures::select::Either::First(r) => r?,
+            embassy_futures::select::Either::Second(()) => return Err(End::Paused),
+        };
         let opcode = h[0] & 0x0F;
         let mut len = (h[1] & 0x7F) as u64;
         if len == 126 {

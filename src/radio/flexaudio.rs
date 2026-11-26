@@ -53,6 +53,9 @@ static DRY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new
 pub static RX_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// When it was last wanted back on (ms since boot), to time its return.
 pub static RX_BACK_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// How much of the mic's audio left the dial in the last 2 s of a
+/// transmission, percent (255 = not known), for the mic TX screen.
+pub static SENT_PCT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(255);
 pub static RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 const PCC_AUDIO: u16 = 0x03E3;
 /// Our panadapter's frames (FFT as y pixels).
@@ -189,7 +192,18 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                 let dry = UPLINK_TEST && DRY.load(Ordering::Relaxed);
                 if !dry && (!flex::KEYED.load(Ordering::Relaxed) || tx_id == 0 || ip == 0) {
                     fill = 0;
+                    // The next transmission's counts start clean.
+                    (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
+                    (waits, wait_us) = (0, 0);
+                    SENT_PCT.store(255, Ordering::Relaxed);
                     continue;
+                }
+                // A new transmission: the counts and the 2 s window start now
+                // (no block comes between transmissions to reset them).
+                if tx_at.elapsed() > Duration::from_millis(2500) {
+                    (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
+                    (waits, wait_us) = (0, 0);
+                    SENT_PCT.store(255, Ordering::Relaxed);
                 }
                 let to = if dry {
                     IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(0, 0, 0, 0)), 9999)
@@ -243,6 +257,9 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                         pkts + other,
                         RSSI.load(Ordering::Relaxed)
                     );
+                    // 187.5 packets a second is all of it.
+                    let due = (tx_at.elapsed().as_millis() as u32 * 3 / 16).max(1);
+                    SENT_PCT.store((sent * 100 / due).min(100) as u8, Ordering::Relaxed);
                     (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
                     (waits, wait_us) = (0, 0);
                     (pkts, other) = (0, 0);

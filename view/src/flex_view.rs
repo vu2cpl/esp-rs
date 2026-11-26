@@ -217,16 +217,42 @@ pub fn top_bg<D: Target>(fb: &mut D, t: &Top) {
     }
 }
 
-/// The TUNE page's two notes over the waterfall: the step, and the
-/// push-to-talk hint (empty = none).
-pub fn notes_bg<D: Target>(fb: &mut D, step: &str, hint: &str, hint_colour: Rgb565) {
+/// The TALK button (Flex TRX, voice modes): x, y, width, height. The same
+/// place on every layout, and where the mic TX screen has STOP. Tap to
+/// talk, tap to stop: a hand on the dial while talking shadows its antenna
+/// (the signal fell to -87 dBm and the audio broke up, 2026-11-26), and a
+/// slow press on the frequency used to key the radio by accident.
+pub const TALK: (i32, i32, i32, i32) = (110, 220, 140, 38);
+/// Where a tap counts as the button (his touches land low and wide).
+pub const TALK_ZONE: (i32, i32, i32, i32) = (96, 208, 168, 58);
+
+/// TALK: dark with a red outline and a red dot. `stop`: solid red, STOP.
+pub fn talk_button<D: Target>(fb: &mut D, stop: bool) {
+    let (x, y, w, h) = TALK;
+    let r = h as u32 / 2;
+    if stop {
+        rbox(fb, x, y, w as u32, h as u32, r, BAD);
+        text(fb, &F_PAGE, "STOP", x + w / 2, y + 27, FG);
+    } else {
+        rbox(fb, x, y, w as u32, h as u32, r, P_DARK);
+        rbox_line(fb, x, y, w as u32, h as u32, r, BAD, 2);
+        let tw = width(&F_PAGE, "TALK");
+        let x0 = x + (w - tw - 22) / 2;
+        let _ = embedded_graphics::primitives::Circle::with_center(Point::new(x0 + 7, y + h / 2), 14)
+            .into_styled(PrimitiveStyle::with_fill(BAD))
+            .draw(fb);
+        text_at(fb, &F_PAGE, "TALK", x0 + 22, y + 27, FG, H::Left);
+    }
+}
+
+/// The TUNE page over the waterfall: the step on a dark plate, and the
+/// TALK button where the mic may key the radio.
+pub fn notes_bg<D: Target>(fb: &mut D, step: &str, talk: bool) {
     let w = width(&F_SMALL, step) + 24;
-    plate(fb, 180, 190, w, 24);
-    text(fb, &F_SMALL, step, 180, 207, TEXT2);
-    if !hint.is_empty() {
-        let w = width(&F_SMALL, hint) + 24;
-        plate(fb, 180, 224, w, 24);
-        text(fb, &F_SMALL, hint, 180, 241, hint_colour);
+    plate(fb, 180, 186, w, 24);
+    text(fb, &F_SMALL, step, 180, 203, TEXT2);
+    if talk {
+        talk_button(fb, false);
     }
 }
 

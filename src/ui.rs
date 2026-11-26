@@ -160,6 +160,8 @@ pub struct Ui {
     /// The panadapter frame being drawn (Flex TRX), and its number.
     pan: [u8; flex_view::PAN_W],
     pan_seq: u32,
+    /// The frame holds a whole Flex TRX picture screen (partial redraws ok).
+    bg_ok: bool,
     /// The LP-700's peak hold: the highest peak, and when it was set.
     pk_hold: f32,
     pk_at: Instant,
@@ -229,6 +231,7 @@ impl Ui {
             u_ro: None,
             pan: [0; flex_view::PAN_W],
             pan_seq: 0,
+            bg_ok: false,
             pk_hold: 0.0,
             pk_at: Instant::from_ticks(0),
             scale_low: None,
@@ -505,11 +508,15 @@ impl Ui {
 
     /// Start transmitting: Flex TRX only, on the TUNE page, a hold on the
     /// frequency, with the radio link up, in a voice mode.
-    fn ptt_start(&mut self, y: i32) {
+    fn ptt_start(&mut self, x: i32, y: i32) {
+        let (zx, zy, zw, zh) = flex_view::TALK_ZONE;
         let ok = Self::ptt_allowed(&radio::snapshot())
             && self.menu == Menu::Off
             && self.page == Page::Tune
-            && self.freq_zone().contains(&y);
+            && (zx..zx + zw).contains(&x)
+            && (zy..zy + zh).contains(&y)
+            // STOP is where TALK is: a second tap must not key again.
+            && self.ptt_end.elapsed() > Duration::from_millis(800);
         if !ok || self.ptt.is_some() {
             return;
         }
@@ -517,6 +524,8 @@ impl Ui {
         hw::HAPTIC.signal(Buzz::Click);
         hw::PTT_HELD.store(true, core::sync::atomic::Ordering::Relaxed);
         crate::mic::TX.store(true, core::sync::atomic::Ordering::Relaxed);
+        // Nothing the dial can do without comes in while the mic goes out.
+        meters::pause(true);
         radio::flex::PTT.store(true, core::sync::atomic::Ordering::Relaxed);
         let _ = CMDS.try_send(Cmd::Ptt);
         self.ptt = Some(Instant::now());
@@ -532,16 +541,12 @@ impl Ui {
         radio::flex::PTT.store(false, core::sync::atomic::Ordering::Relaxed);
         let _ = CMDS.try_send(Cmd::Ptt);
         crate::mic::TX.store(false, core::sync::atomic::Ordering::Relaxed);
+        meters::pause(false);
         hw::PTT_HELD.store(false, core::sync::atomic::Ordering::Relaxed);
         self.ptt_end = Instant::now();
     }
 
     fn on_event(&mut self, ev: Event) {
-        // The end of a hold always counts: it ends a transmission.
-        if matches!(ev, Event::HoldEnd) {
-            self.ptt_stop("released");
-            return;
-        }
         if !matches!(ev, Event::Hold5s) && self.touch_wake() {
             log::info!("input only woke the screen: {ev:?}");
             // The first touch or turn only wakes the screen.
@@ -555,10 +560,9 @@ impl Ui {
                 hw::HAPTIC.signal(Buzz::Tick);
                 self.knob(dir as i32, gap);
             }
-            Event::HoldStart { y, .. } => self.ptt_start(y as i32),
-            Event::HoldEnd => {}
-            // The tap a short push-to-talk ends with is not a tap.
-            Event::Tap { .. } if self.ptt_end.elapsed() < Duration::from_millis(300) => {}
+            // Push-to-talk is the TALK button now (tap on, tap off): a
+            // hold on the frequency keyed the radio by accident, twice.
+            Event::HoldStart { .. } | Event::HoldEnd => {}
             Event::Tap { x, y } => {
                 hw::HAPTIC.signal(Buzz::Click);
                 log::info!("tap {x},{y}: uber {} menu {:?} tx {}", self.uber(), self.menu, self.tx_on);
@@ -695,6 +699,24 @@ impl Ui {
             self.uber_tap(x, y);
             return;
         }
+        // Our own transmission: any tap above the page bar ends it (STOP
+        // is the mark, the whole screen the target).
+        if let Some(at) = self.ptt
+            && y < BAR_Y
+        {
+            // (Not the bounce of the tap that started it.)
+            if at.elapsed() > Duration::from_millis(400) {
+                self.ptt_stop("tap");
+            }
+            return;
+        }
+        // TALK (Flex TRX, TUNE page, a voice mode).
+        if !self.tx_on {
+            self.ptt_start(x, y);
+            if self.ptt.is_some() {
+                return;
+            }
+        }
         // While transmitting, taps above the page bar do nothing (the TX
         // screen covers what they would hit).
         if self.tx_on && y < BAR_Y {
@@ -793,12 +815,34 @@ impl Ui {
     /// screen decides itself); `None` = the caller's choice.
     fn draw(&mut self, fb: &mut Frame, top_only: bool) -> Option<(usize, usize)> {
         let st = radio::snapshot();
+        // The last frame was Flex TRX's picture layout, whole (see below).
+        let bg_ok = core::mem::take(&mut self.bg_ok);
         if self.menu != Menu::Off && self.tx_on {
             self.menu_close();
         }
         if self.menu != Menu::Off {
             // Over the Flex and UberSDR screens alike.
             return Some(self.draw_menu(fb));
+        }
+        if let Some(at) = self.ptt {
+            // The dial's own push-to-talk: the mic screen, no meter data.
+            use core::sync::atomic::Ordering::Relaxed;
+            self.u_full = true;
+            let _ = fb.clear(BG);
+            let mut t = tx_view::MicTx {
+                freq_hz: st.freq_hz,
+                rms: crate::mic::RMS.load(Relaxed) as f32 / 10.0,
+                peak: crate::mic::PEAK.load(Relaxed) as f32 / 10.0,
+                secs: at.elapsed().as_secs() as u32,
+                max_secs: PTT_MAX.as_secs() as u32,
+                sent_pct: Some(radio::flexaudio::SENT_PCT.load(Relaxed)).filter(|p| *p <= 100),
+                ..Default::default()
+            };
+            let _ = t.band.push_str(band_of(st.freq_hz).map(|b| BANDS[b].name).unwrap_or(""));
+            let _ = t.mode.push_str(st.mode.map(|m| m.flex_name()).unwrap_or(""));
+            tx_view::draw_mic(fb, &t);
+            self.draw_bottom(fb, &st);
+            return Some((0, 360));
         }
         if self.tx_on {
             // Over every page while transmitting; the page bar stays.
@@ -818,6 +862,27 @@ impl Ui {
         let fresh = self.pan_fresh();
         let behind = fresh && self.page != Page::Ha && self.wf.bg() != uber_view::Bg::Off;
         let pan = fresh && !behind && self.page == Page::Tune;
+        if behind && top_only && bg_ok && radio::flexaudio::PAN.lock(|d| d.borrow().seq) == self.pan_seq {
+            // Only the frequency changed (a knob click between two
+            // panadapter frames): put the picture back under its rows and
+            // draw it again. A whole frame is 38 ms of drawing and made
+            // tuning lag (Manoj, 2026-11-26: "lagging a lot").
+            use core::sync::atomic::Ordering::Relaxed;
+            const ROWS: (usize, usize) = (60, 114);
+            uber_view::picture(
+                &mut Clip { s: fb, y0: ROWS.0 as i32, y1: ROWS.1 as i32 },
+                &mut self.wf,
+                true,
+                st.freq_hz,
+                radio::flexaudio::FILTER_LO.load(Relaxed),
+                radio::flexaudio::FILTER_HI.load(Relaxed),
+            );
+            let band = band_of(st.freq_hz).map(|b| BANDS[b].name).unwrap_or("--");
+            let mode = st.mode.map(|m| m.flex_name()).unwrap_or("---");
+            flex_view::top_bg(fb, &flex_view::Top { freq_hz: st.freq_hz, disp_x16: self.disp_x16, step_hz: self.step_hz(), band, mode });
+            self.bg_ok = true;
+            return Some(ROWS);
+        }
         if behind {
             use core::sync::atomic::Ordering::Relaxed;
             self.feed_pan();
@@ -850,8 +915,7 @@ impl Ui {
             flex_view::top_bg(fb, &top);
             if self.page == Page::Tune {
                 let l = self.step_label();
-                let (hint, hc) = self.ptt_hint(&st);
-                flex_view::notes_bg(fb, &l, hint, if hc == MUTED { TEXT2 } else { hc });
+                flex_view::notes_bg(fb, &l, Self::ptt_allowed(&st));
             } else {
                 flex_view::control_plate(fb);
             }
@@ -861,6 +925,9 @@ impl Ui {
 
         if pan {
             self.draw_pan(fb, &st);
+            if Self::ptt_allowed(&st) {
+                flex_view::talk_button(fb, false);
+            }
             if top_only {
                 return Some((0, PAN_END));
             }
@@ -876,10 +943,13 @@ impl Ui {
             Page::Tune if behind => {}
             Page::Tune => {
                 let l = self.step_label();
-                text(fb, &F_SMALL, &l, 180, 236, MUTED);
-                // Flex TRX, a voice mode: hold the frequency to transmit.
-                let (t, c) = self.ptt_hint(&st);
-                text(fb, &F_SMALL, t, 180, 256, c);
+                if Self::ptt_allowed(&st) {
+                    // Flex TRX, a voice mode: the TALK button, the step over it.
+                    text(fb, &F_SMALL, &l, 180, 212, MUTED);
+                    flex_view::talk_button(fb, false);
+                } else {
+                    text(fb, &F_SMALL, &l, 180, 236, MUTED);
+                }
             }
             Page::Volume => {
                 let (x0, w) = (90i32, 180u32);
@@ -908,6 +978,7 @@ impl Ui {
             Page::Ha => {}
         }
         self.draw_bottom(fb, &st);
+        self.bg_ok = behind;
         if behind { Some((0, 360)) } else { None }
     }
 
@@ -922,18 +993,7 @@ impl Ui {
         l
     }
 
-    /// The push-to-talk line and its colour ("" where the mic can't key).
-    fn ptt_hint(&self, st: &radio::RadioState) -> (&'static str, Rgb565) {
-        if !Self::ptt_allowed(st) {
-            ("", MUTED)
-        } else if self.ptt.is_some() {
-            ("TRANSMIT", BAD)
-        } else {
-            ("hold frequency to talk", MUTED)
-        }
-    }
-
-    /// Where a tap changes the step and a hold transmits: the frequency.
+    /// Where a tap changes the step: the frequency.
     fn freq_zone(&self) -> core::ops::Range<i32> {
         if self.pan_fresh() && self.wf.bg() != uber_view::Bg::Off {
             flex_view::BG_FREQ_Y0..flex_view::BG_FREQ_Y1
@@ -988,7 +1048,7 @@ impl Ui {
             d.n
         });
         let l = self.step_label();
-        let (right, rc) = self.ptt_hint(st);
+        let (right, rc) = ("", MUTED);
         flex_view::pan(
             fb,
             &flex_view::Pan {

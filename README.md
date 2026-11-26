@@ -123,12 +123,15 @@ it its own slice, the knob tunes that slice, and the radio's receive audio
 AetherSDR does not need to run; the dial takes one of the 6600's two
 client seats.
 
-**Transmit:** on the TUNE page, in LSB / USB / AM / SAM / FM, hold a finger
-on the frequency (about a third of a second) to key the radio; lift it to
-unkey. The mic's audio (compressed by a small AGC) goes out as a DAX TX
-stream; the radio's TX source is set to DAX for the transmission. Limits:
-60 s per transmission (65 s in the link), unkey when the touch chip stops
-answering, on leaving the TUNE page or the mode, and when the link drops.
+**Transmit:** on the TUNE page, in LSB / USB / AM / SAM / FM, tap **TALK**
+to key the radio and tap **STOP** (or anywhere above the page bar) to
+unkey; take your hand off the dial while you talk, it shadows the
+antenna. The mic's audio (compressed by a small AGC) goes out as a DAX TX
+stream; the radio's TX source is set to DAX for the transmission. While
+you transmit the dial shows the mic level, the time on the air and how
+much of the audio is getting out, and it closes the LP-700 and SPE feeds
+and the receive audio. Limits: 60 s per transmission (65 s in the link),
+unkey on leaving the TUNE page or the mode, and when the link drops.
 CW (the keyer's) and digital modes (the Mac's) never key from the mic.
 While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller
 mode instead: the dial's DAX TX stream may hold the transmit route.

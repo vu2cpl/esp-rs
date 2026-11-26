@@ -215,3 +215,74 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
         text(fb, &F_PILL, &fit(&F_PILL, a, 200), 180, 251, FG);
     }
 }
+
+/// The dial's own transmission (Flex TRX, push-to-talk from its mic). No
+/// meter or amp data: while the mic's audio goes out the dial takes in as
+/// little as it can (Manoj, 2026-11-26: "an alternate tx screen, with
+/// maybe mic levels and a red tx shown").
+#[derive(Clone, Debug, Default)]
+pub struct MicTx {
+    pub band: String<8>,
+    pub mode: String<8>,
+    pub freq_hz: u32,
+    /// Mic level and peak, dBFS.
+    pub rms: f32,
+    pub peak: f32,
+    /// Seconds on the air, and the limit.
+    pub secs: u32,
+    pub max_secs: u32,
+    /// Part of the mic's audio that left the dial in the last 2 s, percent
+    /// (None = not known yet).
+    pub sent_pct: Option<u8>,
+}
+
+/// The mic TX screen, above the page bar (y < 262).
+pub fn draw_mic<D: Target>(fb: &mut D, t: &MicTx) {
+    // A red ring round the rim: on the air.
+    for i in 0..=(RIM_SWEEP * 2.0) as i32 {
+        spoke(fb, RIM_A0 + i as f32 * 0.5, RIM_R0, RIM_R1, A_RED, 3);
+    }
+    // Header: red dot, TX, band and mode.
+    let mut h: String<24> = String::new();
+    let _ = write!(h, "TX  {} {}", t.band.as_str(), t.mode.as_str());
+    let w = width(&F_PAGE, &h);
+    let x0 = 180 - (w + 18) / 2;
+    let _ = Circle::with_center(Point::new(x0 + 6, 40), 12).into_styled(PrimitiveStyle::with_fill(A_RED)).draw(fb);
+    text_at(fb, &F_PAGE, &h, x0 + 18, 47, FG, H::Left);
+
+    // The frequency, one line.
+    let mut f: String<16> = String::new();
+    let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
+    text(fb, &F_BIG, &f, 180, 112, FG);
+
+    // Mic level, -60..0 dBFS: sky blue, red when the peak clips; the peak
+    // is a white tick.
+    let (bx, bw, by, bh) = (70i32, 220u32, 136i32, 16u32);
+    rbox(fb, bx, by, bw, bh, bh / 2, G_TRACK);
+    let pos = |db: f32| ((db.clamp(-60.0, 0.0) + 60.0) / 60.0 * bw as f32) as i32;
+    let lw = pos(t.rms);
+    if lw > bh as i32 {
+        rbox(fb, bx, by, lw as u32, bh, bh / 2, if t.peak > -3.0 { A_RED } else { P_SKY });
+    }
+    let px = bx + pos(t.peak).clamp(2, bw as i32 - 3);
+    let _ = Rectangle::new(Point::new(px - 1, by - 3), Size::new(3, bh + 6)).into_styled(PrimitiveStyle::with_fill(FG)).draw(fb);
+    text_at(fb, &F_SMALL, "MIC", bx, by - 6, G_LABEL, H::Left);
+    let mut l: String<16> = String::new();
+    let _ = write!(l, "{} dB", libm::roundf(t.rms.max(-99.0)) as i32);
+    text_at(fb, &F_SMALL, &l, bx + bw as i32, by - 6, TEXT2, H::Right);
+
+    // Time on the air, and how much of the audio is getting out.
+    let mut a: String<16> = String::new();
+    let _ = write!(a, "{} / {} s", t.secs, t.max_secs);
+    chip(fb, 70, 172, 104, "ON AIR", &a, FG);
+    let (v, c) = match t.sent_pct {
+        Some(p) => {
+            let mut v: String<12> = String::new();
+            let _ = write!(v, "{p}%");
+            (v, if p >= 95 { A_GREEN } else if p >= 80 { FG } else { A_RED })
+        }
+        None => ("--".try_into().unwrap_or_default(), G_LABEL),
+    };
+    chip(fb, 186, 172, 104, "AUDIO SENT", &v, c);
+    crate::flex_view::talk_button(fb, true);
+}

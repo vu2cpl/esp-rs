@@ -272,6 +272,29 @@ fn main() {
         }
         save(&sheet, &out.join("tx.png"), false);
         println!("tx.png");
+        // The dial's own push-to-talk (Flex TRX): no meter data.
+        let mics = [
+            ("m1-talk.png", "Talking: tap STOP (or anywhere) to end", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -22.0, peak: -9.0, secs: 7, max_secs: 60, sent_pct: Some(99) }),
+            ("m2-loss.png", "Loud, and packets being lost", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_064_000, rms: -8.0, peak: -1.0, secs: 23, max_secs: 60, sent_pct: Some(71) }),
+        ];
+        let mut sheet = Canvas::new(mics.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
+        for (i, (file, cap, t)) in mics.iter().enumerate() {
+            let mut cv = Canvas::new(D, D, BG);
+            tx_view::draw_mic(&mut cv, t);
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>");
+            save(&cv, &out.join(file), true);
+            let ox = i * (D + 24) + 12;
+            for y in 0..D {
+                for x in 0..D {
+                    if inside(x, y) {
+                        sheet.px[(8 + y) * sheet.w + ox + x] = cv.px[y * D + x];
+                    }
+                }
+            }
+            theme::text(&mut sheet, &theme::F_MID, cap, (ox + D / 2) as i32, (8 + D + 26) as i32, MUTED);
+        }
+        save(&sheet, &out.join("mic-tx.png"), false);
+        println!("mic-tx.png");
     }
 
     // Flex TRX with the panadapter behind the screen (view/src/flex_view.rs
@@ -304,14 +327,14 @@ fn main() {
         let ssb: &[(f32, f32, f32)] = &[(-17_000.0, 22.0, 2700.0), (-6_500.0, 34.0, 2700.0), (1_450.0, 26.0, 2700.0), (9_800.0, 16.0, 2700.0), (18_500.0, 30.0, 2500.0)];
         let cw: &[(f32, f32, f32)] = &[(-15_000.0, 24.0, 300.0), (-9_200.0, 18.0, 300.0), (-3_100.0, 36.0, 300.0), (0.0, 28.0, 300.0), (2_600.0, 20.0, 300.0), (7_700.0, 32.0, 300.0), (13_300.0, 14.0, 300.0), (20_100.0, 25.0, 300.0)];
         // (file, caption, Hz, band, mode, filter, signals, background, page, step note, hint, hint colour)
-        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, &str, Rgb565)> = vec![
-            ("f1-ssb.png", "Flex TRX, USB (Background: Both)", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, "hold frequency to talk", theme::TEXT2),
-            ("f2-cw.png", "Flex TRX, CW", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, "", MUTED),
-            ("f3-spec.png", "Background: Spectrum", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, "hold frequency to talk", theme::TEXT2),
-            ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, "", MUTED),
+        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, bool)> = vec![
+            ("f1-ssb.png", "Flex TRX, USB: tap TALK to transmit", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, true),
+            ("f2-cw.png", "Flex TRX, CW (no TALK)", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, false),
+            ("f3-spec.png", "Background: Spectrum", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, true),
+            ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, false),
         ];
         let mut sheet = Canvas::new(shots.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
-        for (i, (file, cap, hz, band, mode, filter, sig, bg, page, hint, hc)) in shots.iter().enumerate() {
+        for (i, (file, cap, hz, band, mode, filter, sig, bg, page, talk)) in shots.iter().enumerate() {
             let mut pics = vec![0u16; W * PIC_ROWS];
             let mut rim = vec![0u32; uber_view::RIM_WORDS];
             let mut wf = Waterfall::new(&mut pics, &mut rim);
@@ -324,7 +347,7 @@ fn main() {
             uber_view::picture(&mut cv, &mut wf, true, *hz, filter.0, filter.1);
             flex_view::top_bg(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
             if *page == 0 {
-                flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", hint, *hc);
+                flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", *talk);
             } else {
                 flex_view::control_plate(&mut cv);
                 theme::rbox(&mut cv, 90, 222, 180, 12, 6, theme::TRACK);
