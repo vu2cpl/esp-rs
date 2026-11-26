@@ -168,6 +168,13 @@ with auto or fixed step, mode, filter width, zoom, volume, mute, squelch
 shows a Wi-Fi icon and the receiver's callsign (e.g. VU2CPL). The tuning
 is remembered across restarts.
 
+**Away from home (since 2026-11-26):** set **UberSDR server** on the setup
+page to the receiver's HTTPS address, e.g.
+`https://vu2cpl.tunnel.ubersdr.org` (blank = the home server,
+`http://<ubersdr-host>:8080`). The dial then reaches it over any internet
+connection (TLS 1.3; the server's certificate is not checked yet). Audio
+and spectrum share one session, as the web page does.
+
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
 - **Start-up:** "How shall we start?" with four modes, two for each

@@ -48,16 +48,29 @@ pub const UA: &str = "VU2CPL-Knob-Dial/0.1";
 /// A server text message that is worth a log line.
 const ERR: &[u8] = b"\"type\":\"error\"";
 
-/// Output rate.
-const OUT_RATE: u32 = 48_000;
-/// Ring capacity, in input samples (1.5 s at 12 kHz).
-pub const RING: usize = 18_000;
+/// Output rate. 24 kHz since 2026-11-26 (48 before): the same DMA buffer
+/// then holds 64 ms, and a 16 KB TLS record takes this chip ~40 ms to
+/// decrypt in software, during which nothing refills it. The sources are
+/// 12 kHz (UberSDR) and 24 kHz (Flex).
+const OUT_RATE: u32 = 24_000;
+/// Ring capacity, in input samples (5 s at 12 kHz, 2.5 s at 24 kHz): room
+/// for audio that arrives a second at a time (see `JITTER_MS`).
+pub const RING: usize = 60_000;
+/// How unevenly the audio arrives: the longest wait between two frames in
+/// the last 10-20 s, ms. Over UberSDR's tunnel the audio comes as one
+/// 16 KB TLS record about every 1.0-1.4 s (measured 2026-11-26); on the
+/// LAN it trickles. The player keeps enough in hand to cover it.
+static JITTER_MS: AtomicU32 = AtomicU32::new(0);
 
 /// Buffers that live in PSRAM (main.rs places them): core 0's stack is
 /// what .bss leaves over.
 pub struct AudioMem {
     pub ring: [i16; RING],
-    pub rx: [u8; 4096],
+    /// The TCP receive buffer is also the receive window: 4 KB was fine on
+    /// the LAN, but with a quarter-second round trip to UberSDR's tunnel it
+    /// let only ~16 kB/s through, less than the audio's 26 kB/s; the server
+    /// then sent it a second at a time in 16 KB records (2026-11-26).
+    pub rx: [u8; 32768],
     pub tx: [u8; 512],
     pub frame: [u8; 2048],
     pub pcm: [u8; 4096],
@@ -213,8 +226,8 @@ pub async fn play(
         }
     };
     let mut tx = i2s.i2s_tx.with_bclk(bck).with_ws(ws).with_dout(dout).build();
-    // 4 x 3072 B = 384 stereo frames = 32 ms queued in the DMA (internal
-    // RAM); one wake-up per 8 ms.
+    // 4 x 3072 B = 1536 stereo frames = 64 ms queued in the DMA (internal
+    // RAM); one wake-up per 16 ms.
     let mut buf = dma_tx_stream_buffer!(12288, 3072);
     let mut o = Out::default();
     loop {
@@ -296,7 +309,14 @@ impl Out {
         let ms = |m: u32| (rate * m / 1000) as usize;
         let ext = EXT.load(Ordering::Relaxed) as i32;
         let live = LIVE.load(Ordering::Relaxed) || ext != 0;
-        let (target, ahead, jump) = (ms(300), ms(500), ms(900));
+        // 300 ms in hand rides over Wi-Fi gaps; audio that arrives in
+        // bursts needs a burst and a bit. Above `ahead` it plays 1 %
+        // faster, above `jump` (a stall delivered a backlog) it drops back.
+        let j = JITTER_MS.load(Ordering::Relaxed).min(2_500);
+        let cap = (RING as u32 * 1000 / rate).saturating_sub(300);
+        let t = (j + j / 4 + 150).max(300).min(cap * 6 / 10);
+        let a = (t + j.max(200)).min(cap * 8 / 10);
+        let (target, ahead, jump) = (ms(t), ms(a), ms((a + 600).min(cap)));
 
         if !live {
             self.buffering = true;
@@ -356,7 +376,7 @@ impl Out {
         if self.at.elapsed() >= Duration::from_secs(10) {
             self.at = Instant::now();
             if live || self.underruns > 0 {
-                log::info!("audio: buffer {} ms, {} underruns in 10 s", lvl as u32 * 1000 / rate, self.underruns);
+                log::info!("audio: buffer {} ms (target {t}, arrival gaps up to {j}), {} underruns in 10 s", lvl as u32 * 1000 / rate, self.underruns);
             }
             self.underruns = 0;
         }
@@ -399,14 +419,32 @@ fn wanted() -> Option<Tune> {
     Some((s.freq, mode, s.bw_lo, s.bw_hi))
 }
 
-/// A session id for one connection attempt. A fixed id per link was tried
-/// (2026-11-26) so reconnects would not leave dead sessions behind: the
-/// server answers `410 Gone` to an id whose session it has ended, so an id
-/// cannot be used again. What keeps the server from filling up with dead
-/// sessions is closing each link properly (a WebSocket close frame; see
-/// the session ends here and in receiver.rs).
-pub fn session_id(_which: usize) -> String<36> {
-    new_session_id()
+/// The session the audio link is in now (empty = none): registered, its
+/// WebSocket open. The spectrum link joins the SAME session, as the web
+/// page does. With a session of its own the server (reached through the
+/// tunnel, i.e. not from the LAN) closed the spectrum link after 60 s,
+/// every time; in the audio's session it stays (both checked from the Mac,
+/// 2026-11-26). A session id cannot be reused once its session has ended
+/// (`410 Gone`): each audio connection makes a new one.
+static SESSION: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<String<36>>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(String::new()));
+
+fn set_session(sid: &str) {
+    SESSION.lock(|s| {
+        let mut s = s.borrow_mut();
+        s.clear();
+        let _ = s.push_str(sid);
+    });
+}
+
+/// The audio link's session id, while it has one.
+pub fn current_session() -> Option<String<36>> {
+    SESSION.lock(|s| {
+        let s = s.borrow();
+        (!s.is_empty()).then(|| s.clone())
+    })
 }
 
 fn new_session_id() -> String<36> {
@@ -438,13 +476,14 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
             Timer::after(Duration::from_millis(300)).await;
         }
         stack.wait_config_up().await;
-        let sid = session_id(0);
+        let sid = new_session_id();
         // The server as the setup page has it now.
         let srv = Server::current();
         let r = async {
             register(stack, &srv, &sid, rx, tx, tls).await?;
             let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], tls).await?;
             let r = session(&mut sock, &srv, &sid, &mut dec, frame, pcm).await;
+            set_session("");
             // Say goodbye (a WebSocket close), so the server ends the
             // session's stream now and not at its own time-out.
             let _ = embassy_time::with_timeout(Duration::from_millis(300), send(&mut sock, 0x8, &[])).await;
@@ -465,18 +504,6 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
             }
         }
     }
-}
-
-/// `POST /connection` for another socket of the same session (the spectrum).
-pub async fn register_id(
-    stack: Stack<'static>,
-    srv: &Server,
-    sid: &str,
-    rx: &mut [u8],
-    tx: &mut [u8],
-    tls: &mut TlsMem,
-) -> bool {
-    register(stack, srv, sid, rx, tx, tls).await.is_ok()
 }
 
 /// `POST /connection`: registers the session id; the server says if we may listen.
@@ -551,6 +578,9 @@ async fn session(
     flush();
     SNR.store(f32::NAN.to_bits(), Ordering::Relaxed);
     DBFS.store(f32::NAN.to_bits(), Ordering::Relaxed);
+    set_session(sid);
+    JITTER_MS.store(0, Ordering::Relaxed);
+    let (mut jit_now, mut jit_prev, mut jit_at) = (0u32, 0u32, Instant::now());
     LIVE.store(true, Ordering::Relaxed);
     // A new session starts ungated.
     SQUELCH_SENT.store(SQUELCH.load(Ordering::Relaxed) == -999, Ordering::Relaxed);
@@ -594,6 +624,18 @@ async fn session(
                 match opcode {
                     0x2 if keep == len => {
                         if on_audio(dec, &frame[..len], pcm) {
+                            // How unevenly it arrives (not the first frame:
+                            // its wait is the connection's). The player
+                            // gets the worst of this 10 s and the last.
+                            if frames > 0 {
+                                jit_now = jit_now.max(last_audio.elapsed().as_millis() as u32);
+                            }
+                            if jit_at.elapsed() >= Duration::from_secs(10) {
+                                JITTER_MS.store(jit_now.max(jit_prev), Ordering::Relaxed);
+                                (jit_prev, jit_now, jit_at) = (jit_now, 0, Instant::now());
+                            } else if jit_now > JITTER_MS.load(Ordering::Relaxed) {
+                                JITTER_MS.store(jit_now, Ordering::Relaxed);
+                            }
                             frames += 1;
                             last_audio = Instant::now();
                         } else {

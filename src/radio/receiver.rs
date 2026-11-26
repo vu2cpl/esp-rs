@@ -42,7 +42,8 @@ pub static IN: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
 
 /// Big buffers, in PSRAM (main.rs places them).
 pub struct RecvMem {
-    pub rx: [u8; 4096],
+    /// (16 KB: the receive window, see `AudioMem::rx`.)
+    pub rx: [u8; 16384],
     pub tx: [u8; 512],
     pub frame: [u8; 8320],
     pub codes: [u8; 8192],
@@ -482,10 +483,20 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         rx.name = n;
         rx.publish(false);
     }
-    let sid = audio::session_id(1);
-    if !audio::register_id(stack, srv, &sid, rbuf, tbuf, tls).await {
-        return Err(End::Refused);
-    }
+    // The audio link's session (see `audio::current_session`): wait for it.
+    let t0 = Instant::now();
+    let sid = loop {
+        if let Some(s) = audio::current_session() {
+            break s;
+        }
+        if !LOCAL.load(Ordering::Relaxed) {
+            return Err(End::Off);
+        }
+        if t0.elapsed() > Duration::from_secs(8) {
+            return Err(End::Refused);
+        }
+        Timer::after(Duration::from_millis(100)).await;
+    };
     let mut sock = Conn::open(stack, srv, &mut rbuf[..], &mut tbuf[..], tls).await?;
     let host = srv.host_header();
     let mut req: String<400> = String::new();
@@ -525,6 +536,10 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         if !LOCAL.load(Ordering::Relaxed) {
             let _ = ws_send(&mut sock, 0x8, &[]).await;
             break Err(End::Off);
+        }
+        // The audio link started a new session: join that one.
+        if audio::current_session().as_deref() != Some(sid.as_str()) {
+            break Err(End::Closed);
         }
         // Inputs first: the knob must feel immediate.
         while let Ok((c, v)) = IN.try_receive() {

@@ -403,7 +403,18 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(audio_net_task(stack, audio_mem).unwrap());
     // Receiver mode: the dial as its own UberSDR client (spectrum + state).
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
-    spawner.spawn(
+    // The speaker's player runs on its own executor at interrupt priority,
+    // so it refills the DMA buffer even while the main executor is busy:
+    // decrypting one 16 KB TLS record (UberSDR through its tunnel sends the
+    // audio that way, one a second) holds core 0 for ~40 ms, and the DMA
+    // buffer ran dry at every one (2026-11-26). The player only touches the
+    // audio ring (atomics) and the I2S.
+    let audio_exec = mk_static!(
+        esp_rtos::embassy::InterruptExecutor<2>,
+        esp_rtos::embassy::InterruptExecutor::new(peripherals.FROM_CPU_INTR2)
+    );
+    let audio_spawner = audio_exec.start(esp_hal::interrupt::Priority::Priority3);
+    audio_spawner.spawn(
         audio_play_task(
             peripherals.I2S1,
             peripherals.DMA_CH1,

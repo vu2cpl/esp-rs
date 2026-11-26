@@ -163,6 +163,12 @@ pub struct Sock<'a> {
     need: usize,
     /// Bytes of it already handed to the TLS layer.
     pos: usize,
+    /// MEASURING (tunnel bring-up): records, bytes, the largest record and
+    /// the longest wait between records in the current 10 s, and when the
+    /// last record completed / the 10 s began.
+    stat: (u32, u32, u32, u32),
+    last_rec: embassy_time::Instant,
+    stat_at: embassy_time::Instant,
 }
 
 impl embedded_io_async::ErrorType for Sock<'_> {
@@ -190,6 +196,23 @@ impl embedded_io_async::Read for Sock<'_> {
                 return Ok(0);
             }
             self.have += n;
+            if self.need != 0 && self.have == self.need {
+                let now = embassy_time::Instant::now();
+                let gap = (now - self.last_rec).as_millis() as u32;
+                self.last_rec = now;
+                self.stat = (self.stat.0 + 1, self.stat.1 + self.need as u32, self.stat.2.max(self.need as u32), self.stat.3.max(gap));
+                if (now - self.stat_at).as_secs() >= 10 {
+                    log::info!(
+                        "net: {} records, {} B, largest {} B, longest gap {} ms in 10 s",
+                        self.stat.0,
+                        self.stat.1,
+                        self.stat.2,
+                        self.stat.3
+                    );
+                    self.stat = (0, 0, 0, 0);
+                    self.stat_at = now;
+                }
+            }
             if self.have == 5 && self.need == 0 {
                 let len = u16::from_be_bytes([self.buf[3], self.buf[4]]) as usize;
                 // A record that cannot fit is a broken stream: say "closed".
@@ -239,7 +262,8 @@ impl<'a> Conn<'a> {
         if !srv.tls {
             return Ok(Conn::Plain(sock));
         }
-        let sock = Sock { s: sock, buf: tls_in, have: 0, need: 0, pos: 0 };
+        let now = embassy_time::Instant::now();
+        let sock = Sock { s: sock, buf: tls_in, have: 0, need: 0, pos: 0, stat: (0, 0, 0, 0), last_rec: now, stat_at: now };
         let mut tls = Box::new(TlsConnection::new(sock, &mut tls_rd[..], &mut tls_wr[..]));
         let config = TlsConfig::new().with_server_name(&srv.host);
         let t0 = embassy_time::Instant::now();

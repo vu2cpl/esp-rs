@@ -738,8 +738,44 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     The retest of the dial over the tunnel has NOT been done (he chose
     Flex TRX at the chooser); the setting is still the tunnel address
     and `start_mode` 2.
-  - **2026-11-26 night, the tunnel test with a rested server (flashed;
-    result: not usable yet):** Receiver mode over
+  - **2026-11-26 late night, UberSDR Receiver over the HTTPS tunnel
+    WORKS (flashed; 4 min log; Manoj heard it):** `https://vu2cpl.tunnel.
+    ubersdr.org`, Receiver mode: 22 of 22 ten-second windows with ~50
+    spectrum frames, the spectrum link never dropped, audio 0 underruns
+    in 22 of 23 windows (buffer ~450 ms), 0 DMA underruns, heap free
+    22.6 KB with both links up, `core 0` delays 21-27 ms. What it took,
+    in the order found:
+    1. **TCP receive buffer = receive window.** `AudioMem::rx` 4 KB let
+       ~16 kB/s through at the tunnel's ~250 ms round trip; the audio is
+       26 kB/s (Mac: 50 messages/s of 532 B, the same on LAN and tunnel).
+       The proxy then sent it as one 16 KB TLS record a second. Now 32 KB
+       (`RecvMem::rx` 16 KB). **This was the cause of the starving
+       audio**, not decryption speed as first guessed.
+    2. **Player** (`Out::fill`): target / ahead / jump follow
+       `JITTER_MS` (the longest wait between audio frames in the last
+       10-20 s), ring 60 000 samples; `OUT_RATE` 24 kHz (DMA buffer 64 ms).
+    3. **The player runs at interrupt priority**:
+       `esp_rtos::embassy::InterruptExecutor<2>` on `FROM_CPU_INTR2`,
+       Priority3 (`main.rs`). Decrypting a 16 KB record held core 0 ~40
+       ms and the DMA ran dry each time; with small records it no longer
+       matters, but nothing in thread mode can starve the speaker now.
+    4. **One session for both links.** The server (for clients that are
+       not on its LAN) closes a spectrum WebSocket after ~60 s unless it
+       is in the same `user_session_id` as an audio WebSocket (Mac test:
+       own session closed at 61 and 63 s; shared session alive at 100 s).
+       `audio::current_session()`; the spectrum link waits for it, joins
+       it without its own `POST /connection`, and reconnects when it
+       changes. The tunnel's server (Caddy, Go TLS) does not honour the
+       TLS max-fragment-length extension.
+    Per-record statistics still log from `net::Sock` every 10 s
+    ("net: N records ..."): remove when this has settled.
+    **Not done:** the receiver picker; a long run; a test away from home
+    (phone hotspot); the crash seen once while it reconnected in a loop
+    (not seen since the loop's causes were fixed); certificate checking.
+    **The dial is left with `uber_server` = the tunnel and start mode
+    UberSDR Receiver.**
+  - **2026-11-26 night, the tunnel test with a rested server (earlier
+    that night; result then: not usable):** Receiver mode over
     `https://vu2cpl.tunnel.ubersdr.org`: callsign read; **spectrum 50
     frames / 10 s for about a minute**, then the server closed the link
     (`TLS read: ConnectionClosed`), and re-registering the same session
