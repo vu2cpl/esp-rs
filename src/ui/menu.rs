@@ -223,7 +223,7 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str) -> heapless::Vec<Ro
 /// The Wi-Fi row's value: the chosen network, or Auto and the one in use.
 fn wifi_label() -> heapless::String<48> {
     use core::fmt::Write as _;
-    let pick = shared::settings().wifi_pick;
+    let pick = shared::with_settings(|s| s.wifi_pick.clone());
     let now = shared::wifi_now();
     let up = crate::radio::flexaudio::RSSI.load(core::sync::atomic::Ordering::Relaxed) != 0;
     let mut s = heapless::String::new();
@@ -239,10 +239,10 @@ fn wifi_label() -> heapless::String<48> {
 /// how the dial hears it. (icon, title, value)
 fn wifi_rows() -> heapless::Vec<(&'static str, heapless::String<48>, heapless::String<40>), { 2 + crate::settings::NETS }> {
     use core::fmt::Write as _;
-    let st = shared::settings();
     let now = shared::wifi_now();
     let rssi = crate::radio::flexaudio::RSSI.load(core::sync::atomic::Ordering::Relaxed);
     let heard = shared::nets();
+    shared::with_settings(|st| {
     let mut v = heapless::Vec::new();
     let mut t: heapless::String<48> = heapless::String::new();
     let _ = t.push_str("Back");
@@ -274,11 +274,12 @@ fn wifi_rows() -> heapless::Vec<(&'static str, heapless::String<48>, heapless::S
         let _ = v.push(("\u{f1eb}", t, val));
     }
     v
+    })
 }
 
 /// The receiver in use, as the menu names it.
 fn recv_name() -> heapless::String<64> {
-    let srv = shared::settings().uber_server;
+    let srv = shared::with_settings(|s| s.uber_server.clone());
     let mut s = heapless::String::new();
     if srv.trim().is_empty() {
         let _ = s.push_str(HOME_NAME);
@@ -452,7 +453,7 @@ const SCROLL: i32 = 50;
 
 impl Ui {
     fn cfg(&self) -> Prefs {
-        self.m_edit.unwrap_or_else(|| Prefs::of(&shared::settings()))
+        self.m_edit.unwrap_or_else(|| shared::with_settings(Prefs::of))
     }
 
     /// Use these settings now (at boot, and as the menu changes them).
@@ -488,15 +489,13 @@ impl Ui {
     /// Save what the menu changed.
     fn commit(&mut self) {
         if let Some(p) = self.m_edit.take() {
-            let mut s = shared::settings();
-            p.write(&mut s);
-            shared::save_soon(s, false);
+            shared::update_soon(|s| p.write(s), false);
         }
     }
 
     /// Use the saved settings (at boot).
     pub(super) fn apply_saved(&mut self) {
-        self.apply(&Prefs::of(&shared::settings()));
+        self.apply(&shared::with_settings(Prefs::of));
     }
 
     pub(super) fn menu_open(&mut self) {
@@ -650,15 +649,22 @@ impl Ui {
                     Some(i) => {
                         // Auto (row 1) or a network by its name.
                         let pick = if i == 1 { "" } else { w[i].1.split('\t').next().unwrap_or("") };
-                        let mut s = shared::settings();
-                        if let Some(p) = self.m_edit.take() {
-                            p.write(&mut s);
+                        let edit = self.m_edit.take();
+                        let changed = shared::with_settings(|s| s.wifi_pick.as_str() != pick);
+                        if edit.is_some() || changed {
+                            shared::update_soon(
+                                |s| {
+                                    if let Some(p) = edit {
+                                        p.write(s);
+                                    }
+                                    s.wifi_pick.clear();
+                                    let _ = s.wifi_pick.push_str(pick);
+                                },
+                                false,
+                            );
                         }
-                        if s.wifi_pick.as_str() != pick {
+                        if changed {
                             log::info!("menu: Wi-Fi {}", if pick.is_empty() { "Auto" } else { pick });
-                            s.wifi_pick.clear();
-                            let _ = s.wifi_pick.push_str(pick);
-                            shared::save_soon(s, false);
                             // Join again unless Auto keeps the network in use.
                             if !pick.is_empty() || shared::wifi_now().is_empty() {
                                 shared::WIFI_REJOIN.signal(());
@@ -735,13 +741,17 @@ impl Ui {
                         // 1 restarts, 2 restarts into setup mode (the
                         // setup hotspot, like the 5 s hold).
                         if i >= 1 {
-                            let mut s = shared::settings();
-                            if let Some(p) = self.m_edit.take() {
-                                p.write(&mut s);
-                            }
-                            s.force_setup = i == 2;
+                            let edit = self.m_edit.take();
                             log::info!("menu: restarting{}", if i == 2 { " into setup mode" } else { "" });
-                            shared::save_soon(s, true);
+                            shared::update_soon(
+                                |s| {
+                                    if let Some(p) = edit {
+                                        p.write(s);
+                                    }
+                                    s.force_setup = i == 2;
+                                },
+                                true,
+                            );
                         }
                     } else {
                         self.choose(item, i);
@@ -926,7 +936,7 @@ impl Ui {
     /// "How shall we start?": the knob picks, a tap starts; the last choice
     /// starts by itself after 10 s untouched.
     pub(super) async fn chooser(&mut self, panel: &mut Panel, fb: &mut Frame) {
-        let saved = shared::settings().start_mode;
+        let saved = shared::with_settings(|s| s.start_mode);
         let mut sel = MODE_ORDER.iter().position(|m| *m == saved).unwrap_or(0);
         let list = CHOICES;
         let mut at = Instant::now();
@@ -960,9 +970,7 @@ impl Ui {
         let mode = MODE_ORDER[sel];
         log::info!("start: {}", MODE_NAMES[mode as usize]);
         if mode != saved {
-            let mut s = shared::settings();
-            s.start_mode = mode;
-            shared::save_soon(s, false);
+            shared::update_soon(|s| s.start_mode = mode, false);
         }
         radio::start(mode);
     }

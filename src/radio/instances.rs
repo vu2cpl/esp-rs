@@ -132,11 +132,14 @@ pub fn fetch() {
 /// links reconnect to it at once. Called from the UI (core 1): the save
 /// itself happens on core 0.
 pub fn choose(url: &str) {
-    let mut s = crate::shared::settings();
-    s.uber_server.clear();
-    let _ = s.uber_server.push_str(url);
+    crate::shared::update_soon(
+        |s| {
+            s.uber_server.clear();
+            let _ = s.uber_server.push_str(url);
+        },
+        false,
+    );
     log::info!("receivers: chosen {}", if url.is_empty() { "home" } else { url });
-    crate::shared::save_soon(s, false);
     OFFER.store(false, Ordering::Relaxed);
     RECONNECT.signal(());
 }

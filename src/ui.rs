@@ -340,7 +340,7 @@ impl Ui {
         panel.brightness(lit);
         if hw::woke_from_sleep() {
             // The knob woke the dial: straight back to what it was on.
-            radio::start(shared::settings().start_mode);
+            radio::start(shared::with_settings(|s| s.start_mode));
         } else {
             self.chooser(&mut panel, &mut fb).await;
         }
@@ -600,10 +600,8 @@ impl Ui {
             }
             Event::Hold5s => {
                 hw::HAPTIC.signal(Buzz::Click);
-                let mut st = shared::settings();
-                st.force_setup = true;
                 log::info!("5 s hold: restarting into setup mode");
-                shared::save_soon(st, true);
+                shared::update_soon(|st| st.force_setup = true, true);
             }
         }
     }

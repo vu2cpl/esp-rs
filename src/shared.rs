@@ -26,6 +26,27 @@ pub fn settings() -> Settings {
     SETTINGS.lock(|s| s.borrow().clone().unwrap_or_default())
 }
 
+/// Read the settings in place, without a copy (a whole copy is ~1.7 KB:
+/// two of them overflowed the UI core's stack on 2026-11-27).
+pub fn with_settings<R>(f: impl FnOnce(&Settings) -> R) -> R {
+    // Loaded by `init` before any task starts.
+    SETTINGS.lock(|s| f(s.borrow().as_ref().expect("settings loaded")))
+}
+
+/// Change the settings in place, use them now and save them from core 0
+/// (like [`save_soon`], without a copy on the caller's stack).
+pub fn update_soon(f: impl FnOnce(&mut Settings), restart: bool) {
+    SETTINGS.lock(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            f(st);
+        }
+    });
+    if restart {
+        RESTART.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+    SAVE.signal(());
+}
+
 /// A save waiting for [`save_task`], and whether to restart after it.
 static SAVE: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
 static RESTART: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

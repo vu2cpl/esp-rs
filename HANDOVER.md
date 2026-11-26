@@ -861,6 +861,21 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, choosing a Wi-Fi network crashed the UI core (fixed,
+    flashed, booted clean; the tap not yet retried):** "write to the stack
+    guard value on AppCpu" at the tap in the Wi-Fi list: `wifi_rows` and the
+    pick each cloned the whole `Settings` (~1.7 KB, `clone` frame 1.3 KB)
+    on core 1's 20 KB stack, on top of the UI task's 8.2 KB frame and
+    `on_event`'s 4.5 KB. New `shared::with_settings(|s| ..)` (read in place)
+    and `shared::update_soon(|s| .., restart)` (edit in place, save on core
+    0); every UI-side `shared::settings()` / `save_soon` now uses them
+    (menu, 5 s hold, chooser, receiver choice, `Server::current`). Frames
+    from objdump `entry a1, N`: `on_event` 4544 -> 1248, `wifi_rows` 2480
+    -> 1296; `commit`, `cfg`, `recv_name`, `wifi_label` no longer have big
+    frames. The tap path is ~10.7 KB of 20 KB (was ~16.6 plus executor).
+    Note: `settings::read_slot` still has a 4160 B frame (esp-storage's
+    unaligned fallback buffer is reserved even when unused); it runs on
+    core 0's save task only.
   - **2026-11-27, choose the Wi-Fi network on the dial (flashed, booted
     clean; choosing not yet tried by Manoj):** he asked "where is the option
     to select wifi network? i need that". Dial menu row **Wi-Fi** (item

@@ -72,7 +72,7 @@ impl Server {
 
     /// The setting as saved now.
     pub fn current() -> Server {
-        Server::parse(crate::shared::settings().uber_server.as_str())
+        crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()))
     }
 
     /// The `Host:` header's value.
