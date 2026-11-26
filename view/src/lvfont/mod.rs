@@ -7,12 +7,14 @@
 mod m12;
 mod m14;
 mod m16;
+mod m20;
 mod m40;
 mod m48;
 
 pub use m12::M12;
 pub use m14::M14;
 pub use m16::M16;
+pub use m20::M20;
 pub use m40::M40;
 pub use m48::M48;
 

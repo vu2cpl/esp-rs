@@ -179,7 +179,7 @@ and spectrum share one session, as the web page does.
 row opens the list of receivers: your home one, then every public UberSDR
 receiver from `instances.ubersdr.org`, **closest first** (the directory
 gives each one's distance from where the dial connects, so it re-sorts by
-itself away from home), with free places / places. Tap one to listen: it
+itself away from home), with free places / places. Turn to one and tap LISTEN: it
 is saved and the dial reconnects without a restart. While the list loads
 over the tunnel the sound stops for a couple of seconds. If the chosen
 receiver cannot be reached twice in a row, the list opens by itself.
@@ -218,10 +218,15 @@ Flex and the dashboard) as a peer of its own.
   Wi-Fi). Turn the knob to choose, tap to start; untouched, the last choice
   starts after 10 s. After deep sleep the dial goes straight back to it.
 - **Menu:** the cog at the bottom right of the UberSDR screen, or the
-  bottom status line (with its cog) on the Flex and HA pages. Swipe or turn
-  the knob to scroll; tap a row for its choices (the knob steps through
-  them too; a choice applies at once). Close, or a tap on the title or
-  under the list, goes back. Rows:
+  bottom status line (with its cog) on the Flex and HA pages. The lists
+  (this menu, the Wi-Fi networks, the receivers) are rollers, as madpsy's
+  receiver picker: the chosen row sits in a cyan band in the middle, the
+  rows above and below fade towards the ends, its value shows under it and
+  a pill at the bottom says what a tap does; a mark on the right rim shows
+  where you are in the list. Turn the knob or swipe to move the band; tap
+  the band or the pill to open the row (its choices: the knob steps
+  through them too, a choice applies at once); tap another row to move the
+  band there. Close, or a tap on the title, goes back. Rows:
   - **The first three rows switch the dial** to the modes it is not in:
     Flex Controller, Flex TRX, Uber Controller, Uber Receiver. The switch
     is immediate, no restart.
@@ -324,7 +329,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/hw.rs` | Knob, CST816 touch, DRV2605 haptic, LED ring |
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
 | `src/ui/menu.rs` | The menu, start-up chooser, screen saver and sleep |
-| `view/src/uber_menu.rs` | Drawing of the menu list, its choice sheets and the start-up chooser (madpsy's sizes) |
+| `view/src/uber_menu.rs` | Drawing of the menu lists (rollers, as madpsy's receiver picker), their choice sheets and the start-up chooser (madpsy's sizes) |
 | `view/` | `dial-view` crate: HA model, colours/fonts, icons, HA screens and knob/tap rules, shared with the renderer |
 | `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
 | `src/radio/flex.rs` | Flex SmartSDR API link (Controller: AetherSDR's slice; TRX: its own GUI client, PTT) |

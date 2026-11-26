@@ -2,14 +2,14 @@
 //! `src/ui/menu.cpp` and `src/ui/screen_mode_select.cpp`), drawn as the
 //! UberSDR screen is: whole, into the frame, with his sizes and colours.
 //!
-//! - The list: title at the top, rows of icon + title (+ the current value
-//!   under it), scrolled by the knob; a Close row last.
+//! - The list: a roller, as his receiver picker: the knob moves the
+//!   chosen row; its value under it and a pill that does it.
 //! - A setting's sheet: its title, its choices as round buttons in one or
 //!   two rows, the current one filled; a round X at the bottom goes back.
 //! - The chooser: a title, "How shall we start?", round choices side by
 //!   side, the last one picked already highlighted.
 
-use crate::lvfont::{LvFont, M12, M14, M16, M40, Surface, hex565};
+use crate::lvfont::{LvFont, M12, M14, M16, M20, M40, Surface, hex565};
 use crate::uber_view::{ACCENT, ACCENT2, BAD, BG, DIM, EDGE, OK, PANEL, TEXT, rbox};
 
 /// One row of the list.
@@ -22,38 +22,28 @@ pub struct Row<'a> {
     pub value: Option<&'a str>,
 }
 
-/// The list's box (his 252 x 250 at centre (0, 6), 25 px side padding).
-pub const LIST_Y0: i32 = 61;
-pub const LIST_Y1: i32 = 311;
-const ROW_X: i32 = 79;
-const ROW_W: i32 = 202;
-const ROW_GAP: i32 = 6;
-
-/// A row's height: one text line or two, plus 10 px padding top and bottom.
-pub fn row_h(r: &Row) -> i32 {
-    if r.value.is_some() { 2 * M16.line_height + 2 + 20 } else { M16.line_height + 20 }
-}
-
-/// Total height of the rows (for the scroll limit).
-pub fn content_h(rows: &[Row]) -> i32 {
-    rows.iter().map(|r| row_h(r) + ROW_GAP).sum::<i32>() - ROW_GAP
-}
-
-/// The row under (x, y), with the list scrolled by `scroll` px.
-pub fn row_at(rows: &[Row], scroll: i32, x: i32, y: i32) -> Option<usize> {
-    if !(ROW_X..ROW_X + ROW_W).contains(&x) || !(LIST_Y0..LIST_Y1).contains(&y) {
-        return None;
-    }
-    let mut top = LIST_Y0 - scroll;
-    for (i, r) in rows.iter().enumerate() {
-        let h = row_h(r);
-        if (top..top + h).contains(&y) {
-            return Some(i);
-        }
-        top += h + ROW_GAP;
-    }
-    None
-}
+/// The lists are rollers, as madpsy's receiver picker
+/// (`screen_picker.cpp`; Manoj, 2026-11-27: "look at how uber shows the
+/// receiver list"): the chosen row in the middle in a cyan band, 20 px
+/// white; the others 16 px dim above and below it, fading towards the
+/// ends; the knob moves the band. Under it the row's value, its state
+/// ("in use", "44/50") and a pill that does it.
+const TITLE_Y: i32 = 30;
+pub const ROLL_Y0: i32 = 50;
+pub const ROLL_Y1: i32 = 232;
+const ROLL_X: i32 = 35;
+const ROLL_W: i32 = 290;
+/// The band's centre, and the step from row to row (16 px line + 8).
+const CY: i32 = (ROLL_Y0 + ROLL_Y1) / 2;
+const PITCH: i32 = 18 + 8;
+/// The band: the 20 px line + 8.
+const BAND_H: i32 = 22 + 8;
+/// Rows drawn each side of the band.
+pub const SIDE: usize = 3;
+const DETAIL_Y: i32 = 240;
+const STATE_Y: i32 = 262;
+/// The pill: centre x, top, width, height.
+pub const PILL: (i32, i32, i32, i32) = (180, 282, 140, 44);
 
 fn fill<S: Surface + ?Sized>(fb: &mut S) {
     let bg = hex565(BG);
@@ -78,68 +68,179 @@ fn lines<S: Surface + ?Sized>(fb: &mut S, f: &LvFont, s: &str, cx: i32, cy: i32,
     }
 }
 
-/// Clip to the list box, and to the left of x = `.1` (text stays inside
-/// its row).
-struct ListClip<'a, S: Surface + ?Sized>(&'a mut S, i32);
+/// Clip to the roller's box.
+struct RollClip<'a, S: Surface + ?Sized>(&'a mut S);
 
-impl<S: Surface + ?Sized> Surface for ListClip<'_, S> {
+impl<S: Surface + ?Sized> Surface for RollClip<'_, S> {
     fn get(&self, x: i32, y: i32) -> u16 {
         self.0.get(x, y)
     }
     fn set(&mut self, x: i32, y: i32, c: u16) {
-        if (LIST_Y0..LIST_Y1).contains(&y) && x < self.1 {
+        if (ROLL_Y0..ROLL_Y1).contains(&y) && (ROLL_X..ROLL_X + ROLL_W).contains(&x) {
             self.0.set(x, y, c);
         }
     }
     fn rows(&self) -> (i32, i32) {
         let (a, b) = self.0.rows();
-        (a.max(LIST_Y0), b.min(LIST_Y1))
+        (a.max(ROLL_Y0), b.min(ROLL_Y1))
     }
 }
 
-/// The menu list, scrolled by `scroll` px.
-pub fn list<S: Surface + ?Sized>(fb: &mut S, title: &str, title_col: u32, rows: &[Row], scroll: i32) {
+/// Where the row `d` rows from the band sits: its centre y.
+fn row_cy(d: i32) -> i32 {
+    CY + d * PITCH + d.signum() * (BAND_H - PITCH) / 2
+}
+
+/// Icon + title, cut with "..." to fit `w`.
+fn label(r: &Row, f: &LvFont, w: i32) -> heapless::String<64> {
+    let title = r.title.split('\t').next().unwrap_or("");
+    let mut s: heapless::String<64> = heapless::String::new();
+    if !r.icon.is_empty() {
+        let _ = s.push_str(r.icon);
+        let _ = s.push_str("  ");
+    }
+    for ch in title.chars() {
+        if s.push(ch).is_err() {
+            break;
+        }
+    }
+    if f.width(&s) > w {
+        while s.pop().is_some() && f.width(&s) + f.width("...") > w {}
+        let _ = s.push_str("...");
+    }
+    s
+}
+
+/// A list as a roller. `rows[k]` is row `first + k` of a list of `total`
+/// (a window of a long list, the receivers); `sel` is the chosen row (of
+/// the whole list). `action` is the pill's text.
+#[allow(clippy::too_many_arguments)]
+pub fn roller<S: Surface + ?Sized>(
+    fb: &mut S,
+    title: &str,
+    title_col: u32,
+    rows: &[Row],
+    first: usize,
+    sel: usize,
+    total: usize,
+    action: &str,
+) {
     fill(fb);
-    centre(fb, &M14, title, 180, 26, title_col);
-    let mut c = ListClip(fb, i32::MAX);
-    let mut top = LIST_Y0 - scroll;
-    // Text ends this far inside the row.
-    let text_x1 = ROW_X + ROW_W - 10;
-    for r in rows {
-        let h = row_h(r);
-        if top + h > LIST_Y0 && top < LIST_Y1 {
-            c.1 = i32::MAX;
-            // A 1 px border on the bottom side only (the theme's list button).
-            rbox(&mut c, ROW_X, top, ROW_W, h, 12, EDGE, 255, None, 0);
-            rbox(&mut c, ROW_X, top, ROW_W, h - 1, 12, PANEL, 255, None, 0);
-            // Icons in a fixed column, so the titles line up.
-            centre(&mut c, &M16, r.icon, ROW_X + 15 + 9, top + h / 2 - M16.line_height / 2, TEXT);
-            let tx = ROW_X + 15 + 18 + 12;
-            c.1 = text_x1;
-            // A title "left\tright": the right part sits at the row's right
-            // edge, dimmed (the receiver list's free places).
-            let (title, right) = r.title.split_once('\t').unwrap_or((r.title, ""));
-            if !right.is_empty() {
-                let w = M14.width(right);
-                M14.draw(&mut c, right, text_x1 - w, top + 11, hex565(DIM), 255);
-                c.1 = text_x1 - w - 6;
+    centre(fb, &M14, title, 180, TITLE_Y, title_col);
+    {
+        let mut c = RollClip(fb);
+        rbox(&mut c, ROLL_X, CY - BAND_H / 2, ROLL_W, BAND_H, 12, ACCENT, 51, None, 0);
+        for (k, r) in rows.iter().enumerate() {
+            let d = (first + k) as i32 - sel as i32;
+            if d.unsigned_abs() as usize > SIDE {
+                continue;
             }
-            let r = &Row { icon: r.icon, title, value: r.value };
-            match r.value {
-                Some(v) => {
-                    M16.draw(&mut c, r.title, tx, top + 10, hex565(TEXT), 255);
-                    c.1 = text_x1;
-                    let mut one: heapless::String<32> = heapless::String::new();
-                    for ch in v.chars() {
-                        let _ = one.push(if ch == '\n' { ' ' } else { ch });
-                    }
-                    M16.draw(&mut c, &one, tx, top + 10 + M16.line_height + 2, hex565(DIM), 255);
-                }
-                None => M16.draw(&mut c, r.title, tx, top + 10, hex565(TEXT), 255),
+            let y = row_cy(d);
+            if d == 0 {
+                let l = label(r, &M20, ROLL_W - 24);
+                M20.draw(&mut c, &l, 180 - M20.width(&l) / 2, y - M20.line_height / 2, hex565(TEXT), 255);
+            } else {
+                // Fainter towards the ends, so the way on is plain.
+                let opa = [255, 230, 150, 80][d.unsigned_abs() as usize];
+                let l = label(r, &M16, ROLL_W - 24);
+                M16.draw(&mut c, &l, 180 - M16.width(&l) / 2, y - M16.line_height / 2, hex565(DIM), opa);
             }
         }
-        top += h + ROW_GAP;
     }
+    // The chosen row's value (one line; a sheet's "\n" is a space) and
+    // its state.
+    if let Some(r) = sel.checked_sub(first).and_then(|k| rows.get(k)) {
+        if let Some(v) = r.value {
+            let mut t: heapless::String<64> = heapless::String::new();
+            for ch in v.chars().map(|c| if c == '\n' { ' ' } else { c }) {
+                if t.push(ch).is_err() || M16.width(&t) > 250 {
+                    t.pop();
+                    break;
+                }
+            }
+            centre(fb, &M16, &t, 180, DETAIL_Y, ACCENT);
+        }
+        if let Some((_, st)) = r.title.split_once('\t') {
+            let col = if st == "full" { BAD } else { OK };
+            centre(fb, &M12, st, 180, STATE_Y, col);
+        }
+    }
+    let (px, py, pw, ph) = PILL;
+    rbox(fb, px - pw / 2, py, pw, ph, ph / 2, ACCENT, 51, Some(ACCENT), 2);
+    centre(fb, &M16, action, px, py + ph / 2 - M16.line_height / 2, ACCENT);
+    pos_arc(fb, sel, total);
+}
+
+/// What a tap on the roller hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// A row (of the whole list): the band's does it, another one moves
+    /// the band to it.
+    Row(usize),
+    /// The pill.
+    Action,
+    /// Inside the roller but on no row.
+    Nothing,
+    /// The title: close the menu.
+    Outside,
+}
+
+/// The tap at (x, y) on a roller of `total` rows with `sel` chosen.
+pub fn roller_hit(sel: usize, total: usize, x: i32, y: i32) -> Hit {
+    let (px, py, pw, ph) = PILL;
+    if (px - pw / 2 - 8..px + pw / 2 + 8).contains(&x) && (py - 6..py + ph + 10).contains(&y) {
+        return Hit::Action;
+    }
+    if (ROLL_Y0..ROLL_Y1).contains(&y) {
+        for d in -(SIDE as i32)..=SIDE as i32 {
+            let h = if d == 0 { BAND_H } else { PITCH };
+            if (row_cy(d) - h / 2..row_cy(d) + h / 2 + 1).contains(&y) {
+                let i = sel as i32 + d;
+                return if (0..total as i32).contains(&i) { Hit::Row(i as usize) } else { Hit::Nothing };
+            }
+        }
+        return Hit::Nothing;
+    }
+    if y < ROLL_Y0 { Hit::Outside } else { Hit::Nothing }
+}
+
+/// Where the band is in the list: an arc on the right rim (as the HA
+/// pages have), the whole list a dim track, the band's place in cyan.
+pub fn pos_arc<S: Surface + ?Sized>(fb: &mut S, sel: usize, total: usize) {
+    if total <= 1 {
+        return;
+    }
+    let (y0, y1) = (70, 290);
+    let span = y1 - y0;
+    let len = (span / total as i32).max(18);
+    let t0 = y0 + (span - len) * sel.min(total - 1) as i32 / (total as i32 - 1);
+    let t1 = t0 + len;
+    let (track, thumb) = (hex565(EDGE), hex565(ACCENT));
+    let (r0, r1) = (170i32, 176i32);
+    for y in y0..y1 {
+        let dy = y - 180;
+        let x0 = 180 + isqrt(r0 * r0 - dy * dy);
+        let x1 = 180 + isqrt(r1 * r1 - dy * dy);
+        let c = if (t0..t1).contains(&y) { thumb } else { track };
+        for x in x0..=x1 {
+            fb.set(x, y, c);
+        }
+    }
+}
+
+/// Integer square root (0 for negatives).
+fn isqrt(v: i32) -> i32 {
+    if v <= 0 {
+        return 0;
+    }
+    let mut r = libm::sqrtf(v as f32) as i32;
+    while r * r > v {
+        r -= 1;
+    }
+    while (r + 1) * (r + 1) <= v {
+        r += 1;
+    }
+    r
 }
 
 /// Where a sheet's choices sit: (centre x, centre y, size) each.

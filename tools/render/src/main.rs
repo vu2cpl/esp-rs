@@ -538,11 +538,10 @@ fn main() {
             Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
             Row { icon: "\u{f00d}", title: "Close", value: None },
         ];
-        let max = (m::content_h(&rows) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
         type Draw<'a> = Box<dyn Fn(&mut Canvas) + 'a>;
         let shots: Vec<(&str, &str, Draw)> = vec![
-            ("m1-menu.png", "Menu (cog)", Box::new(|f: &mut Canvas| m::list(f, "C O N T R O L L E R", ACCENT2, &rows, 0))),
-            ("m2-menu-scrolled.png", "Menu, knob turned to the end", Box::new(|f: &mut Canvas| m::list(f, "C O N T R O L L E R", ACCENT2, &rows, max))),
+            ("m1-menu.png", "Menu (cog)", Box::new(|f: &mut Canvas| m::roller(f, "C O N T R O L L E R", ACCENT2, &rows, 0, 3, rows.len(), "OPEN"))),
+            ("m2-menu-scrolled.png", "Menu, knob turned to the end (Close)", Box::new(|f: &mut Canvas| m::roller(f, "C O N T R O L L E R", ACCENT2, &rows, 0, rows.len() - 1, rows.len(), "CLOSE"))),
             ("m3-background.png", "Background sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background", ACCENT2, &["Off", "Waterfall", "Spectrum", "Both"], Some(3)))),
             ("m4-saver.png", "Screen saver sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Screen saver", ACCENT2, &["Dim", "Screen off", "Dim, then\noff", "Spectrum\noff", "Never"], Some(0)))),
             ("m5-speed.png", "Background speed sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background speed", ACCENT2, &["Battery\n5/s", "Smooth\n10/s"], Some(0)))),
@@ -557,7 +556,7 @@ fn main() {
             ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
                 r[2] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
-                m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
+                m::roller(f, "R E C E I V E R", ACCENT2, &r, 0, 0, r.len(), "SWITCH")
             })),
             ("m13-receivers.png", "Receivers: closest first (home, then the public list by distance)", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -568,7 +567,7 @@ fn main() {
                     Row { icon: "\u{f028}", title: "SV1BTL\t49/50", value: Some("5972 km  Athens, GR") },
                     Row { icon: "\u{f028}", title: "YO3IVV\tfull", value: Some("6034 km  Brebu, Prahova, Romania") },
                 ];
-                m::list(f, "R E C E I V E R S   75", ACCENT2, &r, 0)
+                m::roller(f, "R E C E I V E R S   75", ACCENT2, &r, 0, 3, r.len(), "LISTEN")
             })),
             ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -576,7 +575,7 @@ fn main() {
                     Row { icon: "\u{f1eb}", title: "VU2CPL  home\tin use", value: Some("<ubersdr-host>") },
                     Row { icon: "\u{f021}", title: "Public list", value: Some("fetching... 0") },
                 ];
-                m::list(f, "R E C E I V E R S", ACCENT2, &r, 0)
+                m::roller(f, "R E C E I V E R S", ACCENT2, &r, 0, 1, r.len(), "LISTEN")
             })),
             ("m16-receivers-end.png", "Receivers: the far end of the list", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -585,7 +584,7 @@ fn main() {
                     Row { icon: "\u{f028}", title: "K5JBT\t20/20", value: Some("15206 km  Houston, TX") },
                     Row { icon: "\u{f021}", title: "Public list", value: Some("tap to refresh") },
                 ];
-                m::list(f, "R E C E I V E R S   75", ACCENT2, &r, 0)
+                m::roller(f, "R E C E I V E R S   75", ACCENT2, &r, 0, 1, r.len(), "LISTEN")
             })),
             ("m15-receiver-menu2.png", "Menu in Receiver mode: the new row", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -596,7 +595,7 @@ fn main() {
                     rows[3],
                     rows[4],
                 ];
-                m::list(f, "R E C E I V E R", ACCENT2, &r, 0)
+                m::roller(f, "R E C E I V E R", ACCENT2, &r, 0, 1, r.len(), "OPEN")
             })),
             ("m11-mic.png", "Mic test, listening", Box::new(|f: &mut Canvas| m::mic_test(f, -38.0, -21.0, m::MicState::Listening, 0.0))),
             ("m12-mic-rec.png", "Mic test, recording", Box::new(|f: &mut Canvas| m::mic_test(f, -30.0, -12.0, m::MicState::Recording, 1.4))),
@@ -604,7 +603,7 @@ fn main() {
                 let mut r = rows;
                 r[0] = Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") };
                 r[1] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
-                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 0, r.len(), "SWITCH")
             })),
             ("m17-flex-menu-vpn.png", "Menu on the Flex screen: the VPN switch", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -615,7 +614,7 @@ fn main() {
                     rows[3],
                     rows[4],
                 ];
-                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 3, r.len(), "OPEN")
             })),
             ("m18-vpn-sheet.png", "VPN tunnel sheet", Box::new(|f: &mut Canvas| m::sheet(f, "VPN tunnel", ACCENT2, &["Off", "Auto", "Always"], Some(1)))),
             ("m19-menu-wifi.png", "Menu: the Wi-Fi row (before Restart)", Box::new(|f: &mut Canvas| {
@@ -626,7 +625,7 @@ fn main() {
                     Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
                     Row { icon: "\u{f00d}", title: "Close", value: None },
                 ];
-                m::list(f, "S E T T I N G S", ACCENT, &r, 0)
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
             })),
             ("m20-wifi-list.png", "Wi-Fi list: tap one to join it", Box::new(|f: &mut Canvas| {
                 let r = [
@@ -636,7 +635,7 @@ fn main() {
                     Row { icon: "\u{f1eb}", title: "Phone hotspot", value: Some("-48 dBm") },
                     Row { icon: "\u{f1eb}", title: "MacBook", value: Some("not heard") },
                 ];
-                m::list(f, "W I - F I", ACCENT, &r, 0)
+                m::roller(f, "W I - F I", ACCENT, &r, 0, 2, r.len(), "JOIN")
             })),
         ];
         let mut sheet = Canvas::new(cols * tw, shots.len().div_ceil(cols) * th, Rgb565::new(3, 6, 4));

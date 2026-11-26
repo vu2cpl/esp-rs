@@ -291,20 +291,22 @@ fn recv_name() -> heapless::String<64> {
     s
 }
 
-/// How far the Wi-Fi list scrolls.
-fn wifi_max() -> i32 {
+/// The Wi-Fi list's row in use now: Auto, or the chosen network.
+fn wifi_sel() -> i32 {
     let w = wifi_rows();
-    let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
-        w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
-    (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0)
+    let pick = shared::with_settings(|s| s.wifi_pick.clone());
+    if pick.is_empty() {
+        return 1;
+    }
+    w.iter().position(|r| r.1.split('\t').next() == Some(pick.as_str())).unwrap_or(1) as i32
 }
 
 /// The home receiver (the setting left blank) in the receiver list.
 const HOME_NAME: &str = "VU2CPL  home";
 /// Rows of the receiver list before the public ones: Back, home.
 const RECV_HEAD: usize = 2;
-/// The most rows of it on the screen at once.
-const RECV_WIN: usize = 8;
+/// The most rows of it on the screen at once (the band and three each side).
+const RECV_WIN: usize = 2 * m::SIDE + 1;
 
 /// The receiver list's row `i`: (icon, title, value). After the public
 /// receivers comes one row for the list itself (fetching / failed / refresh).
@@ -368,27 +370,6 @@ fn recv_len() -> usize {
     RECV_HEAD + crate::radio::instances::count() + 1
 }
 
-/// Height of a row of the receiver list and the gap under it (all its rows
-/// are two-line ones but Back).
-fn recv_pitch() -> (i32, i32) {
-    let two = Row { icon: "", title: "", value: Some("") };
-    let one = Row { icon: "", title: "", value: None };
-    let gap = m::content_h(&[two, two]) - 2 * m::row_h(&two);
-    (m::row_h(&one) + gap, m::row_h(&two) + gap)
-}
-
-/// Where row `i` of the receiver list starts (px from the list's top).
-fn recv_top(i: usize) -> i32 {
-    let (first, pitch) = recv_pitch();
-    if i == 0 { 0 } else { first + (i as i32 - 1) * pitch }
-}
-
-/// The first row of the receiver list on the screen when scrolled by `scroll`.
-fn recv_first(scroll: i32) -> usize {
-    let (first, pitch) = recv_pitch();
-    if scroll < first { 0 } else { 1 + ((scroll - first) / pitch) as usize }
-}
-
 /// The settings the menu changes (a copy of the whole [`Settings`] would
 /// cost core 0 stack: the UI task lives in static RAM).
 #[derive(Clone, Copy, Debug)]
@@ -448,8 +429,6 @@ pub(crate) const CHOICES: [Choice<'static>; 4] = [
     Choice { icon: "\u{f028}", title: "RECEIVER", sub: "UberSDR", colour: ACCENT2 },
 ];
 const TITLE_FLEX: &str = "S E T T I N G S";
-/// Knob step in the list (px).
-const SCROLL: i32 = 50;
 
 impl Ui {
     fn cfg(&self) -> Prefs {
@@ -500,7 +479,7 @@ impl Ui {
 
     pub(super) fn menu_open(&mut self) {
         self.menu = Menu::List;
-        self.m_scroll = 0;
+        self.m_sel = 0;
         self.m_dirty = true;
     }
 
@@ -512,24 +491,21 @@ impl Ui {
     }
 
     /// The receiver list, from the menu or (`auto`) because the receiver
-    /// in use could not be reached. Fetches the public list if there is none.
+    /// in use could not be reached. Fetches the public list if there is
+    /// none. The band starts on the receiver in use.
     pub(super) fn receivers_open(&mut self, auto: bool) {
         use crate::radio::instances::{self as inst, State};
         if inst::state() != State::Ready && inst::state() != State::Fetching {
             inst::fetch();
         }
-        self.m_keep = self.m_scroll;
+        self.m_keep = self.m_sel;
         self.menu = Menu::Receivers;
         self.m_auto = auto;
-        self.m_scroll = 0;
+        let cur = crate::net::Server::current();
+        self.m_sel = (0..inst::count())
+            .find(|&i| inst::get(i).is_some_and(|r| crate::net::Server::parse(&r.url) == cur))
+            .map_or(1, |i| (i + RECV_HEAD) as i32);
         self.m_dirty = true;
-    }
-
-    /// How far the receiver list scrolls.
-    fn recv_max(&self) -> i32 {
-        let n = recv_len();
-        let h = recv_top(n - 1) + recv_pitch().1;
-        (h - (m::LIST_Y1 - m::LIST_Y0)).max(0)
     }
 
     /// The receiver list was opened because the receiver was not reached.
@@ -543,22 +519,28 @@ impl Ui {
         }
     }
 
+    /// Rows in the list on the screen now (a roller).
+    fn menu_len(&self) -> usize {
+        match self.menu {
+            Menu::List => order(where_now()).len(),
+            Menu::Receivers => recv_len(),
+            Menu::Wifi => wifi_rows().len(),
+            _ => 0,
+        }
+    }
+
+    /// Move the roller's band `by` rows.
+    fn menu_move(&mut self, by: i32) {
+        let n = self.menu_len() as i32;
+        if n > 0 {
+            self.m_sel = (self.m_sel + by).clamp(0, n - 1);
+        }
+    }
+
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
-            Menu::Receivers => {
-                self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, self.recv_max());
-            }
-            Menu::Wifi => {
-                self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, wifi_max());
-            }
-            Menu::List => {
-                let name = recv_name();
-                let wifi = wifi_label();
-                let r = rows(&self.cfg(), where_now(), &name, &wifi);
-                let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
-                self.m_scroll = (self.m_scroll + dir * SCROLL).clamp(0, max);
-            }
+            Menu::List | Menu::Receivers | Menu::Wifi => self.menu_move(dir),
             Menu::Sheet(item) => {
                 let n = choices(item).len() as i32;
                 if let Some(cur) = current(item, &self.cfg()) {
@@ -572,148 +554,36 @@ impl Ui {
         self.m_dirty = true;
     }
 
-    /// A swipe drags the list with the finger.
+    /// A swipe moves the band a row per finger's row height; dragging
+    /// down brings the rows above into it.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
-        if self.menu == Menu::List {
-            let name = recv_name();
-            let wifi = wifi_label();
-            let r = rows(&self.cfg(), where_now(), &name, &wifi);
-            let max = (m::content_h(&r) - (m::LIST_Y1 - m::LIST_Y0)).max(0);
-            self.m_scroll = (self.m_scroll - dy).clamp(0, max);
-            self.m_dirty = true;
-        } else if self.menu == Menu::Receivers {
-            self.m_scroll = (self.m_scroll - dy).clamp(0, self.recv_max());
-            self.m_dirty = true;
-        } else if self.menu == Menu::Wifi {
-            self.m_scroll = (self.m_scroll - dy).clamp(0, wifi_max());
+        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi) {
+            let rows = (dy + dy.signum() * 13) / 26;
+            self.menu_move(-rows);
             self.m_dirty = true;
         }
     }
 
     pub(super) fn menu_tap(&mut self, x: i32, y: i32) {
-        log::info!("menu: tap {x},{y} in {:?} (scroll {})", self.menu, self.m_scroll);
+        log::info!("menu: tap {x},{y} in {:?} (row {})", self.menu, self.m_sel);
         match self.menu {
             Menu::Off => return,
-            Menu::Receivers => {
-                use crate::radio::instances as inst;
-                // The same rows as drawn: a window of the list.
-                let first = recv_first(self.m_scroll);
-                let cur = crate::net::Server::current();
-                let n = recv_len();
-                let texts: heapless::Vec<_, RECV_WIN> = (first..n.min(first + RECV_WIN)).map(|i| recv_row(i, &cur)).collect();
-                let r: heapless::Vec<Row, RECV_WIN> =
-                    texts.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (first + k > 0).then_some(v.as_str()) }).collect();
-                match m::row_at(&r, self.m_scroll - recv_top(first), x, y).map(|i| i + first) {
-                    Some(0) => {
-                        if self.m_auto {
-                            self.menu_close();
+            Menu::List | Menu::Receivers | Menu::Wifi => {
+                let sel = self.m_sel.max(0) as usize;
+                match m::roller_hit(sel, self.menu_len(), x, y) {
+                    // Another row: the band goes to it.
+                    m::Hit::Row(i) if i != sel => self.m_sel = i as i32,
+                    m::Hit::Row(_) | m::Hit::Action => {
+                        if !self.menu_do(sel) {
                             return;
                         }
-                        self.menu = Menu::List;
-                        self.m_scroll = self.m_keep;
                     }
-                    Some(1) => {
-                        inst::choose("");
+                    // The title: back to the screen under the menu.
+                    m::Hit::Outside => {
                         self.menu_close();
                         return;
                     }
-                    Some(i) if i == n - 1 => {
-                        if inst::state() != inst::State::Fetching {
-                            inst::fetch();
-                            self.m_scroll = 0;
-                        }
-                    }
-                    Some(i) => {
-                        if let Some(rx) = inst::get(i - RECV_HEAD) {
-                            inst::choose(&rx.url);
-                            self.menu_close();
-                        }
-                        return;
-                    }
-                    None if !(m::LIST_Y0..m::LIST_Y1).contains(&y) => {
-                        self.menu_close();
-                        return;
-                    }
-                    None => return,
-                }
-            }
-            Menu::Wifi => {
-                let w = wifi_rows();
-                let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
-                    w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
-                match m::row_at(&r, self.m_scroll, x, y) {
-                    Some(0) => {
-                        self.menu = Menu::List;
-                        self.m_scroll = self.m_keep;
-                    }
-                    Some(i) => {
-                        // Auto (row 1) or a network by its name.
-                        let pick = if i == 1 { "" } else { w[i].1.split('\t').next().unwrap_or("") };
-                        let edit = self.m_edit.take();
-                        let changed = shared::with_settings(|s| s.wifi_pick.as_str() != pick);
-                        if edit.is_some() || changed {
-                            shared::update_soon(
-                                |s| {
-                                    if let Some(p) = edit {
-                                        p.write(s);
-                                    }
-                                    s.wifi_pick.clear();
-                                    let _ = s.wifi_pick.push_str(pick);
-                                },
-                                false,
-                            );
-                        }
-                        if changed {
-                            log::info!("menu: Wi-Fi {}", if pick.is_empty() { "Auto" } else { pick });
-                            // Join again unless Auto keeps the network in use.
-                            if !pick.is_empty() || shared::wifi_now().is_empty() {
-                                shared::WIFI_REJOIN.signal(());
-                            }
-                        }
-                        self.menu_close();
-                        return;
-                    }
-                    None if !(m::LIST_Y0..m::LIST_Y1).contains(&y) => {
-                        self.menu_close();
-                        return;
-                    }
-                    None => return,
-                }
-            }
-            Menu::List => {
-                let name = recv_name();
-                let wifi = wifi_label();
-                let r = rows(&self.cfg(), where_now(), &name, &wifi);
-                match m::row_at(&r, self.m_scroll, x, y).map(|i| order(where_now())[i]) {
-                    Some(RECV) => self.receivers_open(false),
-                    Some(WIFI) => {
-                        self.m_keep = self.m_scroll;
-                        self.menu = Menu::Wifi;
-                        self.m_scroll = 0;
-                    }
-                    Some(i @ (BACK | SWITCH | SWITCH2)) => {
-                        let mode = switch_row(i, where_now()).3;
-                        log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
-                        self.menu_close();
-                        radio::start(mode);
-                        return;
-                    }
-                    Some(CLOSE) => {
-                        self.menu_close();
-                        return;
-                    }
-                    Some(MIC) => {
-                        crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
-                        self.menu = Menu::Mic;
-                    }
-                    Some(i) => self.menu = Menu::Sheet(i),
-                    // Above or below the list (the title, the empty band):
-                    // back to the UberSDR screen.
-                    None if !(m::LIST_Y0..m::LIST_Y1).contains(&y) => {
-                        self.menu_close();
-                        return;
-                    }
-                    None => return,
+                    m::Hit::Nothing => return,
                 }
             }
             Menu::Mic => {
@@ -766,6 +636,104 @@ impl Ui {
         self.m_dirty = true;
     }
 
+    /// Do row `i` of the list on the screen (the band's, or the pill).
+    /// False when the menu closed (nothing more to draw).
+    fn menu_do(&mut self, i: usize) -> bool {
+        match self.menu {
+            Menu::Receivers => {
+                use crate::radio::instances as inst;
+                let n = recv_len();
+                match i {
+                    0 => {
+                        if self.m_auto {
+                            self.menu_close();
+                            return false;
+                        }
+                        self.menu = Menu::List;
+                        self.m_sel = self.m_keep;
+                    }
+                    1 => {
+                        inst::choose("");
+                        self.menu_close();
+                        return false;
+                    }
+                    _ if i == n - 1 => {
+                        if inst::state() != inst::State::Fetching {
+                            inst::fetch();
+                            self.m_sel = 1;
+                        }
+                    }
+                    _ => {
+                        if let Some(rx) = inst::get(i - RECV_HEAD) {
+                            inst::choose(&rx.url);
+                            self.menu_close();
+                            return false;
+                        }
+                    }
+                }
+            }
+            Menu::Wifi => {
+                if i == 0 {
+                    self.menu = Menu::List;
+                    self.m_sel = self.m_keep;
+                    return true;
+                }
+                // Auto (row 1) or a network by its name.
+                let w = wifi_rows();
+                let pick = if i == 1 { "" } else { w.get(i).map_or("", |r| r.1.split('\t').next().unwrap_or("")) };
+                let edit = self.m_edit.take();
+                let changed = shared::with_settings(|s| s.wifi_pick.as_str() != pick);
+                if edit.is_some() || changed {
+                    shared::update_soon(
+                        |s| {
+                            if let Some(p) = edit {
+                                p.write(s);
+                            }
+                            s.wifi_pick.clear();
+                            let _ = s.wifi_pick.push_str(pick);
+                        },
+                        false,
+                    );
+                }
+                if changed {
+                    log::info!("menu: Wi-Fi {}", if pick.is_empty() { "Auto" } else { pick });
+                    // Join again unless Auto keeps the network in use.
+                    if !pick.is_empty() || shared::wifi_now().is_empty() {
+                        shared::WIFI_REJOIN.signal(());
+                    }
+                }
+                self.menu_close();
+                return false;
+            }
+            Menu::List => match order(where_now()).get(i).copied() {
+                Some(RECV) => self.receivers_open(false),
+                Some(WIFI) => {
+                    self.m_keep = self.m_sel;
+                    self.menu = Menu::Wifi;
+                    self.m_sel = wifi_sel();
+                }
+                Some(item @ (BACK | SWITCH | SWITCH2)) => {
+                    let mode = switch_row(item, where_now()).3;
+                    log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
+                    self.menu_close();
+                    radio::start(mode);
+                    return false;
+                }
+                Some(CLOSE) | None => {
+                    self.menu_close();
+                    return false;
+                }
+                Some(MIC) => {
+                    crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
+                    self.menu = Menu::Mic;
+                }
+                Some(item) => self.menu = Menu::Sheet(item),
+            },
+            _ => {}
+        }
+        true
+    }
+
     /// Draw the menu if it changed; the rows to send.
     pub(super) fn draw_menu(&mut self, fb: &mut Frame) -> (usize, usize) {
         // The waterfall keeps going underneath.
@@ -783,7 +751,6 @@ impl Ui {
             let v = crate::radio::instances::version();
             if v != self.m_seen {
                 self.m_seen = v;
-                self.m_scroll = self.m_scroll.clamp(0, self.recv_max());
                 self.m_dirty = true;
             }
         }
@@ -791,6 +758,9 @@ impl Ui {
             return (0, 0);
         }
         self.m_dirty = false;
+        // The list may have shrunk under the band.
+        self.menu_move(0);
+        let sel = self.m_sel.max(0) as usize;
         let s = self.cfg();
         match self.menu {
             Menu::Off => return (0, 0),
@@ -799,13 +769,19 @@ impl Ui {
                 let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX][at as usize];
                 let name = recv_name();
                 let wifi = wifi_label();
-                m::list(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &rows(&s, at, &name, &wifi), self.m_scroll)
+                let r = rows(&s, at, &name, &wifi);
+                let action = match order(at).get(sel).copied() {
+                    Some(BACK | SWITCH | SWITCH2) => "SWITCH",
+                    Some(CLOSE) => "CLOSE",
+                    _ => "OPEN",
+                };
+                m::roller(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &r, 0, sel, r.len(), action)
             }
             Menu::Receivers => {
                 use core::fmt::Write as _;
-                let first = recv_first(self.m_scroll);
-                let cur = crate::net::Server::current();
                 let n = recv_len();
+                let first = sel.saturating_sub(m::SIDE);
+                let cur = crate::net::Server::current();
                 let texts: heapless::Vec<_, RECV_WIN> = (first..n.min(first + RECV_WIN)).map(|i| recv_row(i, &cur)).collect();
                 let r: heapless::Vec<Row, RECV_WIN> =
                     texts.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (first + k > 0).then_some(v.as_str()) }).collect();
@@ -815,13 +791,18 @@ impl Ui {
                 if have > 0 {
                     let _ = write!(title, "   {have}");
                 }
-                m::list(fb, &title, ACCENT2, &r, self.m_scroll - recv_top(first))
+                let action = match sel {
+                    0 => "BACK",
+                    _ if sel == n - 1 => "REFRESH",
+                    _ => "\u{f04b}  LISTEN",
+                };
+                m::roller(fb, &title, ACCENT2, &r, first, sel, n, action)
             }
             Menu::Wifi => {
                 let w = wifi_rows();
                 let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
                     w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
-                m::list(fb, "W I - F I", ACCENT, &r, self.m_scroll)
+                m::roller(fb, "W I - F I", ACCENT, &r, 0, sel, r.len(), if sel == 0 { "BACK" } else { "JOIN" })
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Mic => {

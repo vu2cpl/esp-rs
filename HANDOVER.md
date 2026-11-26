@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-27 · **Status:** tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-11-27 · **Status:** menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -861,6 +861,28 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     works from the home network too), Receiver mode, read the log for
     `net: TLS to ... up in N ms`, `receiver: VU2CPL`, audio lines. Then:
     the receiver picker (`instances.ubersdr.org`), as madpsy's.
+  - **2026-11-27, the menu lists are rollers (flashed, Manoj: "Works"):**
+    he asked for a position cue ("i dont know which way to turn"), turned
+    down full-screen rows that followed the circle and HA-style pills
+    ("back ground is huge and menu items are small"), and pointed at
+    madpsy's receiver picker (`src/ui/screen_picker.cpp`, an lv_roller).
+    The cog menu, the Wi-Fi list and the receiver list now copy it
+    (`view/src/uber_menu.rs` `roller`): title at y 30; roller 290 wide,
+    y 50-232; the chosen row in the middle in a cyan band (20 % opacity,
+    radius 12, Montserrat 20, white); three rows each side, 16 px dim,
+    fading towards the ends; under it the row's value in cyan, its state
+    in green ("in use", "44/50"; red "full"); a pill at the bottom says
+    what a tap does (OPEN / SWITCH / CLOSE / JOIN / LISTEN / BACK /
+    REFRESH); a cyan mark on the right rim shows where the band is in the
+    list. `Ui::m_scroll` (px) became `m_sel` (a row): knob = one row,
+    swipe = one row per 26 px, tap on the band or pill = do it, tap on
+    another row = move the band there, tap on the title = close. The
+    receiver list opens on the receiver in use, the Wi-Fi list on the
+    chosen network (or Auto). Montserrat 20 is LVGL 9.2.2's
+    `lv_font_montserrat_20.c` converted by `tools/lvfont/convert.py`
+    (`view/src/lvfont/m20.*`; madpsy's own `font_latin_20` has no ASCII).
+    Core 0 stack 19296 (-16 B); UI `draw` frame 3024 B. The setting sheets
+    and the mic test are unchanged.
   - **2026-11-27, a panic restarts the dial (flashed, tested):** Manoj
     agreed ("Yes, add it"). esp-backtrace feature `custom-halt`; main.rs
     `custom_halt()` prints "panic: restarting in 2 s", waits 2 s (no tight

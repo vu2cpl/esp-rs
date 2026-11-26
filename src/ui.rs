@@ -139,14 +139,14 @@ pub struct Ui {
     digit_mult: i32,
     /// LED ring SNR level (its own smoothing).
     led_level: f32,
-    /// The UberSDR screen's menu (the cog), list scroll (px), redraw, and
-    /// settings changed but not yet saved.
+    /// The UberSDR screen's menu (the cog), the list's chosen row (the
+    /// roller's band), redraw, and settings changed but not yet saved.
     menu: Menu,
-    m_scroll: i32,
+    m_sel: i32,
     m_dirty: bool,
     m_edit: Option<menu::Prefs>,
     /// The receiver list: opened by itself (Back closes the menu), the
-    /// menu's scroll to go back to, and the list version drawn.
+    /// menu's chosen row to go back to, and the list version drawn.
     m_auto: bool,
     m_keep: i32,
     m_seen: u32,
@@ -227,7 +227,7 @@ impl Ui {
             digit_mult: 1,
             led_level: -5.0,
             menu: Menu::Off,
-            m_scroll: 0,
+            m_sel: 0,
             m_dirty: false,
             m_edit: None,
             m_auto: false,
