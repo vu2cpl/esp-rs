@@ -332,9 +332,9 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str(if crate::SITE { "\" placeholder=\"https://rf.siritech.net\"></label>" } else { "\" placeholder=\"http://192.168.1.x:8874\"></label>" });
     let _ = p.push_str("</fieldset><fieldset><legend>This dial</legend><label>Your callsign or name <small>(names the dial: Bluetooth, the Flex station, the setup hotspot)</small><input name=callsign maxlength=12 value=\"");
     esc(p, &st.callsign);
-    let _ = p.push_str("\" placeholder=\"VU2CPL\"></label><label>Your locator <small>(Maidenhead, e.g. MK83 or JO62qm: the receiver list shows distances from it, closest first)</small><input name=locator maxlength=6 value=\"");
+    let _ = p.push_str("\" placeholder=\"VU2CPL\"></label><label>Your locator <small>(Maidenhead, e.g. JO62 or JO62qm: the receiver list shows distances from it, closest first)</small><input name=locator maxlength=6 value=\"");
     esc(p, &st.locator);
-    let _ = p.push_str("\" placeholder=\"MK83\"></label></fieldset>");
+    let _ = p.push_str("\" placeholder=\"JO62\"></label></fieldset>");
     // The TX screen's meters (`meters.rs`): LP-700-Server (LP-500 / LP-700)
     // and spe-remote. The site build has no shack default behind a blank.
     if crate::SITE {

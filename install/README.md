@@ -53,7 +53,7 @@ It asks, in order:
    Controller, UberSDR Receiver or OWRX Receiver.
 4. The Flex radio's IP (blank = discovery on the same subnet).
 5. UberSDR and OpenWebRX servers (both may be blank), and your Maidenhead
-   locator (`MK83` or `JO62qm`): the OpenWebRX list's distances.
+   locator (`JO62` or `JO62qm`): the OpenWebRX list's distances.
 6. Optional extras, each `[y/N]`: the LP-500 / LP-700 wattmeter
    (LP-700-Server address), the SPE amplifier (spe-remote address),
    WireGuard (reads the dial's `.conf` file, or type the values) and

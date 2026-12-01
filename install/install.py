@@ -474,7 +474,7 @@ def questions(settings_only):
     cfg["uber_server"] = ask_fit("uber_server", "UberSDR server (e.g. http://192.168.1.50:8080)")
     cfg["owrx_server"] = ask_fit("owrx_server", "OpenWebRX server (e.g. https://rf.siritech.net)")
     while True:
-        loc = ask_fit("locator", "Your Maidenhead locator, for receiver distances (e.g. MK83 or JO62qm; blank = none)")
+        loc = ask_fit("locator", "Your Maidenhead locator, for receiver distances (e.g. JO62 or JO62qm; blank = none)")
         if not loc or re.fullmatch(r"[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?", loc):
             cfg["locator"] = loc
             break

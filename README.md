@@ -387,7 +387,7 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 5. **This dial:** your **callsign or name** names the dial: "VU2CPL Knob
    Dial" on Bluetooth, on the UberSDR page and on the start-up chooser,
    `VU2CPL-Dial` as the station on the Flex, `vu2cpl-dial` on the router
-   and the setup hotspot above. Your **locator** (Maidenhead, `MK83` or
+   and the setup hotspot above. Your **locator** (Maidenhead, `JO62` or
    `JO62qm`) orders the OpenWebRX receiver list by distance; blank = no
    distances.
 6. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack

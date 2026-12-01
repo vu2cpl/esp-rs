@@ -1023,7 +1023,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       page "This dial", installer): the OpenWebRX list's distances come
       from it (`settings::locator_pos`, the square's middle) instead of a
       fixed home position in the code. Blank = no distances, list as it
-      comes. Shack default from `shack.env` (JO62qm).
+      comes. Shack default from `shack.env` (the 6-character square).
     - **Callsign setting** (`callsign`, up to 12 characters; installer asks
       it first): `src/name.rs` names the dial: "VU2CPL Knob Dial"
       (Bluetooth, UberSDR page, start-up chooser), "VU2CPL  home" (the home

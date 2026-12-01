@@ -70,7 +70,7 @@ pub struct Settings {
     /// OWRX Receiver mode's OpenWebRX receiver (`net::Server::parse_owrx`);
     /// blank = the shack's OpenWebRX+.
     pub owrx_server: String<72>,
-    /// Where the dial is, as a Maidenhead locator (`MK83` or `JO62qm`):
+    /// Where the dial is, as a Maidenhead locator (`JO62` or `JO62qm`):
     /// the OpenWebRX list is ordered by distance from it. Blank = no
     /// distances (the list as it comes).
     pub locator: String<8>,

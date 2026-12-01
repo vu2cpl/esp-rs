@@ -195,7 +195,10 @@ fn opus() {
 /// key: blank, and the shack build then behaves like a blank setting.
 fn shack() {
     println!("cargo:rerun-if-changed=shack.env");
-    let text = std::fs::read_to_string("shack.env").unwrap_or_default();
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SITE");
+    // The site build never carries the shack's values.
+    let site = std::env::var("CARGO_FEATURE_SITE").is_ok();
+    let text = if site { String::new() } else { std::fs::read_to_string("shack.env").unwrap_or_default() };
     let get = |k: &str| {
         text.lines()
             .filter_map(|l| l.split_once('='))
@@ -207,7 +210,7 @@ fn shack() {
         let o: Vec<u8> = v.split('.').filter_map(|x| x.parse().ok()).collect();
         if o.len() == 4 { [o[0], o[1], o[2], o[3]] } else { [0; 4] }
     };
-    if text.is_empty() && std::env::var("CARGO_FEATURE_SITE").is_err() {
+    if text.is_empty() && !site {
         println!("cargo:warning=shack.env missing: the shack build has no home addresses (copy shack.env.example)");
     }
     let (sink, sink_port) = get("DRY_SINK").split_once(':').map(|(a, b)| (a.to_string(), b.parse::<u16>().unwrap_or(9999))).unwrap_or_default();
