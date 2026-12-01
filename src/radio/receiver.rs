@@ -657,10 +657,10 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         }
         // Audio first: while it has been dropping out, the spectrum's slowest.
         let want_rate = if audio::pressure() { 1 } else { uber::WF_RATE.load(Ordering::Relaxed).max(rx.rate.min(10)) };
-        if want_rate != sent_rate && (want_rate == 1 || sent_rate == 1) {
-            log::info!("receiver: spectrum {} (audio {})", if want_rate == 1 { "slowed" } else { "back" }, if want_rate == 1 { "dropping out" } else { "steady" });
-        }
         if want_rate != sent_rate && last_cmd.elapsed() >= Duration::from_millis(120) {
+            if want_rate == 1 || sent_rate == 1 {
+                log::info!("receiver: spectrum {} (audio {})", if want_rate == 1 { "slowed" } else { "back" }, if want_rate == 1 { "dropping out" } else { "steady" });
+            }
             // The server sends ~10 frames a second; its divisor thins them.
             let div = (10 / want_rate.max(1)).clamp(1, 8);
             let mut m: String<48> = String::new();

@@ -1194,6 +1194,18 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         139-180 audio frames per 10 s (real time), 0-2 underruns. Manoj:
         "Sounds good". Still seen: an occasional `esp_wifi_internal_tx`
         error 257 (no memory for a Wi-Fi send).
+      - Retests the same day: **Flex TRX** connected through the VPN, 8
+        fps pan, RX audio 0 underruns. **Uber Receiver over the tunnel
+        from home**: 1-3 underruns per 10 s, audio in 16 KB records twice a
+        second with ~0.9 s gaps, core 0 delays ~40 ms. The Mac pulled the
+        same audio from the tunnel at 26 kB/s with < 50 ms gaps (script
+        `uberaudio.py` in scratch; but over another uplink, 152.57.x), and
+        the dial on **VU2CPL home** (LAN) had 0 underruns, 5 fps spectrum,
+        core 0 ~5 ms. So: the hairpin route (home -> ubersdr.org -> home)
+        is slow now, not the dial; at home use the LAN entry. Idea, not
+        built: pick the LAN address by itself on the home Wi-Fi (like the
+        VPN's Auto). Also fixed: "spectrum slowed" logged on every pass
+        while the rate change waited for its 120 ms gap.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
