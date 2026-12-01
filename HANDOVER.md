@@ -1025,7 +1025,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     its setup page reports "0.2.2 site build", Flex audio 0 lost, Wi-Fi
     -66 dBm. Main dial (shack build, <dial-ip>) got 0.2.2 by
     `install.py --ota` (1,959,072 B), stayed up past 30 s, settings kept;
-    its menu says "None online" as expected (shack.json is not published). Core 0
+    then Manoj chose "Publish shack too": shack.json + knob-dial-shack-0.2.2.bin
+    (vu2cpl.github.io 7e3fc8e, SHA-256 identical online). The shack image
+    holds no secrets (keys and tokens are only in the dial's settings) but
+    does hold shack LAN addresses and vu2cpl.ddns.net:51821. Core 0
     `.stack`: shack 18,544 B, site 20,264 B.
   - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
     meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
