@@ -1027,8 +1027,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     - **Callsign setting** (`callsign`, up to 12 characters; installer asks
       it first): `src/name.rs` names the dial: "VU2CPL" (no "ESP Dial" after it, Manoj)
       (Bluetooth, UberSDR page, start-up chooser), "VU2CPL  home" (the home
-      receiver row), Flex station `VU2CPL-Dial` (was `ESPDial`; **not yet
-      tested on the radio**: if the radio refuses the '-', drop it), DHCP
+      receiver row), Flex station `VU2CPL-Dial` (was `KnobDial`; the 6600
+      accepted it on 2026-12-02: session up, audio and TX streams made), DHCP
       `vu2cpl-dial` (was `esp-dial`), hotspot `vu2cpl-esp-dial-setup`.
       Blank: "ESP Dial", `esp-dial`, `esp-dial-setup` (the spare has no
       callsign yet, so its hotspot name changes after 0.2.3).
@@ -1073,6 +1073,13 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       (addresses, Wi-Fi names, AP MACs, VLAN/firewall, remote radios, HA
       entity and family names, keys): none left. Going public is Manoj's
       call (Settings, Change visibility).
+    - **Main dial flashed 0.2.3 shack over USB** (2026-12-02, Manoj: "now
+      the main dial"; MAC 44:bd:8d:6e:40:1c on usbmodem13301): built with
+      the local `shack.env` and `ha_pages.local.j2`. Settings kept;
+      callsign VU2CPL and the locator came from `shack.env` defaults.
+      Log: Wi-Fi up, LP-700 and SPE feeds connected (shack.env address),
+      Flex TRX session with audio and TX streams, then OWRX Receiver used
+      the home UberSDR box on the LAN. The repo is public now (Manoj).
     - **Licence: GPL-3.0-or-later** (Manoj: "3 or later"): it has to be
       GPL because the dial reuses madpsy's GPL-3.0 UberSDR Dial (init
       table, pin map, UberSDR screen, menu, audio set-up). `LICENSE` (text
