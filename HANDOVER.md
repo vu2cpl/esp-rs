@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, SmartLink probe: radio is TLS 1.2 only (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1213,6 +1213,29 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         no TLS, 0 underruns after the first 10 s. Core 0 `.stack` 17.4 KB
         (~2.8 KB spare at boot). Also fixed: "spectrum slowed" logged on every pass
         while the rate change waited for its 120 ms gap.
+    **SmartLink probe (2026-12-01, Mac only, no firmware change):**
+    `tools/flex/smartlink_probe.py` walks the chain the dial would use, with
+    rx-hub's saved SmartLink sign-in (`~/projects/rx-hub/smartlink.token`;
+    a rotated refresh token is written back, it was not rotated). Results
+    against the 6600 (public <public IP>,
+    manual forward 4994 TLS / 4993 UDP; the account also lists 6600M and
+    6400):
+      - Auth0 `frtest.auth0.com` and `smartlink.flexradio.com:443` both
+        speak TLS 1.3 (`TLS_AES_128_GCM_SHA256` on SmartLink): the dial's
+        embedded-tls can do both.
+      - **The radio's port 4994 is TLS 1.2 only** (TLS 1.3 gets a handshake
+        failure alert). RSA certificate; it takes ECDHE-RSA-CHACHA20-POLY1305
+        by choice and ECDHE-RSA-AES256-GCM-SHA384 when only AES-GCM is
+        offered. Handshake ~2 s from the Mac. So the dial needs a **TLS 1.2
+        client** for the radio link (esp-mbedtls or similar), on top of the
+        heap two TLS links already use (~22-35 KB free).
+      - The port refuses every handshake until the SmartLink server has
+        announced the client (`application connect`): it can't be tested
+        with `openssl s_client` alone.
+      - After `wan validate` the radio sends `V1.4.0.0`, `H<handle>` and its
+        status; `ping` from an unregistered client gets `R1|50000021`.
+        Nothing of the probe stays on the radio (checked with `state.py`
+        while the dial was connected; the dial was not disturbed).
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1604,7 +1627,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    USB log; try a newer esp-radio / esp-rtos), and test the watchdog
    again at a good signal (its first try was inconclusive).
    Manoj's next asks: try the dial over a **mobile network**, and
-   whether **SmartLink** is possible.
+   whether **SmartLink** is possible. SmartLink: possible but needs a TLS
+   1.2 client on the dial for the radio's port (probe 2026-12-01, see
+   Current state); the WireGuard path already works away from home.
    **Flex TRX transmit audio: good on the air when the signal holds
    (2026-11-26, he made contacts), choppy below about -80 dBm.**
    Leading cause: the hand on the dial shadows the antenna (RSSI to -87

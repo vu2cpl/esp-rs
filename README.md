@@ -416,7 +416,7 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables, and the blending surface |
 | `tools/logser.py` | Reads the dial's USB log into a file for a number of seconds |
 | `tools/ubersdr/spectest.py` | Mac-side test of UberSDR's spectrum WebSocket (what Receiver mode speaks) |
-| `tools/flex/` | Mac-side probe scripts for the Flex API (read state, clean orphan slices, the GUI-client prototype) |
+| `tools/flex/` | Mac-side probe scripts for the Flex API (read state, clean orphan slices, the GUI-client prototype, the SmartLink probe) |
 | `tools/lvfont/convert.py` | Converts LVGL font sources into `view/src/lvfont/` |
 | `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
