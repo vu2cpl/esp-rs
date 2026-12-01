@@ -101,8 +101,8 @@ Pick one on the settings page.
 **UberSDR (USB or Bluetooth):** besides the radio link, the dial can drive
 the UberSDR v2 web page, over its USB cable or over Bluetooth LE. In Chrome
 or Edge (Safari has neither Web Serial nor Web Bluetooth), open SDR Control
--> Dial, choose USB or Bluetooth, Connect, and pick the dial ("VU2CPL Knob
-Dial" in the Bluetooth list). Bluetooth needs the page on https (e.g. the
+-> Dial, choose USB or Bluetooth, Connect, and pick the dial (your callsign,
+e.g. "VU2CPL", in the Bluetooth list). Bluetooth needs the page on https (e.g. the
 `tunnel.ubersdr.org` address); plain http offers USB only. Wi-Fi and
 Bluetooth share the radio, so the Flex, HA and meters keep working. If the
 dial restarts while Bluetooth is connected, reload the UberSDR page before
@@ -384,8 +384,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    entities, in the order written). The
    dial shows each entity's HA name exactly as HA has it (cut with ".." if
    it doesn't fit); it never shortens or rewords names.
-5. **This dial:** your **callsign or name** names the dial: "VU2CPL Knob
-   Dial" on Bluetooth, on the UberSDR page and on the start-up chooser,
+5. **This dial:** your **callsign or name** names the dial: "VU2CPL" on
+   Bluetooth, on the UberSDR page and on the start-up chooser,
    `VU2CPL-Dial` as the station on the Flex, `vu2cpl-dial` on the router
    and the setup hotspot above. Your **locator** (Maidenhead, `JO62` or
    `JO62qm`) orders the OpenWebRX receiver list by distance; blank = no

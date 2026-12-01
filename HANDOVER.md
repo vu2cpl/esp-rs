@@ -1025,7 +1025,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       fixed home position in the code. Blank = no distances, list as it
       comes. Shack default from `shack.env` (the 6-character square).
     - **Callsign setting** (`callsign`, up to 12 characters; installer asks
-      it first): `src/name.rs` names the dial: "VU2CPL Knob Dial"
+      it first): `src/name.rs` names the dial: "VU2CPL" (no "Knob Dial" after it, Manoj)
       (Bluetooth, UberSDR page, start-up chooser), "VU2CPL  home" (the home
       receiver row), Flex station `VU2CPL-Dial` (was `KnobDial`; **not yet
       tested on the radio**: if the radio refuses the '-', drop it), DHCP

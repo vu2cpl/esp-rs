@@ -1,8 +1,9 @@
 //! The dial's names, from the `callsign` setting (a callsign or a name,
-//! up to 12 characters): "VU2CPL Knob Dial" on Bluetooth and the
+//! up to 12 characters): "VU2CPL" on Bluetooth and the
 //! UberSDR page, "VU2CPL-Dial" as the Flex station, "vu2cpl-dial" for
 //! DHCP and "vu2cpl-knob-dial-setup" for the setup hotspot. Blank: the
 //! same without the call ("Knob Dial", "knob-dial-setup").
+//! (Manoj: just the call, no "Knob Dial" after it.)
 
 use heapless::String;
 
@@ -18,15 +19,12 @@ fn slug<const N: usize>(out: &mut String<N>, s: &str, lower: bool) {
     }
 }
 
-/// "VU2CPL Knob Dial" (Bluetooth, the UberSDR page, the start-up chooser).
+/// "VU2CPL" (Bluetooth, the UberSDR page, the start-up chooser); "Knob
+/// Dial" when no call is set.
 pub fn label() -> String<24> {
     let c = call();
     let mut s = String::new();
-    if !c.trim().is_empty() {
-        let _ = s.push_str(c.trim());
-        let _ = s.push(' ');
-    }
-    let _ = s.push_str("Knob Dial");
+    let _ = s.push_str(if c.trim().is_empty() { "Knob Dial" } else { c.trim() });
     s
 }
 

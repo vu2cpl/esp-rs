@@ -30,7 +30,7 @@ const SERVICE_LE: [u8; 16] = [
     0x73, 0xc8, 0x50, 0x4b, 0x53, 0xe7, 0x11, 0x94, 0x5f, 0x4d, 0x77, 0x8c, 0x01, 0x00, 0x54, 0x89,
 ];
 
-/// The name Chrome's picker shows ("VU2CPL Knob Dial", `name.rs`).
+/// The name Chrome's picker shows ("VU2CPL", `name.rs`).
 fn ble_name() -> &'static str {
     alloc::boxed::Box::leak(alloc::boxed::Box::new(crate::name::label())).as_str()
 }
