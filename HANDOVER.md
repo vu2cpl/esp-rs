@@ -1021,7 +1021,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     knob-dial-site-0.2.2.bin (1,939,408 B) + site.json into the
     vu2cpl.github.io clone. **Published** (Manoj: "Yes, publish 0.2.2";
     vu2cpl.github.io 2ca841e): served with Content-Length 1,939,408,
-    SHA-256 identical. The spare should now offer it under Firmware. Core 0
+    SHA-256 identical. The spare installed it from the new sheet (Manoj);
+    its setup page reports "0.2.2 site build", Flex audio 0 lost, Wi-Fi
+    -66 dBm. Core 0
     `.stack`: shack 18,544 B, site 20,264 B.
   - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
     meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
