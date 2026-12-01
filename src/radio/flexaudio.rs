@@ -441,6 +441,11 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                             audio::ext_push(v);
                         }
                         decode_us = decode_us.max(t0.elapsed().as_micros() as u32);
+                        // A decode takes up to ~7 ms, and a burst of queued
+                        // packets returns from recv_from without waiting:
+                        // let Wi-Fi, the network and HA run between them
+                        // (core 0 stalled up to 45 ms without this).
+                        embassy_futures::yield_now().await;
                     }
                 } else {
                     for f in p[28..].chunks_exact(8) {

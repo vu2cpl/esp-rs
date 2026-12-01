@@ -1392,6 +1392,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         item, watch core 0's task delay; options: state in internal RAM,
         -O3, or decode on core 1. Transmit is still uncompressed `dax_tx`;
         AetherSDR notes the radio wants Opus on `remote_audio_tx`.
+      - **Yield after each Opus decode:** core 0's worst task delay was
+        33-45 ms with Opus (0.7 ms before): a burst of queued packets came
+        back from recv_from without waiting and was decoded back to back.
+        `yield_now()` after each decode: worst delay 11-13 ms, audio still
+        ~1,003 packets / 10 s, 0 lost, 0 underruns. Manoj: "much better".
+      - **Serial monitor gotcha:** `espflash monitor --no-reset` printed
+        nothing and left the dial in the bootloader ("Connecting..."): that
+        was the "frozen" dial after the Bluetooth test and a "crash" Manoj
+        saw. Use the plain monitor (it restarts the dial) or flash with
+        `--monitor`.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1789,8 +1799,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
    the first ~20 s of audio drops on the 6400 (try again now that receive
    is Opus); the 6600's audio loss: **resolved 2026-12-01 by Opus** (0
-   lost); Opus decode takes up to 6-7 ms per 10 ms packet on core 0 (make
-   it cheaper); quiet the
+   lost); Opus decode takes up to 6-7 ms per 10 ms packet on core 0
+   (worst task delay 11-13 ms; make it cheaper); quiet the
    harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
    close).
    **Flex TRX transmit audio: good on the air when the signal holds
