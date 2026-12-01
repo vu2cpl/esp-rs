@@ -83,8 +83,18 @@ pub fn udp_port() -> u16 {
     p
 }
 /// The dial's client id: the radio keeps this client's slice and settings
-/// under it between sessions.
-const CLIENT_ID: &str = "6b6e6f62-6469-616c-2d76-753263706c01";
+/// under it between sessions. The last 12 digits are this chip's MAC, so
+/// every dial has its own id: two dials with one id made the radio drop
+/// whichever had connected first (`duplicate_client_id`).
+fn client_id() -> String<36> {
+    let mac = esp_hal::efuse::base_mac_address();
+    let mut s = String::new();
+    let _ = s.push_str("6b6e6f62-6469-616c-2d76-");
+    for b in mac.as_bytes() {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
 
 #[derive(Clone, Copy, Default)]
 struct Slice {
@@ -1043,7 +1053,7 @@ async fn handle_line(
                     // radio's audio (remote_audio_rx). No "client program":
                     // the radio rejects unknown names.
                     let mut cmd: String<64> = String::new();
-                    let _ = write!(cmd, "client gui {CLIENT_ID}");
+                    let _ = write!(cmd, "client gui {}", client_id());
                     send(w, &mut c.seq, &cmd).await?;
                     let mut cmd: String<64> = String::new();
                     let _ = write!(cmd, "client station {}", crate::name::station());

@@ -1213,6 +1213,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       What decides whether a tune set takes is not known. Next: Manoj to
       say whether AetherSDR's tune power sticks with the SPE in Operate;
       then compare.
+    - **Each dial its own Flex client id** (2026-12-02; Manoj: both dials
+      on one radio kept getting disconnected). Both sent the same fixed
+      `client gui` id (`CLIENT_ID` in `flex.rs`), and the radio allows one
+      GUI client per id: the second dial's connect dropped the first
+      (`duplicate_client_id`, seen before when the Mac used the dial's id).
+      Now `flex::client_id()` keeps the old first 24 digits and puts the
+      chip's MAC (`efuse::base_mac_address`) in the last 12, so the id is
+      fixed per dial and different between dials. Each dial starts from
+      the radio's defaults once under its new id. Built clean; **not
+      flashed, not yet tried with both dials on the radio.** The station
+      name is still the same on both (`name::station()`).
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2214,6 +2225,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    doesn't have; see the 0.2.4 entry. Still to try: Filter width (SSB
    edge kept, CW / AM centred) and choosing an RX / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
    meters in **Flex Controller** (needs its own UDP port just for meters).
+12. **Two dials on one radio:** per-dial client id built (2026-12-02),
+   not flashed. Flash both, connect both in Flex TRX, check neither drops.
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 

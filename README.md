@@ -135,7 +135,8 @@ nothing else can read the log or flash the dial.
 ## Flex TRX (the dial as a small Flex client) - experimental
 
 Chosen at start-up or in the menu, the dial registers with the radio as a
-GUI client of its own (`client gui`, station "ESPDial"): the radio gives
+GUI client of its own (`client gui` with an id made from the chip's MAC,
+so two dials can share a radio; station "ESPDial"): the radio gives
 it its own slice, the knob tunes that slice, and the radio's receive audio
 (`remote_audio_rx`, Opus, 24 kHz) plays on the dial's speaker. Opus is
 about 10 kB/s against 197 kB/s uncompressed; over the dial's Wi-Fi the
