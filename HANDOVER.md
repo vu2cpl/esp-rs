@@ -1326,6 +1326,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         reply, in its `MEM_BYTES` area after the body): the HA task went
         10,280 -> 1,624 B of DRAM; the second heap 47 -> **55 KB**; core 0
         `.stack` 21.08 KB. Manoj: HA page works, values in ~2 s.
+      - **RSSI on the 10 s audio line** ("Wi-Fi -68 dBm (lowest -70)"): on
+        the LAN to the 6600 the signal held -66..-70 dBm while 1,137-1,581 of
+        ~1,880 packets / 10 s arrived, so the loss is not the signal. The
+        6400 over SmartLink gave ~1,870 on the same Wi-Fi; the 6600 lost
+        packets on both its LAN and SmartLink paths: suspect the 6600 side
+        (its link, the inter-VLAN gateway, load). Next: `tools/flex/gui.py`
+        on the Mac to count the 6600's audio there. Logging is not the
+        cause (~5 lines / 10 s, <= ~1 ms each).
       - The 6400 drops audio for the first ~20 s (underruns; the dial drops
         the panadapter to 2 fps), then ~1,870 packets / 10 s with none.
       - Dial menu -> Wi-Fi was still on Manoj's phone hotspot `<phone-hotspot>` from
@@ -1726,7 +1734,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    try it away from home on the phone hotspot; switching radios back and
    forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
    the first ~20 s of audio drops on the 6400 (an Opus stream would help
-   over the internet); Wi-Fi packet loss at home (see above); quiet the
+   over the internet); the 6600's audio loss (see above: not the signal,
+   suspect the 6600 side); quiet the
    harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
    close).
    **Flex TRX transmit audio: good on the air when the signal holds

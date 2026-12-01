@@ -166,6 +166,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut playing = false;
     let mut last = Instant::now();
     let (mut pkts, mut other, mut stat_at) = (0u32, 0u32, Instant::now());
+    let mut rssi_low = 0i32;
     // Transmit: the 16 -> 24 kHz resampler's last input sample, the packet
     // being filled, and the 4-bit packet count.
     let mut prev = 0i32;
@@ -378,11 +379,18 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             audio::ext_end();
             playing = false;
         }
+        // The Wi-Fi signal beside the counts: do drops follow it? (0 = not
+        // joined.)
+        let rssi = RSSI.load(Ordering::Relaxed);
+        if rssi != 0 && (rssi_low == 0 || rssi < rssi_low) {
+            rssi_low = rssi;
+        }
         if stat_at.elapsed() >= Duration::from_secs(10) {
             if pkts + other + sent10 > 0 {
-                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s");
+                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s; Wi-Fi {rssi} dBm (lowest {rssi_low})");
             }
             (pkts, other, sent10, stat_at) = (0, 0, 0, Instant::now());
+            rssi_low = 0;
         }
     }
     }
