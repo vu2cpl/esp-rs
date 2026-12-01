@@ -1062,10 +1062,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       no tags, releases, issues, PRs, forks, hooks, keys or secrets):
       `vu2cpl/esp-rs` private again with the clean history; old commit
       hashes now give "No commit found". Making it public is Manoj's call.
-    - **Still public elsewhere:** the published images on vu2cpl.com
-      (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack
-      0.2.2 image holds all the shack addresses) and in the
-      vu2cpl.github.io history.
+    - **vu2cpl.com cleaned** (Manoj: "Yes, clean them"): the old
+      `knob-dial/` images (site 0.2.1 / 0.2.2 held the UberSDR default,
+      shack 0.2.2 all shack addresses) were removed from vu2cpl.github.io
+      and its whole history (filter-repo, force-pushed). The clean site
+      0.2.3 is published at `vu2cpl.com/esp-dial/site.json`. The shack
+      build is no longer published (it carries `shack.env`'s addresses);
+      the main dial gets updates over USB or `install.py --ota`. GitHub
+      still opens the three old release commits there by hash until
+      GitHub Support purges them.
   - **2026-12-01 evening, v0.2.2: Firmware sheet goes straight to the
     answer; installer fixes; spare dial tested (Manoj: "firmware check ui
     is not intuitive"):** tapping menu **Firmware** now runs the check
