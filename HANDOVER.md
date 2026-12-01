@@ -1185,9 +1185,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       `TransmitModel::setRfPower` / `setTunePower`, the value the menu sets
       is the dial's value until the radio reports another (`rig::apply`).
       With the hold, the knob's next step started again from the radio's
-      older report (log: tune 25, 30, 35, 25, 30, 35 ...). The main dial
-      runs this code built as 0.2.3 (shack, USB); the site build is 0.2.4
-      on vu2cpl.com.
+      older report (log: tune 25, 30, 35, 25, 30, 35 ...). The site build
+      0.2.4 is on vu2cpl.com; the main dial got shack 0.2.4 over USB
+      (Manoj: "yes, flash it"). After that flash the screen stayed dark
+      (Manoj: "display is dead") although the firmware ran (Flex link,
+      audio, taps, 171 frames in 10 s, read with `cat` on the port);
+      `espflash reset` brought the screen back. `espflash monitor` hung at
+      "Connecting..." the whole time, with or without `--before
+      no-reset`; reading the port directly worked. Cause of the dark
+      screen not known.
       **Measured, cause not known:** with Manoj turning tune power on the
       dial (6600, 20 m), each set got a success reply, and the radio sent
       the *other* clients `transmit rfpower=7 tunepower=10` after each one:
