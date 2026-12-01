@@ -1322,9 +1322,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         1,074-1,425 and 5-7 today; ~1,880 when all arrive). The channel 7 AP
         (<ap-1>) also refused joins ("AuthenticationExpired").
         Open: RSSI in the 10 s log line; check the AP in UniFi.
-      - HA's DRAM: ~10.7 KB (its task's 2 KB rx, 4.6 KB tx, 2 KB reply
-        buffers); moving those buffers to PSRAM would free ~8.5 KB for the
-        heap (offered, not done).
+      - **HA's socket buffers in PSRAM** (2 KB rx, 4.6 KB tx, 2 KB service
+        reply, in its `MEM_BYTES` area after the body): the HA task went
+        10,280 -> 1,624 B of DRAM; the second heap 47 -> **55 KB**; core 0
+        `.stack` 21.08 KB. Manoj: HA page works, values in ~2 s.
       - The 6400 drops audio for the first ~20 s (underruns; the dial drops
         the panadapter to 2 fps), then ~1,870 packets / 10 s with none.
       - Dial menu -> Wi-Fi was still on Manoj's phone hotspot `<phone-hotspot>` from
@@ -1746,8 +1747,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    screen is drawn in `ui.rs`, not in `view/`).
 9. OWRX Receiver: try public receivers away from home; the 12 KB config message is cut at 8 KB; the
    start-up memory crunch (heap 1.4 KB, Wi-Fi tx no-mem for ~1 min after
-   boot on <home-wifi>); `ha::STATE` is in PSRAM since 2026-12-01 (core 0
-   `.stack` 20.6 KB, UI stack 24 KB). Audio first is
+   boot on <home-wifi>); `ha::STATE` and HA's buffers are in PSRAM since
+   2026-12-01 (core 0 `.stack` 21.1 KB, UI stack 24 KB, second heap 55 KB). Audio first is
    untested on UberSDR and Flex TRX (it only acts on dropouts).
 10. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.

@@ -78,10 +78,11 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 73744);
-    // 47 KB (48 until 2026-12-01): the SmartLink settings took ~250 B of
-    // static RAM, and core 0's stack (what static RAM leaves) must stay
-    // over ~17.5 KB.
-    esp_alloc::heap_allocator!(size: 47 * 1024);
+    // 55 KB (47 earlier on 2026-12-01): HA's socket buffers moved to PSRAM,
+    // and the 8 KB they gave back goes to the heap SmartLink's sign-in and
+    // Wi-Fi share. Core 0's stack (what static RAM leaves) must stay over
+    // ~17.5 KB.
+    esp_alloc::heap_allocator!(size: 55 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);

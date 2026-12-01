@@ -108,8 +108,15 @@ fn update(f: impl FnOnce(&mut HaState)) {
 /// as a static it was 4.6 KB off core 0's stack, which TLS needed
 /// (2026-11-26).
 type Body = String<4608>;
-/// What `run` needs from main: the reply buffer, then the body.
-pub const MEM_BYTES: usize = REPLY_BYTES + core::mem::size_of::<Body>();
+/// A request's socket buffers and a service call's reply buffer, in the
+/// task's PSRAM too: inside the task's future they were 8.7 KB of DRAM
+/// (static memory), which the heap needed for SmartLink (2026-12-01).
+const SOCK_RX: usize = 2048;
+const SOCK_TX: usize = 4608; // the template request is ~3.2 KB
+const SVC_REPLY: usize = 2048;
+/// What `run` needs from main: the reply buffer, the body, then the socket
+/// and service buffers.
+pub const MEM_BYTES: usize = REPLY_BYTES + core::mem::size_of::<Body>() + SOCK_RX + SOCK_TX + SVC_REPLY;
 /// The template reply buffer's size (it lives in PSRAM, given to [`run`]).
 pub const REPLY_BYTES: usize = 6144;
 
@@ -142,12 +149,22 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, buf: &'static mut
     } else {
         update(|s| s.link = HaLink::Connecting);
     }
-    let (buf, body_mem) = buf.split_at_mut(REPLY_BYTES);
+    let (buf, rest) = buf.split_at_mut(REPLY_BYTES);
+    let (body_mem, rest) = rest.split_at_mut(core::mem::size_of::<Body>());
+    let (sock_rx, rest) = rest.split_at_mut(SOCK_RX);
+    let (sock_tx, svc) = rest.split_at_mut(SOCK_TX);
     // SAFETY: main hands over MEM_BYTES of zeroed, 4-aligned PSRAM nobody
     // else uses; all-zero is a valid empty heapless String.
     let body: &'static mut Body = unsafe { &mut *(body_mem.as_mut_ptr() as *mut Body) };
     template_body(body);
-    let ha = Ha { stack, ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port), token: &st.ha_token, body };
+    let ha = Ha {
+        stack,
+        ep: IpEndpoint::new(IpAddress::Ipv4(ip), st.ha_port),
+        token: &st.ha_token,
+        body,
+        sock: RefCell::new((sock_rx, sock_tx)),
+        svc: RefCell::new(svc),
+    };
     // Reply buffer for the template poll (up to ENT_MAX entities at ~90
     // bytes a line).
 
@@ -193,6 +210,10 @@ struct Ha<'a> {
     ep: IpEndpoint,
     token: &'a str,
     body: &'static String<4608>,
+    /// The socket's receive and send buffers (one request at a time).
+    sock: RefCell<(&'static mut [u8], &'static mut [u8])>,
+    /// A service call's reply.
+    svc: RefCell<&'static mut [u8]>,
 }
 
 #[derive(Debug)]
@@ -236,8 +257,8 @@ impl Ha<'_> {
         let mut path: String<64> = String::new();
         let _ = write!(path, "/api/services/{domain}/{service}");
         log::info!("ha: {domain}.{service} {body}");
-        let mut buf = [0u8; 2048];
-        if let Err(err) = self.request("POST", &path, body, &mut buf).await {
+        let mut buf = self.svc.borrow_mut();
+        if let Err(err) = self.request("POST", &path, body, &mut buf[..]).await {
             log::warn!("ha: {domain}.{service}: {err:?}");
         }
     }
@@ -305,9 +326,9 @@ impl Ha<'_> {
     /// One HTTP/1.1 request on its own connection. Returns the body (what
     /// fits in `buf`).
     async fn request<'b>(&self, method: &str, path: &str, body: &str, buf: &'b mut [u8]) -> Result<&'b str, Fail> {
-        let mut rx = [0u8; 2048];
-        let mut tx = [0u8; 4608]; // the template request is ~3.2 KB
-        let mut sock = TcpSocket::new(self.stack, &mut rx, &mut tx);
+        let mut bufs = self.sock.borrow_mut();
+        let (rx, tx) = &mut *bufs;
+        let mut sock = TcpSocket::new(self.stack, &mut rx[..], &mut tx[..]);
         sock.set_timeout(Some(Duration::from_secs(5)));
         let r = async {
             match with_timeout(Duration::from_secs(4), sock.connect(self.ep)).await {
