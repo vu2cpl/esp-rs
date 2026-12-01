@@ -290,6 +290,9 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   page pause, so the sign-in has the memory it needs.
 - At home leave SmartLink on Auto: the 6600 is then reached over the LAN,
   not out through the internet and back.
+- Audio over SmartLink is Opus as on the LAN: the 6400 played with no
+  dropouts from the start (2026-12-01; uncompressed, its first ~20 s broke
+  up).
 - Some radios on the account may belong to other people: do not use TALK
   on them.
 

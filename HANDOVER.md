@@ -1415,6 +1415,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         ~5 s of speech, no gaps or zero runs in 20 ms steps; Manoj: "Sounds
         clean". The UberSDR AGC dips at key-up and recovers after unkey (the
         receive antenna is in the shack), not the dial.
+      - **The 6400 over SmartLink with Opus (2026-12-01):** from a restart:
+        signed in 874 ms, radio ready 4.8 s, TLS 1.2 up 2.7 s; audio
+        playing with **0 underruns from the first 10 s on** (the dropouts in
+        the first ~20 s are gone), 999-1,008 packets / 10 s, 1 lost in 70 s,
+        slowest decode 6-9 ms, Wi-Fi -64 dBm.
       - **Yield after each Opus decode:** core 0's worst task delay was
         33-45 ms with Opus (0.7 ms before): a burst of queued packets came
         back from recv_from without waiting and was decoded back to back.
@@ -1820,8 +1825,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    TLS 1.2 client; RX audio and panadapter from the 6400). Still open:
    try it away from home on the phone hotspot; switching radios back and
    forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
-   the first ~20 s of audio drops on the 6400 (try again now that receive
-   is Opus); the 6600's audio loss: **resolved 2026-12-01 by Opus** (0
+   the first ~20 s of audio drops on the 6400: **resolved 2026-12-01 by
+   Opus** (0 underruns from the start); the 6600's audio loss: **resolved 2026-12-01 by Opus** (0
    lost); Opus decode takes up to 6-7 ms per 10 ms packet on core 0
    (worst task delay 11-13 ms; make it cheaper); quiet the
    harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
