@@ -1019,7 +1019,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     prompt said blank = default); Flex TRX is the default start mode.
     **0.2.2 release:** version bumped; `release.sh site` wrote
     knob-dial-site-0.2.2.bin (1,939,408 B) + site.json into the
-    vu2cpl.github.io clone; publishing waits for Manoj's OK. Core 0
+    vu2cpl.github.io clone. **Published** (Manoj: "Yes, publish 0.2.2";
+    vu2cpl.github.io 2ca841e): served with Content-Length 1,939,408,
+    SHA-256 identical. The spare should now offer it under Firmware. Core 0
     `.stack`: shack 18,544 B, site 20,264 B.
   - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
     meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
