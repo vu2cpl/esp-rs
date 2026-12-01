@@ -223,7 +223,11 @@ pub fn on_transmit(body: &str) {
         if let Some(v) = kv(body, "max_power_level").and_then(|v| v.parse::<u8>().ok()) {
             r.max_power = v.max(1);
         }
-        (r.rfpower, r.tunepower, r.max_power) != was
+        let now = (r.rfpower, r.tunepower, r.max_power);
+        if now != was {
+            log::info!("rig: radio says rfpower {:?} tunepower {:?} max {}", now.0, now.1, now.2);
+        }
+        now != was
     });
 }
 
