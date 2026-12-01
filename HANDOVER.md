@@ -1408,8 +1408,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         (decoder and encoder share it). Core 0 `.stack` 20,440 B.
         The Wi-Fi signal falls from -60 to -78..-84 dBm while the 6600
         transmits (RF near the dial). Fixed in passing: the decoder's "bad"
-        count shared a name with the transmit failure count. Still to hear:
-        how it sounds on the air.
+        count shared a name with the transmit failure count. **On the air
+        (2026-12-01):** recorded on UberSDR at 7.100 LSB with a Mac script
+        (the dial's own UberSDR session: POST /connection, /ws pcm-zstd):
+        ~5 s of speech, no gaps or zero runs in 20 ms steps; Manoj: "Sounds
+        clean". The UberSDR AGC dips at key-up and recovers after unkey (the
+        receive antenna is in the shack), not the dial.
       - **Yield after each Opus decode:** core 0's worst task delay was
         33-45 ms with Opus (0.7 ms before): a burst of queued packets came
         back from recv_from without waiting and was decoded back to back.

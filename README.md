@@ -160,7 +160,8 @@ gets all its packets; on the 6600 every transmit packet left the dial
 (200 of 200 per 2 s). The uncompressed DAX TX stream used until then was
 choppy (only part of the mic's packets got out). The dial still removes
 the receive stream while you hold PTT (receive audio returns about a
-second after release). How it sounds on the air is still to be judged.
+second after release). Recorded on UberSDR on 7.100 LSB, the transmit
+audio sounds clean.
 See HANDOVER for what has been measured.
 
 **Panadapter (2026-11-26):** the radio's panadapter is behind the whole
