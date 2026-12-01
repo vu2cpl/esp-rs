@@ -746,6 +746,42 @@ fn main() {
                 ];
                 m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
             })),
+            ("m33-flex-menu-smartlink.png", "Menu on the Flex screen: SmartLink and SmartLink radio rows (after VPN)", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    rows[2],
+                    Row { icon: "\u{f1eb}", title: "VPN tunnel", value: Some("Auto") },
+                    Row { icon: "\u{f1eb}", title: "SmartLink", value: Some("Always") },
+                    Row { icon: "\u{f095}", title: "SmartLink radio", value: Some("6600") },
+                    Row { icon: "\u{f1eb}", title: "Disconnect", value: Some("free the slice") },
+                    rows[3],
+                ];
+                m::roller(f, "F L E X   T R X", ACCENT2, &r, 0, 4, r.len(), "OPEN")
+            })),
+            ("m34-smartlink-sheet.png", "SmartLink sheet", Box::new(|f: &mut Canvas| m::sheet(f, "SmartLink", ACCENT2, &["Off", "Auto", "Always"], Some(2)))),
+            ("m35-smartlink-radios.png", "SmartLink radio list: the account's radios", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f095}", title: "6600\tin use", value: Some("FLEX-6600, connected") },
+                    Row { icon: "\u{f095}", title: "6600M", value: Some("FLEX-6600M") },
+                    Row { icon: "\u{f095}", title: "6400", value: Some("FLEX-6400, In_Use") },
+                ];
+                m::roller(f, "S M A R T L I N K", ACCENT, &r, 0, 2, r.len(), "USE")
+            })),
+            ("m36-smartlink-asking.png", "SmartLink radio list while signing in", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f071}", title: "Asking SmartLink", value: Some("signing in") },
+                ];
+                m::roller(f, "S M A R T L I N K", ACCENT, &r, 0, 1, r.len(), "WAIT")
+            })),
+            ("m37-smartlink-failed.png", "SmartLink radio list when the sign-in failed", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f071}", title: "No list", value: Some("no DNS") },
+                ];
+                m::roller(f, "S M A R T L I N K", ACCENT, &r, 0, 1, r.len(), "RETRY")
+            })),
             ("m20-wifi-list.png", "Wi-Fi list: tap one to join it", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },

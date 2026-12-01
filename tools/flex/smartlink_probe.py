@@ -24,6 +24,12 @@ Tokens are never printed.
 
 Usage:  python3 tools/flex/smartlink_probe.py [radio name or serial]
         (default: 6600)   --token FILE to use another token file
+        --run PROG [--secs N] [--close-server]: get one handle and run
+        `PROG ip port wan handle N` (tools/tls12test) instead of the TLS tests;
+        --close-server drops the SmartLink server session first.
+        TLS12_MODE=gui|state (environment) picks tls12test's mode instead of
+        `wan`: `gui` sends the dial's Flex TRX opening as a GUI client with a
+        test id; `state` only lists clients and slices.
 """
 import json, os, socket, ssl, sys, time, urllib.request, urllib.error
 
@@ -147,7 +153,9 @@ def try_radio(srv, r, tls13_only, ciphers="ALL:@SECLEVEL=0"):
     print(f"3. radio {r['public_ip']}:{tls_port} ({how}), {label}: {s.version()} "
           f"{s.cipher()[0]}, cert key {keytype}, handshake {ms} ms; UDP port {udp_port}")
     s.settimeout(2)
-    s.sendall(f"wan validate handle={handle}\n".encode())
+    # Numbered, as FlexLib sends it: bare, the radio refuses every command
+    # after it with 0x50000021.
+    s.sendall(f"C0|wan validate handle={handle}\n".encode())
     buf, seen, end, asked = b"", [], time.time() + 10, False
     while time.time() < end:
         try:
@@ -173,7 +181,7 @@ def try_radio(srv, r, tls13_only, ciphers="ALL:@SECLEVEL=0"):
             print(f"   radio status: nickname={m.get('nickname')} callsign={m.get('callsign')} "
                   f"slices={m.get('slices')} panadapters={m.get('panadapters')}")
     reply = next((l for l in seen if l.startswith("R1|")), None)
-    if reply:  # any reply proves the channel; an unregistered client may get an error code
+    if reply:
         print(f"   command channel answers (`ping` -> {reply})")
     else:
         print(f"   no answer to `ping`: {[l[:60] for l in seen[:4]]}")
@@ -186,6 +194,14 @@ def main():
     path = TOKEN_FILE
     if "--token" in args:
         i = args.index("--token"); path = args[i + 1]; del args[i:i + 2]
+    run = close_server = None
+    secs = 20
+    if "--run" in args:
+        i = args.index("--run"); run = args[i + 1]; del args[i:i + 2]
+    if "--secs" in args:
+        i = args.index("--secs"); secs = int(args[i + 1]); del args[i:i + 2]
+    if "--close-server" in args:
+        args.remove("--close-server"); close_server = True
     want = (args[0] if args else "6600").lower()
 
     srv = Server(id_token(path))
@@ -202,6 +218,20 @@ def main():
         sys.exit(f"no radio {want!r} on the account")
     if not ports(r):
         sys.exit("the radio has no public TLS port (no forward, no UPnP)")
+    if run:
+        # Hand a fresh handle to another client (tools/tls12test, the dial's
+        # TLS 1.2 code on the Mac) while this keeps the server session open,
+        # or closes it first with --close-server.
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("", 0))
+        handle = srv.connect(r["serial"], udp.getsockname()[1])
+        if close_server:
+            srv.s.close()
+            print("   SmartLink server session closed before the radio link")
+        import subprocess
+        tls, _, _ = ports(r)
+        print(f"   running {os.path.basename(run)} {r['public_ip']} {tls} wan <handle> {secs}")
+        subprocess.run([run, r["public_ip"], str(tls), os.environ.get("TLS12_MODE", "wan"), handle, str(secs)])
+        return
     ok13 = try_radio(srv, r, True)
     time.sleep(2)
     ok12 = try_radio(srv, r, False)

@@ -1,4 +1,7 @@
-//! Flex 6000 link: the SmartSDR TCP API on port 4992, straight to the radio.
+//! Flex 6000 link: the SmartSDR TCP API on port 4992, straight to the radio,
+//! through the WireGuard tunnel (`crate::wg`), or over FlexRadio SmartLink
+//! (`crate::smartlink`: the same API inside TLS 1.2 on the radio's public
+//! port, `crate::tls12`).
 //!
 //! Protocol (line oriented, `\n`):
 //! - radio -> us: `V<version>`, `H<our handle>`, `S<handle>|<status>`,
@@ -12,6 +15,9 @@
 
 use core::fmt::Write as _;
 
+extern crate alloc;
+use alloc::boxed::Box;
+
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::{
     IpAddress, IpEndpoint, Ipv4Address, Stack,
@@ -22,7 +28,7 @@ use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::Write;
 use heapless::String;
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use super::{CMDS, Cmd, Link, Mode, kv, mhz_str_to_hz, update};
 use crate::settings::Settings;
@@ -101,17 +107,105 @@ pub struct LinkMem {
     pub rx: [u8; 4096],
     /// One status line: 1,610 characters for a slice on the 6600.
     pub line: String<4096>,
+    /// SmartLink: the sign-in and server links' buffers, and the radio
+    /// link's TLS 1.2 records (a whole incoming one, an outgoing one, the
+    /// handshake's messages).
+    pub sl: crate::smartlink::SlMem,
+    pub trd: [u8; crate::tls12::MAX_RECORD],
+    pub twr: [u8; 1024],
+    pub tscr: [u8; 1024],
 }
+
+/// The ways to the radio, tried in this order when set to Auto.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Path {
+    Direct,
+    Vpn,
+    Smart,
+}
+
+/// The paths the settings allow, in the order tried: direct (unless the
+/// VPN is Always), the VPN (Auto or Always), SmartLink (Auto). SmartLink on
+/// Always is the only one.
+fn paths(wg: u8, sl: u8) -> heapless::Vec<Path, 3> {
+    let mut v = heapless::Vec::new();
+    if sl == 2 {
+        let _ = v.push(Path::Smart);
+        return v;
+    }
+    if wg != 2 {
+        let _ = v.push(Path::Direct);
+    }
+    if wg >= 1 {
+        let _ = v.push(Path::Vpn);
+    }
+    if sl == 1 {
+        let _ = v.push(Path::Smart);
+    }
+    v
+}
+
+/// The path after `p` (it failed), among those allowed now.
+fn after(p: Path, wg: u8, sl: u8) -> Path {
+    let v = paths(wg, sl);
+    match v.iter().position(|x| *x == p) {
+        Some(i) => v[(i + 1) % v.len()],
+        None => v[0],
+    }
+}
+
+/// The session's link to the radio: plain TCP, or TLS 1.2 (SmartLink).
+enum Rx<'a, 'b> {
+    Plain(embassy_net::tcp::TcpReader<'a>),
+    Tls(embassy_net::tcp::TcpReader<'a>, crate::tls12::Reader<'b>),
+}
+
+impl Rx<'_, '_> {
+    /// Safe to drop part-way (the session reads in a `select`).
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, End> {
+        match self {
+            Rx::Plain(r) => Ok(r.read(buf).await?),
+            Rx::Tls(r, t) => t.read(r, buf).await.map_err(|e| {
+                log::warn!("flex: TLS read: {e:?}");
+                End::Closed
+            }),
+        }
+    }
+}
+
+enum Tx<'a, 'b> {
+    Plain(embassy_net::tcp::TcpWriter<'a>),
+    Tls(embassy_net::tcp::TcpWriter<'a>, crate::tls12::Writer<'b>),
+}
+
+impl Tx<'_, '_> {
+    async fn write_all(&mut self, data: &[u8]) -> Result<(), End> {
+        match self {
+            Tx::Plain(w) => Ok(w.write_all(data).await?),
+            Tx::Tls(w, t) => t.write_all(w, data).await.map_err(|e| {
+                log::warn!("flex: TLS write: {e:?}");
+                End::Closed
+            }),
+        }
+    }
+}
+
+/// The session runs over SmartLink (the radio's public address).
+pub static VIA_WAN: AtomicBool = AtomicBool::new(false);
+/// Where the radio takes our UDP streams (0 = its LAN port 4991); over
+/// SmartLink, its public UDP port.
+pub static RADIO_UDP: AtomicU16 = AtomicU16::new(0);
+/// Our client handle this session (0 = none), for `client udp_register`.
+pub static HANDLE: AtomicU32 = AtomicU32::new(0);
 
 /// The link goes through the WireGuard tunnel (`crate::wg`) now: the
 /// audio socket follows it (`flexaudio.rs`).
 pub static VIA_TUN: AtomicBool = AtomicBool::new(false);
 
 pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut LinkMem) -> ! {
-    let LinkMem { rx, line } = mem;
-    // Auto mode: the next attempt goes through the tunnel (the radio was
-    // not reachable directly).
-    let mut try_tun = false;
+    let LinkMem { rx, line, sl, trd, twr, tscr } = mem;
+    // The path to try next (Auto: the next one after a failure).
+    let mut want = Path::Direct;
     loop {
         // Idle in the UberSDR modes: nothing uses the radio there, and with
         // the VPN on "Always" the tunnel's heap and the link's TLS-sized
@@ -137,6 +231,31 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
             }
             continue;
         }
+        // Directly, through the WireGuard tunnel, or over SmartLink (settings
+        // wg_mode and sl_mode: off, auto = when the others fail, always).
+        let (wg, slm) = (crate::wg::mode(), crate::smartlink::mode());
+        let allowed = paths(wg, slm);
+        let path = if allowed.contains(&want) { want } else { allowed[0] };
+        if path == Path::Smart {
+            crate::wg::want(false);
+            // On the heap while it runs: inline, its state sat in the task's
+            // static memory and came off core 0's stack (600 B, 2026-12-01).
+            let r = Box::pin(smart(stack, st, sl, rx, trd, twr, tscr, line)).await;
+            if let Err(why) = r {
+                log::warn!("flex: SmartLink: {why}");
+                update(|s| {
+                    s.link = Link::Connecting;
+                    s.label.clear();
+                    let _ = s.label.push_str(why);
+                });
+                want = after(path, wg, slm);
+                Timer::after(Duration::from_secs(if want == Path::Smart { 10 } else { 3 })).await;
+            } else {
+                update(|s| s.link = Link::Connecting);
+                Timer::after(Duration::from_secs(3)).await;
+            }
+            continue;
+        }
         update(|s| {
             s.link = Link::Connecting;
             s.label.clear();
@@ -153,14 +272,16 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
                         s.label.clear();
                         let _ = s.label.push_str("Flex: set radio IP");
                     });
+                    // SmartLink needs no address: try it if it is allowed.
+                    if allowed.contains(&Path::Smart) {
+                        want = Path::Smart;
+                        continue;
+                    }
                     discover(stack).await
                 }
             },
         };
-        // Directly, or through the WireGuard tunnel (setting wg_mode: off,
-        // auto = when direct fails, always).
-        let mode = crate::wg::mode();
-        let via_tun = mode == 2 || (mode == 1 && try_tun);
+        let via_tun = path == Path::Vpn;
         let net = if via_tun {
             crate::wg::want(true);
             update(|s| {
@@ -175,8 +296,8 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
                 Some(s) if crate::wg::up() => s,
                 _ => {
                     log::warn!("flex: the VPN tunnel did not come up");
-                    // Auto: try the radio directly again next time.
-                    try_tun = false;
+                    // Auto: the next way next time.
+                    want = after(path, wg, slm);
                     update(|s| {
                         s.label.clear();
                         let _ = s.label.push_str("Flex: VPN not up");
@@ -209,29 +330,129 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
         match conn {
             Ok(()) => {
                 RADIO_IP.store(u32::from_be_bytes(ip.octets()), Ordering::Relaxed);
-                let r = session(&mut sock, &st, line).await;
-                // The radio unkeys a client that disconnects.
-                RADIO_IP.store(0, Ordering::Relaxed);
-                RX_STREAM.store(0, Ordering::Relaxed);
-                TX_STREAM.store(0, Ordering::Relaxed);
-                PTT.store(false, Ordering::Relaxed);
-                KEYED.store(false, Ordering::Relaxed);
-                ON_AIR.store(false, Ordering::Relaxed);
-                TX_KNOWN.store(false, Ordering::Relaxed);
+                RADIO_UDP.store(0, Ordering::Relaxed);
+                let (r, w) = sock.split();
+                let r = session(&mut Rx::Plain(r), &mut Tx::Plain(w), &st, line).await;
+                ended();
                 log::warn!("flex: session ended: {r:?}");
             }
             Err(e) => {
                 log::warn!("flex: connect failed: {e:?}");
-                // Auto: the other way next time.
-                if mode == 1 {
-                    try_tun = !via_tun;
-                }
+                // Auto: the next way next time.
+                want = after(path, wg, slm);
             }
         }
         sock.abort();
         update(|s| s.link = Link::Connecting);
         Timer::after(Duration::from_secs(3)).await;
     }
+}
+
+/// A session is over: nothing of it stays in the shared state. (The radio
+/// unkeys a client that disconnects.)
+fn ended() {
+    RADIO_IP.store(0, Ordering::Relaxed);
+    RADIO_UDP.store(0, Ordering::Relaxed);
+    HANDLE.store(0, Ordering::Relaxed);
+    VIA_WAN.store(false, Ordering::Relaxed);
+    RX_STREAM.store(0, Ordering::Relaxed);
+    TX_STREAM.store(0, Ordering::Relaxed);
+    PTT.store(false, Ordering::Relaxed);
+    KEYED.store(false, Ordering::Relaxed);
+    ON_AIR.store(false, Ordering::Relaxed);
+    TX_KNOWN.store(false, Ordering::Relaxed);
+}
+
+/// One SmartLink session: sign in, have the server announce us, then the
+/// API in TLS 1.2 on the radio's public port. Err = it never came up (the
+/// label's text); Ok = a session ran and ended.
+#[allow(clippy::too_many_arguments)]
+async fn smart(
+    stack: Stack<'static>,
+    st: &Settings,
+    sl: &mut crate::smartlink::SlMem,
+    rx: &mut [u8; 4096],
+    trd: &mut [u8; crate::tls12::MAX_RECORD],
+    twr: &mut [u8; 1024],
+    tscr: &mut [u8; 1024],
+    line: &mut String<4096>,
+) -> Result<(), &'static str> {
+    update(|s| {
+        s.link = Link::Connecting;
+        s.label.clear();
+        let _ = s.label.push_str("Flex: SmartLink");
+    });
+    VIA_TUN.store(false, Ordering::Relaxed);
+    let asked: String<24> = crate::shared::with_settings(|s| s.sl_radio.clone());
+    let radio = match embassy_time::with_timeout(Duration::from_secs(45), Box::pin(crate::smartlink::connect(stack, sl, udp_port()))).await {
+        Ok(r) => r?,
+        Err(_) => {
+            // Dropped part-way: let the next sign-in go ahead.
+            crate::smartlink::done();
+            return Err("SmartLink: timed out");
+        }
+    };
+    let ip = radio.ip;
+    log::info!("flex: SmartLink to {} at {ip}:{}", radio.name.as_str(), radio.tls_port);
+    update(|s| {
+        s.label.clear();
+        let _ = write!(s.label, "Flex SL {}", radio.name.as_str());
+    });
+    let mut tx = [0u8; 1024];
+    let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx);
+    sock.set_timeout(Some(Duration::from_secs(60)));
+    sock.set_keep_alive(Some(Duration::from_secs(15)));
+    let r = embassy_time::with_timeout(Duration::from_secs(15), sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), radio.tls_port))).await;
+    if !matches!(r, Ok(Ok(()))) {
+        sock.abort();
+        return Err("SmartLink: radio unreachable");
+    }
+    let t0 = Instant::now();
+    let hs = embassy_time::with_timeout(
+        Duration::from_secs(20),
+        Box::pin(crate::tls12::connect(&mut sock, &mut crate::net::HwRng, "", &mut trd[..], &mut twr[..], &mut tscr[..])),
+    )
+    .await;
+    let (rd, wr, info) = match hs {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            log::warn!("flex: SmartLink TLS: {e:?}");
+            sock.abort();
+            return Err("SmartLink: TLS failed");
+        }
+        Err(_) => {
+            sock.abort();
+            return Err("SmartLink: TLS timed out");
+        }
+    };
+    log::info!(
+        "flex: SmartLink TLS 1.2 up in {} ms ({:?}, group {}), heap free {} B",
+        t0.elapsed().as_millis(),
+        info.suite,
+        info.group,
+        esp_alloc::HEAP.free()
+    );
+    RADIO_IP.store(u32::from_be_bytes(ip.octets()), Ordering::Relaxed);
+    RADIO_UDP.store(radio.udp_port, Ordering::Relaxed);
+    VIA_WAN.store(true, Ordering::Relaxed);
+    crate::smartlink::set_current(&asked);
+    let (r, w) = sock.split();
+    let (mut r, mut w) = (Rx::Tls(r, rd), Tx::Tls(w, wr));
+    let mut v: String<160> = String::new();
+    // A numbered command like any other: sent bare, the radio sends its
+    // version and our handle but refuses every command after it (0x50000021)
+    // and drops a GUI client (2026-12-01). FlexLib and rx-hub number it.
+    let _ = write!(v, "C0|wan validate handle={}\n", radio.handle.as_str());
+    let res = match w.write_all(v.as_bytes()).await {
+        Ok(()) => session(&mut r, &mut w, st, line).await,
+        Err(e) => Err(e),
+    };
+    ended();
+    crate::smartlink::set_current("");
+    log::warn!("flex: SmartLink session ended: {res:?}");
+    drop((r, w));
+    sock.abort();
+    Ok(())
 }
 
 /// Wait for a radio's discovery broadcast and take its `ip=`.
@@ -342,7 +563,7 @@ struct Conn {
     swept: bool,
 }
 
-async fn send(w: &mut embassy_net::tcp::TcpWriter<'_>, seq: &mut u32, cmd: &str) -> Result<(), End> {
+async fn send(w: &mut Tx<'_, '_>, seq: &mut u32, cmd: &str) -> Result<(), End> {
     let mut line: String<128> = String::new();
     let _ = write!(line, "C{}|{}\n", *seq, cmd);
     *seq = seq.wrapping_add(1);
@@ -351,8 +572,7 @@ async fn send(w: &mut embassy_net::tcp::TcpWriter<'_>, seq: &mut u32, cmd: &str)
     Ok(())
 }
 
-async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096>) -> Result<(), End> {
-    let (mut r, mut w) = sock.split();
+async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &mut String<4096>) -> Result<(), End> {
     let trx = TRX.load(Ordering::Relaxed);
     let mut c = Conn {
         seq: 1,
@@ -392,6 +612,9 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
     let mut too_long = false;
     let mut buf = [0u8; 512];
     let mut idle = 0u32;
+    // The SmartLink setting, read again once a second (it takes the
+    // settings' lock).
+    let (mut sl_mode, mut sl_at) = (crate::smartlink::mode(), Instant::now());
 
     loop {
         // The tunnel this session runs through went down.
@@ -399,9 +622,27 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             log::warn!("flex: VPN tunnel down");
             return Err(End::Closed);
         }
+        let mut sl_radio_changed = false;
+        if sl_at.elapsed() >= Duration::from_secs(1) {
+            (sl_mode, sl_at) = (crate::smartlink::mode(), Instant::now());
+            let cur = crate::smartlink::current();
+            sl_radio_changed = !cur.is_empty() && crate::shared::with_settings(|s| s.sl_radio != cur);
+        }
         // Switched to "Always" on a direct session: reconnect through it.
-        if !VIA_TUN.load(Ordering::Relaxed) && crate::wg::mode() == 2 {
+        let wan = VIA_WAN.load(Ordering::Relaxed);
+        if !VIA_TUN.load(Ordering::Relaxed) && !wan && crate::wg::mode() == 2 && sl_mode != 2 {
             log::info!("flex: VPN set to always, reconnecting through it");
+            return Err(End::Closed);
+        }
+        // SmartLink set to Always (reconnect over it), or Off on a SmartLink
+        // session (reconnect the other way).
+        if (sl_mode == 2 && !wan) || (wan && sl_mode == 0) {
+            log::info!("flex: SmartLink set to {}, reconnecting", if sl_mode == 2 { "always" } else { "off" });
+            return Err(End::Closed);
+        }
+        // Another radio chosen in the menu: reconnect to it.
+        if wan && sl_radio_changed {
+            log::info!("flex: SmartLink radio changed, reconnecting");
             return Err(End::Closed);
         }
         // Switched to an UberSDR mode, or disconnected from the menu: leave
@@ -409,7 +650,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         // radio removes a GUI client's panadapter and slice when it leaves).
         if crate::radio::uber_active() || crate::radio::released() {
             if c.keyed.is_some() {
-                send(&mut w, &mut c.seq, "xmit 0").await?;
+                send(w, &mut c.seq, "xmit 0").await?;
             }
             if trx && crate::radio::released() {
                 // The radio keeps a GUI client's panafall and slice under its
@@ -421,14 +662,14 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     if id != 0 {
                         cmd.clear();
                         let _ = write!(cmd, "stream remove 0x{id:08X}");
-                        send(&mut w, &mut c.seq, &cmd).await?;
+                        send(w, &mut c.seq, &cmd).await?;
                     }
                 }
                 for i in 0..MAX_SLICES {
                     if c.slices[i].in_use && c.slices[i].mine {
                         cmd.clear();
                         let _ = write!(cmd, "slice remove {i}");
-                        send(&mut w, &mut c.seq, &cmd).await?;
+                        send(w, &mut c.seq, &cmd).await?;
                     }
                 }
                 for k in 0..c.wfs.len() {
@@ -436,7 +677,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     if wid != 0 && h == c.handle {
                         cmd.clear();
                         let _ = write!(cmd, "display panafall remove 0x{wid:08X}");
-                        send(&mut w, &mut c.seq, &cmd).await?;
+                        send(w, &mut c.seq, &cmd).await?;
                     }
                 }
                 // A panafall the radio kept for us may report without our
@@ -444,7 +685,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 if c.pan_id != 0 {
                     cmd.clear();
                     let _ = write!(cmd, "display pan remove 0x{:08X}", c.pan_id);
-                    send(&mut w, &mut c.seq, &cmd).await?;
+                    send(w, &mut c.seq, &cmd).await?;
                 }
                 log::info!("flex: released our slice, panafall and streams");
                 // Let the radio act on them before the link closes.
@@ -454,7 +695,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         }
         if TRX.load(Ordering::Relaxed) != trx {
             if c.keyed.is_some() {
-                send(&mut w, &mut c.seq, "xmit 0").await?;
+                send(w, &mut c.seq, "xmit 0").await?;
             }
             // Our slice is left alone: it goes with our panadapter when
             // the session ends. (While the dial removed its panafall it had
@@ -472,7 +713,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 let mut cmd: String<64> = String::new();
                 let _ = write!(cmd, "display pan set 0x{:08X} fps={fps}", c.pan_id);
                 log::info!("flex: {cmd} (audio {})", if fps == 2 { "dropping out" } else { "steady" });
-                send(&mut w, &mut c.seq, &cmd).await?;
+                send(w, &mut c.seq, &cmd).await?;
             }
         }
         // The panadapter stays centred on our slice, as wide as the ZOOM
@@ -502,7 +743,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     bw / 1_000_000,
                     bw % 1_000_000
                 );
-                send(&mut w, &mut c.seq, &cmd).await?;
+                send(w, &mut c.seq, &cmd).await?;
                 // The radio takes a new width without a status line saying
                 // so (tested 2026-12-01: R|0, no `display pan ... bandwidth`),
                 // so the picture would keep the old span: set it here.
@@ -525,11 +766,11 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 let _ = write!(cmd, "stream remove 0x{rx_id:08X}");
                 RX_STREAM.store(0, Ordering::Relaxed);
                 c.rx_asked = false;
-                send(&mut w, &mut c.seq, &cmd).await?;
+                send(w, &mut c.seq, &cmd).await?;
             } else if !rx_off && rx_id == 0 && !c.rx_asked {
                 c.rx_asked = true;
                 c.seq_audio = c.seq;
-                send(&mut w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
+                send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
             }
         }
         // Push-to-talk: key while the UI holds it, never past PTT_MAX.
@@ -544,25 +785,25 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     if !c.tx_asked {
                         c.tx_asked = true;
                         c.seq_tx = c.seq;
-                        send(&mut w, &mut c.seq, "stream create type=dax_tx").await?;
+                        send(w, &mut c.seq, "stream create type=dax_tx").await?;
                     }
                 } else {
                     // SSB takes its audio from the mic socket unless
                     // `transmit dax=1`: switch for this transmission only.
                     if c.dax != Some(true) {
-                        send(&mut w, &mut c.seq, "transmit set dax=1").await?;
+                        send(w, &mut c.seq, "transmit set dax=1").await?;
                         c.dax_changed = true;
                     }
-                    send(&mut w, &mut c.seq, "xmit 1").await?;
+                    send(w, &mut c.seq, "xmit 1").await?;
                     c.keyed = Some(Instant::now());
                     KEYED.store(true, Ordering::Relaxed);
                     log::info!("flex: PTT on");
                 }
             }
             Some(t) if !want || t.elapsed() > PTT_MAX => {
-                send(&mut w, &mut c.seq, "xmit 0").await?;
+                send(w, &mut c.seq, "xmit 0").await?;
                 if c.dax_changed {
-                    send(&mut w, &mut c.seq, "transmit set dax=0").await?;
+                    send(w, &mut c.seq, "transmit set dax=0").await?;
                     c.dax_changed = false;
                 }
                 log::info!("flex: PTT off after {} ms{}", t.elapsed().as_millis(), if want { " (time-out)" } else { "" });
@@ -593,7 +834,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 for &b in &buf[..n] {
                     if b == b'\n' {
                         if !too_long {
-                            handle_line(line, &mut c, &mut w, st).await?;
+                            handle_line(line, &mut c, w, st).await?;
                         }
                         line.clear();
                         too_long = false;
@@ -626,7 +867,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     }
                     Cmd::Ptt => {}
                 }
-                send(&mut w, &mut c.seq, &text).await?;
+                send(w, &mut c.seq, &text).await?;
             }
             // A new span: back to the top, where it is sent.
             Either3::Third(false) => {}
@@ -640,7 +881,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                     let mut cmd: String<32> = String::new();
                     let _ = write!(cmd, "client udpport {}", udp_port());
                     c.seq_udp = c.seq;
-                    send(&mut w, &mut c.seq, &cmd).await?;
+                    send(w, &mut c.seq, &cmd).await?;
                 }
                 if c.trx && c.subscribed && !c.swept {
                     // Once, when the statuses have settled: slices whose
@@ -654,7 +895,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                             log::warn!("flex: removing orphan slice {i} (owner {:08X} gone)", sl.owner);
                             let mut cmd: String<24> = String::new();
                             let _ = write!(cmd, "slice remove {i}");
-                            send(&mut w, &mut c.seq, &cmd).await?;
+                            send(w, &mut c.seq, &cmd).await?;
                         }
                     }
                 }
@@ -669,7 +910,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                             let mut cmd: String<48> = String::new();
                             let _ = write!(cmd, "display panafall remove 0x{wid:08X}");
                             c.wfs[k] = (0, 0);
-                            send(&mut w, &mut c.seq, &cmd).await?;
+                            send(w, &mut c.seq, &cmd).await?;
                         }
                     }
                     // A session without a slice: with a panadapter, make
@@ -685,17 +926,17 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                             let mut cmd: String<64> = String::new();
                             let _ = write!(cmd, "slice create pan=0x{:08X} freq={}.{:06}", c.pan_id, hz / 1_000_000, hz % 1_000_000);
                             log::info!("flex: no slice of our own: {cmd}");
-                            send(&mut w, &mut c.seq, &cmd).await?;
+                            send(w, &mut c.seq, &cmd).await?;
                         } else if !c.asked_pan {
                             c.asked_pan = true;
                             log::info!("flex: no panadapter of our own: asking for one");
-                            send(&mut w, &mut c.seq, "display panafall create x=100 y=100").await?;
+                            send(w, &mut c.seq, "display panafall create x=100 y=100").await?;
                         }
                     }
                 }
                 if c.subscribed && idle >= 5 {
                     idle = 0;
-                    send(&mut w, &mut c.seq, "ping").await?;
+                    send(w, &mut c.seq, "ping").await?;
                 }
             }
         }
@@ -705,7 +946,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
 async fn handle_line(
     line: &str,
     c: &mut Conn,
-    w: &mut embassy_net::tcp::TcpWriter<'_>,
+    w: &mut Tx<'_, '_>,
     st: &Settings,
 ) -> Result<(), End> {
     let Some(kind) = line.chars().next() else { return Ok(()) };
@@ -714,6 +955,7 @@ async fn handle_line(
         'H' => {
             log::info!("flex: our handle {}", &line[1..]);
             c.handle = u32::from_str_radix(line[1..].trim(), 16).unwrap_or(0);
+            HANDLE.store(c.handle, Ordering::Relaxed);
             if !c.subscribed {
                 if c.trx {
                     // Our own GUI client: the radio gives it a panadapter
@@ -724,13 +966,19 @@ async fn handle_line(
                     let _ = write!(cmd, "client gui {CLIENT_ID}");
                     send(w, &mut c.seq, &cmd).await?;
                     send(w, &mut c.seq, "client station KnobDial").await?;
-                    cmd.clear();
-                    let _ = write!(cmd, "client udpport {}", udp_port());
-                    c.seq_udp = c.seq;
-                    send(w, &mut c.seq, &cmd).await?;
-                    // Through the tunnel: packets small enough for it (the
-                    // radio's waterfall packets are 1436 B at its default).
-                    if VIA_TUN.load(Ordering::Relaxed) {
+                    // Over SmartLink the radio sends to wherever our
+                    // `client udp_register` packets come from (flexaudio.rs),
+                    // not to a port we name.
+                    if !VIA_WAN.load(Ordering::Relaxed) {
+                        cmd.clear();
+                        let _ = write!(cmd, "client udpport {}", udp_port());
+                        c.seq_udp = c.seq;
+                        send(w, &mut c.seq, &cmd).await?;
+                    }
+                    // Through the tunnel or the internet: packets small
+                    // enough for it (the radio's waterfall packets are
+                    // 1436 B at its default).
+                    if VIA_TUN.load(Ordering::Relaxed) || VIA_WAN.load(Ordering::Relaxed) {
                         cmd.clear();
                         let _ = write!(cmd, "client set enforce_network_mtu=1 network_mtu={}", crate::wg::RADIO_MTU);
                         send(w, &mut c.seq, &cmd).await?;
@@ -762,6 +1010,11 @@ async fn handle_line(
         }
         'S' => {
             let Some((_, body)) = line.split_once('|') else { return Ok(()) };
+            // The radio's name, on a direct or VPN session: the radio on
+            // the LAN (SmartLink's Auto goes to any other radio chosen).
+            if body.starts_with("radio ") && !VIA_WAN.load(Ordering::Relaxed) && let Some(n) = kv(body, "nickname") {
+                crate::smartlink::set_lan(n);
+            }
             if let Some(rest) = body.strip_prefix("slice ") {
                 slice_status(rest, c);
                 // Flex TRX: every session gets a new slice from the radio,

@@ -12,6 +12,8 @@ pub mod portal;
 pub mod radio;
 pub mod settings;
 pub mod shared;
+pub mod smartlink;
 pub mod st77916_init;
+pub mod tls12;
 pub mod ui;
 pub mod wg;

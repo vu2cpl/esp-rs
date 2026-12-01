@@ -125,8 +125,17 @@ fn pan_packet(p: &[u8]) {
     }
 }
 const PCC_DAX_TX: u32 = 0x0123;
-/// The radio's VITA-49 port.
+/// The radio's VITA-49 port on the LAN.
 const RADIO_UDP: u16 = 4991;
+
+/// Where the radio takes our packets: its LAN port, or over SmartLink its
+/// public UDP port.
+fn radio_udp() -> u16 {
+    match flex::RADIO_UDP.load(Ordering::Relaxed) {
+        0 => RADIO_UDP,
+        p => p,
+    }
+}
 /// Mono samples per transmit packet.
 const TX_SAMPLES: usize = 128;
 const RATE: u32 = 24_000;
@@ -171,7 +180,28 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let burst_at = Instant::now();
     let mut synth_at = Instant::now();
     let ab = 0u32;
+    // SmartLink: `client udp_register` packets to the radio's public UDP
+    // port open the way back through both NATs (the radio sends our streams
+    // to where they came from). Every 200 ms until the radio's packets
+    // arrive, then every 5 s to keep the NAT mappings (rx-hub's timing).
+    let (mut reg_at, mut reg_handle, mut heard) = (Instant::now(), 0u32, false);
     loop {
+        if flex::VIA_WAN.load(Ordering::Relaxed) {
+            let (h, ip) = (flex::HANDLE.load(Ordering::Relaxed), flex::RADIO_IP.load(Ordering::Relaxed));
+            if h != reg_handle {
+                (reg_handle, heard) = (h, false);
+            }
+            let every = Duration::from_millis(if heard { 5000 } else { 200 });
+            if h != 0 && ip != 0 && reg_at.elapsed() >= every {
+                let mut m: heapless::String<48> = heapless::String::new();
+                let _ = core::fmt::Write::write_fmt(&mut m, format_args!("client udp_register handle=0x{h:08X}"));
+                let to = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), radio_udp());
+                if let Err(e) = sock.send_to(m.as_bytes(), to).await {
+                    log::warn!("flex audio: udp_register: {e:?}");
+                }
+                reg_at = Instant::now();
+            }
+        }
         // The link moved between direct and the tunnel: a new socket on
         // the other network stack.
         if flex::VIA_TUN.load(Ordering::Relaxed) != via {
@@ -235,7 +265,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                 let to = if dry {
                     IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(0, 0, 0, 0)), 9999)
                 } else {
-                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), RADIO_UDP)
+                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), radio_udp())
                 };
                 // 2 in -> 3 out, linear: outputs at input positions
                 // k * 2/3, between the previous sample and this one.
@@ -312,6 +342,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
         if let Ok(Ok((n, _))) = got
             && n >= 28
         {
+            if !heard && flex::VIA_WAN.load(Ordering::Relaxed) {
+                log::info!("flex audio: the radio's packets arrive over SmartLink");
+            }
+            heard = true;
             let p = &pkt[..n];
             let sid = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
             let pcc = u16::from_be_bytes([p[14], p[15]]);

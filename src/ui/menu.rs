@@ -36,6 +36,8 @@ pub(super) enum Menu {
     Wifi,
     /// OWRX Receiver: the receiver's bands (OpenWebRX profiles).
     Bands,
+    /// The Flex modes: the SmartLink account's radios.
+    SlRadios,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -81,7 +83,11 @@ const DISCONNECT: usize = 20;
 const SWITCH3: usize = 21;
 /// OWRX Receiver only: the receiver's bands (after "Choose receiver").
 const BAND: usize = 22;
-const N_ITEMS: usize = 23;
+/// The Flex modes only: FlexRadio SmartLink (after the VPN row).
+const SMARTLINK: usize = 23;
+/// The Flex modes only: which SmartLink radio (after the SmartLink row).
+const SL_RADIO: usize = 24;
+const N_ITEMS: usize = 25;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -107,6 +113,8 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f1eb}", "Disconnect"),
     ("\u{f028}", "Receiver"),
     ("\u{f079}", "Band"),
+    ("\u{f1eb}", "SmartLink"),
+    ("\u{f095}", "SmartLink radio"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -131,7 +139,7 @@ fn choices(item: usize) -> &'static [&'static str] {
         OFF_AFTER => &["Auto", "5 min", "10 min", "20 min", "30 min", "1 h"],
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
         RESTART => &["Cancel", "Restart", "Wi-Fi\nsetup"],
-        VPN => &["Off", "Auto", "Always"],
+        VPN | SMARTLINK => &["Off", "Auto", "Always"],
         LP | SPE => &["On", "Off"],
         _ => &[],
     }
@@ -155,6 +163,7 @@ fn current(item: usize, s: &Prefs) -> Option<usize> {
         OFF_AFTER => OFF_SECS.iter().position(|v| *v == s.saver_off_secs).unwrap_or_else(|| nearest(&OFF_SECS, s.saver_off_secs)),
         SLEEP => SLEEP_MINS.iter().position(|v| *v == s.sleep_mins).unwrap_or_else(|| nearest(&SLEEP_MINS, s.sleep_mins)),
         VPN => s.wg_mode.min(2) as usize,
+        SMARTLINK => s.sl_mode.min(2) as usize,
         LP => !s.lp700_on as usize,
         SPE => !s.spe_on as usize,
         _ => return None,
@@ -173,6 +182,7 @@ fn set(item: usize, i: usize, s: &mut Prefs) {
         OFF_AFTER => s.saver_off_secs = OFF_SECS[i],
         SLEEP => s.sleep_mins = SLEEP_MINS[i],
         VPN => s.wg_mode = i as u8,
+        SMARTLINK => s.sl_mode = i as u8,
         LP => s.lp700_on = i == 0,
         SPE => s.spe_on = i == 0,
         _ => {}
@@ -227,6 +237,8 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
         }
         if i == SWITCH2 && (at == 0 || at == 3) {
             let _ = v.push(VPN);
+            let _ = v.push(SMARTLINK);
+            let _ = v.push(SL_RADIO);
         }
         if i == SWITCH2 && (receiving(at) || at == 3) {
             let _ = v.push(DISCONNECT);
@@ -241,7 +253,7 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
 
 /// The list; three of its rows switch the dial (see [`switch_row`]).
 /// `recv` = the receiver in use, for the "Choose receiver" row.
-fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
+fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
     order(at)
         .into_iter()
         .map(|i| {
@@ -261,6 +273,7 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str) -> h
                     RECV => Some(recv),
                     BAND => Some(band),
                     WIFI => Some(wifi),
+                    SL_RADIO => Some(slr),
                     _ => current(i, s).map(|c| choices(i)[c]),
                 },
             }
@@ -323,6 +336,61 @@ fn wifi_rows() -> heapless::Vec<(&'static str, heapless::String<48>, heapless::S
     }
     v
     })
+}
+
+/// The SmartLink radio list's rows: Back, then the account's radios (or one
+/// row saying why there are none). (title, value)
+fn sl_rows() -> heapless::Vec<(heapless::String<24>, heapless::String<40>), { 1 + crate::smartlink::MAX_RADIOS }> {
+    use core::fmt::Write as _;
+    use crate::smartlink as sl;
+    let pick = shared::with_settings(|s| s.sl_radio.clone());
+    let on = sl::current();
+    let mut v = heapless::Vec::new();
+    let mut t: heapless::String<24> = heapless::String::new();
+    let _ = t.push_str("Back");
+    let _ = v.push((t, heapless::String::new()));
+    let list = sl::radios();
+    if list.is_empty() {
+        let mut t: heapless::String<24> = heapless::String::new();
+        let mut val: heapless::String<40> = heapless::String::new();
+        match sl::list_state() {
+            3 => {
+                let _ = t.push_str("No list");
+                let _ = val.push_str(sl::why().trim_start_matches("SmartLink: "));
+            }
+            _ => {
+                let _ = t.push_str("Asking SmartLink");
+                let _ = val.push_str("signing in");
+            }
+        }
+        let _ = v.push((t, val));
+    }
+    // The chosen one says "in use", as the Wi-Fi list does; the value is
+    // the model, "connected" while a SmartLink session is on it, and the
+    // server's status when the radio isn't simply available.
+    for e in list.iter() {
+        let mut t: heapless::String<24> = heapless::String::new();
+        let _ = t.push_str(&e.name);
+        let chosen = e.name.eq_ignore_ascii_case(pick.trim());
+        if chosen {
+            let _ = t.push_str("\tin use");
+        }
+        let mut val: heapless::String<40> = heapless::String::new();
+        let st = e.status.as_str();
+        let _ = match (chosen && !on.is_empty(), st.eq_ignore_ascii_case("available")) {
+            (true, _) => write!(val, "{}, connected", e.model),
+            (false, true) => write!(val, "{}", e.model),
+            (false, false) => write!(val, "{}, {}", e.model, st),
+        };
+        let _ = v.push((t, val));
+    }
+    v
+}
+
+/// The SmartLink radio row in use now.
+fn sl_sel() -> i32 {
+    let pick = shared::with_settings(|s| s.sl_radio.clone());
+    crate::smartlink::radios().iter().position(|e| e.name.eq_ignore_ascii_case(pick.trim())).map_or(0, |k| k as i32 + 1)
 }
 
 /// The receiver in use, as the menu names it.
@@ -442,6 +510,7 @@ pub(super) struct Prefs {
     saver_off_secs: u16,
     sleep_mins: u16,
     wg_mode: u8,
+    sl_mode: u8,
     lp700_on: bool,
     spe_on: bool,
 }
@@ -459,6 +528,7 @@ impl Prefs {
             saver_off_secs: s.saver_off_secs,
             sleep_mins: s.sleep_mins,
             wg_mode: s.wg_mode,
+            sl_mode: s.sl_mode,
             lp700_on: s.lp700_on,
             spe_on: s.spe_on,
         }
@@ -475,6 +545,7 @@ impl Prefs {
         s.saver_off_secs = self.saver_off_secs;
         s.sleep_mins = self.sleep_mins;
         s.wg_mode = self.wg_mode;
+        s.sl_mode = self.sl_mode;
         s.lp700_on = self.lp700_on;
         s.spe_on = self.spe_on;
     }
@@ -594,6 +665,7 @@ impl Ui {
             Menu::List => order(where_now()).len(),
             Menu::Receivers => recv_len(),
             Menu::Wifi => wifi_rows().len(),
+            Menu::SlRadios => sl_rows().len(),
             // With no bands yet, one row says so.
             Menu::Bands => 1 + owrx::bands().len().max(1),
             _ => 0,
@@ -611,7 +683,7 @@ impl Ui {
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
-            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands => self.menu_move(dir),
+            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => self.menu_move(dir),
             Menu::Sheet(item) => {
                 let n = choices(item).len() as i32;
                 if let Some(cur) = current(item, &self.cfg()) {
@@ -628,7 +700,7 @@ impl Ui {
     /// A swipe moves the band a row per finger's row height; dragging
     /// down brings the rows above into it.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
-        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands) {
+        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios) {
             let rows = (dy + dy.signum() * 13) / 26;
             self.menu_move(-rows);
             self.m_dirty = true;
@@ -639,7 +711,7 @@ impl Ui {
         log::info!("menu: tap {x},{y} in {:?} (row {})", self.menu, self.m_sel);
         match self.menu {
             Menu::Off => return,
-            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands => {
+            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
                 let sel = self.m_sel.max(0) as usize;
                 match m::roller_hit(sel, self.menu_len(), x, y) {
                     // Another row: the band goes to it.
@@ -761,6 +833,39 @@ impl Ui {
                     _ => return true,
                 }
             }
+            Menu::SlRadios => {
+                if i == 0 {
+                    self.menu = Menu::List;
+                    self.m_sel = self.m_keep;
+                    return true;
+                }
+                // A radio by its name (the row saying why there are none:
+                // ask again).
+                let list = crate::smartlink::radios();
+                let Some(e) = list.get(i - 1) else {
+                    crate::smartlink::fetch();
+                    return true;
+                };
+                let name = e.name.clone();
+                let edit = self.m_edit.take();
+                let changed = shared::with_settings(|s| !s.sl_radio.eq_ignore_ascii_case(name.trim()));
+                if edit.is_some() || changed {
+                    shared::update_soon(
+                        move |s| {
+                            if let Some(p) = edit {
+                                p.write(s);
+                            }
+                            s.sl_radio = name;
+                        },
+                        false,
+                    );
+                }
+                if changed {
+                    log::info!("menu: SmartLink radio {}", e.name.as_str());
+                }
+                self.menu_close();
+                return false;
+            }
             Menu::Wifi => {
                 if i == 0 {
                     self.menu = Menu::List;
@@ -806,6 +911,14 @@ impl Ui {
                     self.menu = Menu::Wifi;
                     self.m_sel = wifi_sel();
                 }
+                Some(SL_RADIO) => {
+                    self.m_keep = self.m_sel;
+                    self.menu = Menu::SlRadios;
+                    // The list as the server gives it now (the session's
+                    // own sign-in fills it too).
+                    crate::smartlink::fetch();
+                    self.m_sel = sl_sel();
+                }
                 Some(item @ (BACK | SWITCH | SWITCH2 | SWITCH3)) => {
                     let mode = switch_row(item, where_now()).3;
                     log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
@@ -846,6 +959,14 @@ impl Ui {
         if self.menu == Menu::Mic {
             self.m_dirty = true;
         }
+        // The SmartLink radio list too.
+        if self.menu == Menu::SlRadios {
+            let v = crate::smartlink::version();
+            if v != self.m_seen {
+                self.m_seen = v;
+                self.m_dirty = true;
+            }
+        }
         // The receiver list fills in as it arrives.
         if self.menu == Menu::Receivers {
             let v = crate::radio::instances::version();
@@ -873,7 +994,8 @@ impl Ui {
                 if band.is_empty() {
                     let _ = band.push_str("not heard yet");
                 }
-                let r = rows(&s, at, &name, &wifi, &band);
+                let slr = shared::with_settings(|s| s.sl_radio.clone());
+                let r = rows(&s, at, &name, &wifi, &band, &slr);
                 let action = match order(at).get(sel).copied() {
                     Some(BACK | SWITCH | SWITCH2 | SWITCH3) => "SWITCH",
                     Some(CLOSE) => "CLOSE",
@@ -946,6 +1068,25 @@ impl Ui {
                     _ => "LOCKED",
                 };
                 m::roller(fb, "B A N D S", ACCENT2, &r, 0, sel, r.len(), action)
+            }
+            Menu::SlRadios => {
+                let w = sl_rows();
+                let empty = crate::smartlink::radios().is_empty();
+                let r: heapless::Vec<Row, { 1 + crate::smartlink::MAX_RADIOS }> = w
+                    .iter()
+                    .enumerate()
+                    .map(|(k, (t, v))| Row {
+                        icon: if k == 0 { "\u{f053}" } else if empty { "\u{f071}" } else { "\u{f095}" },
+                        title: t,
+                        value: (k > 0).then_some(v.as_str()),
+                    })
+                    .collect();
+                let action = match sel {
+                    0 => "BACK",
+                    _ if empty => if crate::smartlink::list_state() == 3 { "RETRY" } else { "WAIT" },
+                    _ => "USE",
+                };
+                m::roller(fb, "S M A R T L I N K", ACCENT, &r, 0, sel, r.len(), action)
             }
             Menu::Wifi => {
                 let w = wifi_rows();

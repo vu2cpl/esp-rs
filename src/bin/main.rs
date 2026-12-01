@@ -78,7 +78,10 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 73744);
-    esp_alloc::heap_allocator!(size: 48 * 1024);
+    // 47 KB (48 until 2026-12-01): the SmartLink settings took ~250 B of
+    // static RAM, and core 0's stack (what static RAM leaves) must stay
+    // over ~17.5 KB.
+    esp_alloc::heap_allocator!(size: 47 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
@@ -285,6 +288,22 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The SmartLink radio list's buffers (~50 KB), after the tunnel's
+    // buffers and its socket tables (placed below, when the VPN is set up).
+    let sl_mem: &'static mut knob_dial::smartlink::SlMem = {
+        use knob_dial::smartlink::SlMem;
+        let res_at = (wg_mem as *mut knob_dial::wg::WgMem as usize + core::mem::size_of::<knob_dial::wg::WgMem>())
+            .next_multiple_of(core::mem::align_of::<embassy_net::StackResources<4>>());
+        let at = (res_at + core::mem::size_of::<embassy_net::StackResources<4>>()).next_multiple_of(core::mem::align_of::<SlMem>());
+        assert!(at + core::mem::size_of::<SlMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid SlMem.
+            let p = at as *mut SlMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -452,6 +471,7 @@ async fn main(spawner: Spawner) -> ! {
     // Receiver mode: the dial as its own UberSDR client (spectrum + state).
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
     spawner.spawn(instances_task(stack, inst_mem).unwrap());
+    spawner.spawn(smartlink_task(stack, sl_mem).unwrap());
     // The WireGuard tunnel: a second network stack whose interface is the
     // tunnel (`wg::TunDev`), at the dial's tunnel address. Idle unless the
     // Flex link needs it (setting wg_mode).
@@ -786,6 +806,11 @@ async fn wg_task(stack: Stack<'static>, mem: &'static mut knob_dial::wg::WgMem) 
 #[embassy_executor::task]
 async fn instances_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::instances::InstMem) {
     knob_dial::radio::instances::run(stack, mem).await
+}
+
+#[embassy_executor::task]
+async fn smartlink_task(stack: Stack<'static>, mem: &'static mut knob_dial::smartlink::SlMem) {
+    knob_dial::smartlink::list_task(stack, mem).await
 }
 
 #[embassy_executor::task]

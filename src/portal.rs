@@ -315,6 +315,22 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str("\"></label><label>Server <small>(Endpoint)</small><input name=wg_endpoint maxlength=64 value=\"");
     esc(p, &st.wg_endpoint);
     let _ = p.push_str("\" placeholder=\"vu2cpl.ddns.net:51821\"></label></fieldset>");
+    // SmartLink: the Flex link away from home without the VPN
+    // (`crate::smartlink`). The token is a refresh token from a sign-in on
+    // the Mac; the account password never comes to the dial.
+    let _ = p.push_str("<fieldset><legend>SmartLink <small>(Flex away from home, FlexRadio account)</small></legend>");
+    for (v, name) in [(0u8, "Off"), (1, "Auto: only when the radio isn't reachable directly or by VPN"), (2, "Always")] {
+        let _ = write!(
+            p,
+            "<label class=r><input type=radio name=sl_mode value={v}{}> {name}</label>",
+            if st.sl_mode == v { " checked" } else { "" }
+        );
+    }
+    let _ = p.push_str("<label>Radio <small>(its SmartLink name, serial or callsign)</small><input name=sl_radio maxlength=24 value=\"");
+    esc(p, &st.sl_radio);
+    let _ = p.push_str("\" placeholder=\"6600\"></label><label>Account token <small>(the refresh token from <code>rx-hub smartlink-login</code>; type none to remove)</small><input name=sl_token type=password autocomplete=off maxlength=96 placeholder=\"");
+    let _ = p.push_str(if st.sl_token.is_empty() { "" } else { "(unchanged)" });
+    let _ = p.push_str("\"></label></fieldset>");
     // Home Assistant: the HA page on the dial.
     let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
     esc(p, &st.ha_host);
@@ -327,7 +343,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     }
 }
 
-const FORM_MAX: usize = 8192;
+const FORM_MAX: usize = 10240;
 
 const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
 const FORM_TAIL: &str = "<button type=submit>Save and restart</button></form></body></html>";

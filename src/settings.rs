@@ -16,8 +16,9 @@ use heapless::String;
 /// Must match the `dialcfg` offset in partitions.csv.
 pub const SETTINGS_OFFSET: u32 = 0x80_0000;
 const MAGIC: &str = "KD1\n";
-/// Room for the Wi-Fi password, the HA token (~190 chars) and the entity list.
-const MAX: usize = 2048;
+/// Room for four Wi-Fi networks, the HA token (~190 chars), the VPN keys
+/// and the SmartLink token. 2048 until 2026-12-01; a copy is one 4 KB sector.
+const MAX: usize = 3072;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
@@ -130,6 +131,15 @@ pub struct Settings {
     pub wg_psk: String<48>,
     /// The server, `host:port`.
     pub wg_endpoint: String<64>,
+    /// FlexRadio SmartLink for the Flex link away from home
+    /// (`crate::smartlink`): 0 off, 1 auto (when the radio is not reachable
+    /// directly or through the VPN), 2 always. Off while no token is set.
+    pub sl_mode: u8,
+    /// The SmartLink account's refresh token (from a sign-in on the Mac:
+    /// `rx-hub smartlink-login`). Secret: never shown back.
+    pub sl_token: String<96>,
+    /// Which of the account's radios: its name, serial or callsign.
+    pub sl_radio: String<24>,
 }
 
 impl Default for Settings {
@@ -180,6 +190,9 @@ impl Default for Settings {
             wg_peer: String::new(),
             wg_psk: String::new(),
             wg_endpoint: s("vu2cpl.ddns.net:51821"),
+            sl_mode: 1,
+            sl_token: String::new(),
+            sl_radio: s("6600"),
         }
     }
 }
@@ -287,6 +300,9 @@ impl Settings {
                 "wg_peer" => st.wg_peer = s(v),
                 "wg_psk" => st.wg_psk = s(v),
                 "wg_endpoint" => st.wg_endpoint = s(v),
+                "sl_mode" => st.sl_mode = v.parse().unwrap_or(1).min(2),
+                "sl_token" => st.sl_token = s(v),
+                "sl_radio" => st.sl_radio = s(v),
                 "wifi_pick" => st.wifi_pick = s(v),
                 _ => {
                     if let Some((n, pass)) = net_key(k) {
@@ -354,6 +370,7 @@ impl Settings {
             let (a, b) = self.net(i);
             write!(out, "ssid{}={}\npass{}={}\n", i + 1, a, i + 1, b)?;
         }
+        write!(out, "sl_mode={}\nsl_token={}\nsl_radio={}\n", self.sl_mode, self.sl_token, self.sl_radio)?;
         write!(out, "wifi_pick={}\n", self.wifi_pick)
     }
 
@@ -610,6 +627,11 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "wg_key" if !v.is_empty() => st.wg_key = url_decode(v),
             "wg_psk" if url_decode::<8>(v).as_str() == "none" => st.wg_psk.clear(),
             "wg_psk" if !v.is_empty() => st.wg_psk = url_decode(v),
+            "sl_mode" => st.sl_mode = url_decode::<4>(v).parse().unwrap_or(st.sl_mode).min(2),
+            "sl_radio" => st.sl_radio = url_decode(v),
+            // A secret like the others: empty keeps it, "none" removes it.
+            "sl_token" if url_decode::<8>(v).as_str() == "none" => st.sl_token.clear(),
+            "sl_token" if !v.is_empty() => st.sl_token = url_decode(v),
             _ => {}
         }
     }

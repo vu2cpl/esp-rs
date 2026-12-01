@@ -188,7 +188,7 @@ pub enum NetErr {
 /// The chip's hardware random numbers, as the TLS library wants them. (The
 /// radio is on whenever a connection is made, which is what makes them
 /// truly random.)
-struct HwRng;
+pub struct HwRng;
 
 impl embedded_tls::CryptoRng for HwRng {}
 

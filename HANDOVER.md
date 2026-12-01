@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, SmartLink probe: radio is TLS 1.2 only (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1236,6 +1236,55 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         status; `ping` from an unregistered client gets `R1|50000021`.
         Nothing of the probe stays on the radio (checked with `state.py`
         while the dial was connected; the dial was not disturbed).
+    **SmartLink in the dial (2026-12-01, FLASHED; Flex TRX to the 6400 over
+    SmartLink works, Manoj confirmed "connected"):**
+      - `src/tls12.rs`: a small TLS 1.2 client written for the radio's port
+        (embedded-tls is TLS 1.3 only). ECDHE-RSA with ChaCha20-Poly1305
+        (the radio's choice) or AES-128-GCM, X25519 or P-256 (the radio
+        picks P-256, "group 23"), PRF SHA-256, no certificate check (as
+        FlexLib). Reader and Writer are separate halves; `read` is safe to
+        drop part-way (it sits in a `select`). Records up to 16 KB + 2 KB
+        (`MAX_RECORD`), buffers in the PSRAM `LinkMem`.
+      - `tools/tls12test/`: the same file built for the Mac. Plain HTTPS GET
+        against any TLS 1.2 server, or, given a handle from
+        `smartlink_probe.py --run`, the radio link itself (`wan`, `gui`,
+        `state` modes, a test client id, never the dial's).
+      - `src/smartlink.rs`: Auth0 refresh token -> id token (HTTP/1.0 over
+        embedded-tls), the SmartLink server (`application register`, `radio
+        list`, `application connect serial=... hole_punch_port=...`, `radio
+        connect_ready handle=...`). One sign-in at a time (BUSY lock); the
+        radio list lives on the heap (at most 4). A rotated refresh token is
+        saved to settings. The radio link stays up after the server link
+        closes.
+      - `flex.rs`: paths Direct / VPN / SmartLink. On SmartLink the dial
+        opens TLS 1.2 to the radio's public port 4994 and sends
+        **`C0|wan validate handle=...` (numbered: a bare one makes the radio
+        refuse every later command with 0x50000021)**. **The handle is 67
+        characters**: it was cut to 24 at first and the radio closed the
+        link ("TLS write: Io"); now `String<128>`, line `String<160>`. No
+        `client udpport` on WAN: `flexaudio.rs` sends `client udp_register
+        handle=0x...` to the radio's public UDP port 4993 every 200 ms until
+        packets arrive, then every 5 s. Top line `Flex SL <radio>`.
+      - Settings: `sl_mode` (Off / Auto default / Always), `sl_token` (the
+        refresh token, shared with rx-hub: `~/projects/rx-hub/smartlink.token`;
+        never shown back, `none` clears it), `sl_radio` (default `6600`).
+        Settings page fieldset "SmartLink"; Manoj pasted the token himself.
+        **Auto** tries the LAN / VPN first, **but counts as Always when the
+        chosen radio is not the one on the LAN** (the LAN radio's nickname
+        is learnt from its status). Dial menu (Flex screens): rows
+        "SmartLink" (Off / Auto / Always) and "SmartLink radio" (the
+        account's radios as a roller, the one in use marked; picking one
+        reconnects). Renders m33-m37.
+      - Tested: 6400 at <public IP>: signed in 0.7 s, server 0.9 s, TLS 1.2
+        up in 1.8-2.5 s, ~1,880 audio packets / 10 s, panadapter on. With
+        the VPN off and on: the VPN was not the cause of the first failures
+        (the numbering and handle length were). Core 0 `.stack` 17.58 KB;
+        second heap 47 KB; `SlMem` in PSRAM.
+      - **Froze once** after ~2 min on the 6400 (log silent, no panic;
+        frame rate and packets fell first): it looks like the known freeze
+        (open item 8). The dial reset cleanly, and the radio kept no orphan
+        client (checked with `TLS12_MODE=state`). **The 6400 and 6600M may be
+        other people's radios: no TALK on them.**
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1627,9 +1676,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    USB log; try a newer esp-radio / esp-rtos), and test the watchdog
    again at a good signal (its first try was inconclusive).
    Manoj's next asks: try the dial over a **mobile network**, and
-   whether **SmartLink** is possible. SmartLink: possible but needs a TLS
-   1.2 client on the dial for the radio's port (probe 2026-12-01, see
-   Current state); the WireGuard path already works away from home.
+   whether **SmartLink** is possible. SmartLink: **done 2026-12-01** (own
+   TLS 1.2 client; RX audio and panadapter from the 6400). Still open:
+   try it away from home on the phone hotspot; switching radios back and
+   forth; TALK over SmartLink (only on his own 6600); the one freeze on
+   the 6400 (above); quiet the harmless "TLS read: ConnectionClosed"
+   warning after Auth0 (HTTP/1.0 close).
    **Flex TRX transmit audio: good on the air when the signal holds
    (2026-11-26, he made contacts), choppy below about -80 dBm.**
    Leading cause: the hand on the dial shadows the antenna (RSSI to -87

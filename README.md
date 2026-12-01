@@ -262,6 +262,27 @@ Flex and the dashboard) as a peer of its own.
   Only the Flex and the dashboard are reachable that way, so the LP-700
   and SPE meter feeds (<meters-host>) stay off away from home.
 
+## Flex over SmartLink (since 2026-12-01)
+
+The dial can reach a Flex through FlexRadio's **SmartLink**, as SmartSDR
+does: no VPN needed, and any radio on the account (here the 6600, 6600M and
+6400).
+
+- **Setup page → SmartLink:** Off, **Auto** (default) or Always; the radio
+  (its SmartLink name, serial or callsign, default `6600`); the account
+  token (the refresh token from `rx-hub smartlink-login`, in
+  `~/projects/rx-hub/smartlink.token`; never shown back, type `none` to
+  remove it).
+- **Dial menu (Flex screens) → SmartLink:** Off / Auto / Always.
+  **→ SmartLink radio:** the account's radios; tap one to switch.
+- Auto uses the LAN (or the VPN) for the radio at home, and SmartLink for
+  any other radio on the account.
+- Over SmartLink the top line reads `Flex SL 6400` (the radio's name).
+- The radio's SmartLink port speaks TLS 1.2 only, so the dial has its own
+  small TLS 1.2 client (`src/tls12.rs`).
+- Some radios on the account may belong to other people: do not use TALK
+  on them.
+
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
 - **Start-up:** "How shall we start?" with five modes: Flex
@@ -404,9 +425,12 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/receiver/owrx.rs` | OWRX Receiver: the dial's own OpenWebRX client (one WebSocket: config, ADPCM FFT and audio, bands) |
 | `src/radio/instances.rs` | The receiver modes' lists of public receivers (UberSDR directory or the OpenWebRX list, closest first) |
 | `tools/owrx/probe.py` | Mac-side probe of an OpenWebRX receiver (what OWRX Receiver speaks) |
-| `src/net.rs` | Plain TCP or TLS 1.3 links for UberSDR (tunnels, the directory) |
+| `src/net.rs` | Plain TCP or TLS 1.3 links for UberSDR (tunnels, the directory) and SmartLink sign-in |
 | `src/wg/` | WireGuard client: the Flex link through the shack's Radio VPN away from home (`proto.rs` the protocol, `mod.rs` the tunnel interface and task) |
 | `tools/wgtest/` | Mac test of `src/wg/proto.rs` against boringtun |
+| `src/smartlink.rs` | SmartLink: Auth0 sign-in, the SmartLink server, the account's radio list |
+| `src/tls12.rs` | Small TLS 1.2 client for the radio's SmartLink port |
+| `tools/tls12test/` | Mac build of `src/tls12.rs`: HTTPS test and the SmartLink radio link |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
 | `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |

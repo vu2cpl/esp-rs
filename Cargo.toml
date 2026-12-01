@@ -99,6 +99,12 @@ chacha20poly1305 = { version = "0.10", default-features = false }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
 blake2 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
+# The TLS 1.2 client for the radio's SmartLink port (src/tls12.rs): the
+# same crates embedded-tls already builds, plus the ones above.
+sha2 = { version = "0.10", default-features = false }
+aead = { version = "0.5", default-features = false }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh"] }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
