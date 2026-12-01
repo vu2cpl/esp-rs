@@ -508,7 +508,7 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
 | `view/src/uber_view.rs` | The UberSDR screen (madpsy's layout: waterfall, spectrum, SNR rim) |
-| `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables, and the blending surface |
+| `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables (SIL OFL 1.1, `FONTS-LICENSE.txt`), and the blending surface |
 | `tools/logser.py` | Reads the dial's USB log into a file for a number of seconds |
 | `tools/ubersdr/spectest.py` | Mac-side test of UberSDR's spectrum WebSocket (what Receiver mode speaks) |
 | `tools/flex/` | Mac-side probe scripts for the Flex API (read state, clean orphan slices, the GUI-client prototype, the SmartLink probe) |
@@ -518,6 +518,16 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
 | `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |
 | `docs/hardware.md` | Board pin map and sources |
+
+## Licence
+
+GPL-3.0-or-later ([LICENSE](LICENSE)). The dial reuses parts of **madpsy**'s
+GPL-3.0 [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) (see
+Credits), so it is under the GPL too. Parts from others keep their own
+licences: libopus in `third_party/opus` is BSD (`COPYING` there), the
+patched esp-rtos in `patches/esp-rtos` is MIT or Apache-2.0 (its
+`LICENSE-MIT` / `LICENSE-APACHE`), and the Montserrat and Font Awesome
+glyphs in `view/src/lvfont` are SIL OFL 1.1 (`FONTS-LICENSE.txt` there).
 
 ## Credits
 

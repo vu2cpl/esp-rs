@@ -1067,6 +1067,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       (`switch.radio_power`, `input_number.rotator_target`, ...). The old
       `src/ha_pages.j2` and `tools/render/src/sample.txt` are removed from
       history; entity and family names rewritten everywhere else.
+    - **Licence: GPL-3.0-or-later** (Manoj: "3 or later"): it has to be
+      GPL because the dial reuses madpsy's GPL-3.0 UberSDR Dial (init
+      table, pin map, UberSDR screen, menu, audio set-up). `LICENSE` (text
+      from GitHub's licence API), `license` in every Cargo.toml,
+      `patches/esp-rtos/LICENSE-MIT` / `LICENSE-APACHE` (from esp-hal),
+      `view/src/lvfont/FONTS-LICENSE.txt` (Montserrat + Font Awesome, OFL
+      1.1), README "Licence" section. AetherSDR (GPL-3.0) and M0LTE's
+      esp32-knob (AGPL-3.0) gave protocol facts and pin checks only, no
+      code.
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
     - **GitHub repo recreated** (Manoj deleted the old one; checked first:
       no tags, releases, issues, PRs, forks, hooks, keys or secrets):

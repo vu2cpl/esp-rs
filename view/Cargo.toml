@@ -1,6 +1,7 @@
 [package]
 edition = "2024"
 name    = "dial-view"
+license = "GPL-3.0-or-later"
 version = "0.1.0"
 description = "ESP Dial screens without hardware: HA model, colours, fonts and drawing. Used by the firmware and by tools/render on the Mac."
 

@@ -1,6 +1,7 @@
 [package]
 edition = "2024"
 name    = "dial-render"
+license = "GPL-3.0-or-later"
 version = "0.1.0"
 publish = false
 description = "Draws the dial's screens (dial-view) into PNGs on the Mac, for review before flashing."
