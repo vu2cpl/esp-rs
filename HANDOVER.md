@@ -1036,8 +1036,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     there was no zoom "like uber". Page bar is now TUNE VOL ZOOM BAND MODE
     HA (six pills: `BTN_W` 46, pitch 48, x0 37 in `ha_view`; ZOOM indigo,
     greyed in Flex Controller by `bottom_with(.., zoom_ok, ..)`). The knob
-    steps `flex_view::SPANS` 12..384 kHz (stops at the ends; RAM only, 48
-    kHz after a restart), ring shows the position. `flexaudio::
+    steps `flex_view::SPANS` 12..384 kHz (stops at the ends), ring shows
+    the position. **Saved** (Manoj's ask, flashed, "works"): setting
+    `pan_span` (Hz, default 48 000), written by `shared::update_soon` 2 s
+    after the last ZOOM click (`Ui::zoom_save_at`, `ZOOM_SAVE`), loaded in
+    `Ui::with_settings`; a span no longer offered falls back to 48 kHz. `flexaudio::
     PAN_WANT_SPAN` goes out with the centre in `display pan set`;
     `PAN_WAKE` wakes the session at once. **Radio fact:** `display pan set
     ... bandwidth= / center=` answers R|0 but sends NO status line with

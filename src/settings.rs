@@ -73,6 +73,8 @@ pub struct Settings {
     /// The two meter feeds on or off (dial menu: LP-700, SPE amp).
     pub lp700_on: bool,
     pub spe_on: bool,
+    /// Flex TRX panadapter span from the ZOOM page, Hz (48 kHz before it).
+    pub pan_span: u32,
     pub ha_port: u16,
     /// Long-lived access token (HA profile -> Security). Never shown back on
     /// the settings page.
@@ -143,6 +145,7 @@ impl Default for Settings {
             spe_host: String::new(),
             lp700_on: true,
             spe_on: true,
+            pan_span: 48_000,
             ha_port: 8123,
             ha_token: String::new(),
             force_setup: false,
@@ -248,6 +251,7 @@ impl Settings {
                 "spe_host" => st.spe_host = s(v),
                 "lp700_on" => st.lp700_on = v != "0",
                 "spe_on" => st.spe_on = v != "0",
+                "pan_span" => st.pan_span = v.parse().unwrap_or(48_000),
                 "ha_port" => st.ha_port = v.parse().unwrap_or(8123),
                 "ha_token" => st.ha_token = s(v),
                 "force_setup" => st.force_setup = v == "1",
@@ -290,7 +294,7 @@ impl Settings {
     pub fn write_text(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
         write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\nlp700_host={}\nspe_host={}\nlp700_on={}\nspe_on={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\nlp700_host={}\nspe_host={}\nlp700_on={}\nspe_on={}\npan_span={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -328,6 +332,7 @@ impl Settings {
             self.spe_host,
             self.lp700_on as u8,
             self.spe_on as u8,
+            self.pan_span,
         )?;
         for i in 1..NETS {
             let (a, b) = self.net(i);

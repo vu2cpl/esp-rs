@@ -27,7 +27,8 @@ Embassy, `no_std`).
   - **VOL:** slice AF level.
   - **ZOOM** (Flex TRX): the panadapter's span, 12 / 24 / 48 / 96 / 192 /
     384 kHz. Greyed in Flex Controller, where the dial has no panadapter
-    of its own. Starts at 48 kHz after a restart.
+    of its own. The span is saved 2 s after the knob stops and comes back
+    after a restart.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
   - **HA:** Home Assistant entities in five pages: 1 Shack, 2 Lightning,

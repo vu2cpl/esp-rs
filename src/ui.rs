@@ -65,6 +65,8 @@ enum Page {
 
 const PAGES: [(Page, &str); 6] =
     [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Zoom, "ZOOM"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
+/// The ZOOM page's span is saved this long after the last knob click.
+const ZOOM_SAVE: Duration = Duration::from_secs(2);
 /// Tuning steps a tap on the frequency cycles through; 0 is AUTO.
 const STEPS: [u32; 5] = [0, 10, 100, 1_000, 10_000];
 /// AUTO: the step follows spin speed, as on madpsy's UberSDR dial (which
@@ -111,6 +113,8 @@ pub struct Ui {
     ptt: Option<Instant>,
     /// When it ended: the tap that a short hold also produces is ignored.
     ptt_end: Instant,
+    /// When to save the ZOOM page's span (the knob has rested).
+    zoom_save_at: Option<Instant>,
     /// TX screen full scale (W): only grows during one transmission.
     tx_scale: f32,
     /// The UberSDR screen (madpsy's Controller screen), full-screen while
@@ -211,6 +215,7 @@ impl Ui {
             prompt_at: Instant::from_ticks(0),
             ha_touch: Instant::from_ticks(0),
             tx_on: false,
+            zoom_save_at: None,
             ptt: None,
             ptt_end: Instant::from_ticks(0),
             tx_scale: 0.0,
@@ -258,6 +263,11 @@ impl Ui {
         self.bg_set = u8::MAX;
         self.uui.readout = u8::MAX;
         self.apply_saved();
+        // The ZOOM page's span from last time (a span no longer offered
+        // falls back to 48 kHz).
+        let span = shared::with_settings(|s| s.pan_span);
+        let span = if flex_view::SPANS.contains(&span) { span } else { flex_view::SPANS[flex_view::SPAN_DEFAULT] };
+        radio::flexaudio::PAN_WANT_SPAN.store(span, core::sync::atomic::Ordering::Relaxed);
         self
     }
 
@@ -270,6 +280,9 @@ impl Ui {
     fn wake_at(&self) -> Instant {
         let far = Instant::now() + Duration::from_secs(3600);
         let mut t = far;
+        if let Some(z) = self.zoom_save_at {
+            t = t.min(z);
+        }
         if self.hui.prompt.is_some() {
             t = t.min(self.prompt_at + PROMPT_FOR);
         }
@@ -306,6 +319,13 @@ impl Ui {
 
     fn expire(&mut self) {
         let now = Instant::now();
+        if self.zoom_save_at.is_some_and(|t| now >= t) {
+            self.zoom_save_at = None;
+            let span = radio::flexaudio::PAN_WANT_SPAN.load(core::sync::atomic::Ordering::Relaxed);
+            if shared::with_settings(|s| s.pan_span) != span {
+                shared::update_soon(|s| s.pan_span = span, false);
+            }
+        }
         if self.auto_hz > 10 && now >= self.last_detent + AUTO_IDLE {
             self.auto_hz = 10;
         }
@@ -663,6 +683,8 @@ impl Ui {
                 let i = (self.zoom_idx() as i32 + dir).clamp(0, flex_view::SPANS.len() as i32 - 1) as usize;
                 radio::flexaudio::PAN_WANT_SPAN.store(flex_view::SPANS[i], core::sync::atomic::Ordering::Relaxed);
                 radio::flexaudio::PAN_WAKE.signal(());
+                // Saved once the knob rests (not a flash write per click).
+                self.zoom_save_at = Some(Instant::now() + ZOOM_SAVE);
                 radio::CHANGED.signal(());
             }
             Page::Volume => {
