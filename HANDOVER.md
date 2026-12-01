@@ -1165,16 +1165,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       for that second, and then showed 100 W after the amp's side had
       driven the Flex back down (Manoj: "spe - if flex sets more power,
       will drive it down, you need to just read the power value after
-      setting"). The dial itself never caps the power. **Open (not yet
-      understood):** on the dial RF power falls back to the radio's value
-      but tune power stays at what was set (Manoj: it should go back to
-      10 W). A read-only watcher (`sub tx all`, a non-GUI client) saw the
-      6600 report rfpower 7 / tunepower 10 throughout while the dial (Flex
-      TRX) sent RF 8-10 and tune 9-40, with no refused command. Why is not
-      known: I guessed "transmit power is per client" and Manoj said that
-      is wrong, so don't assume it. The dial now logs "rig: radio says
-      rfpower .. tunepower .." when its view changes: flash that build and
-      read what the radio actually tells the dial.
+      setting"). The dial itself never caps the power. **How RF and tune
+      power behave on the 6600 (Manoj, 2026-12-02):** "rf power should go
+      back to 7w or as set in tx band settings for the radio - not client -
+      this changes as per power level selected. tune power doesnt." So RF
+      power returns to the radio's TX band setting (radio-wide, changes with
+      the power level selected); tune power is not in those settings and
+      stays where it was set. Seen in the test: a read-only watcher (`sub tx
+      all`) saw rfpower 7 / tunepower 10 while the dial (Flex TRX) sent RF
+      8-10 and tune 9-40, no refused command. (An earlier "per client" guess
+      of mine was wrong; Manoj.) The dial logs "rig: radio says rfpower ..
+      tunepower .." when its view changes (in 150f75f, not flashed yet).
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
