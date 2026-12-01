@@ -1465,8 +1465,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    get out in the dry test; **Manoj has not yet tried it on the air.** The
    link still has bad stretches (see the Flex TRX entry: weak antenna,
    what is not yet tried). SSB with the panadapter running is untested.
-   Panadapter: span choice (ZOOM) and tap to tune done 2026-12-01; idea
-   left: dBm range. The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
+   Panadapter: span choice (ZOOM) and tap to tune done 2026-12-01. No
+   dBm range control: the picture follows the noise floor itself (60 dB
+   spectrum, 45 dB waterfall, `Waterfall::floor`); Manoj, offered one:
+   "nothing to do". The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
 9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
