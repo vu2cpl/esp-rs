@@ -1193,7 +1193,13 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       `espflash reset` brought the screen back. `espflash monitor` hung at
       "Connecting..." the whole time, with or without `--before
       no-reset`; reading the port directly worked. Cause of the dark
-      screen not known.
+      screen not known. **Spare (site build) to 0.2.4 over Wi-Fi:** the
+      Firmware sheet failed twice (Manoj; the reason on the sheet was not
+      read, no log then). The third try, logged over USB: downloaded and
+      checked 1,974,176 B in 45 s (heap free 17,160 B before), restarted
+      into ota_1 as "esp-dial 0.2.4 starting", slot state New, no second
+      restart. Why the first two failed is not known; if it recurs, read
+      the reason after "Update failed" or log the spare over USB.
       **Measured, cause not known:** with Manoj turning tune power on the
       dial (6600, 20 m), each set got a success reply, and the radio sent
       the *other* clients `transmit rfpower=7 tunepower=10` after each one:
