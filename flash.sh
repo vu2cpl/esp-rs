@@ -56,7 +56,7 @@ if command -v lsof >/dev/null && lsof "$PORT" >/dev/null 2>&1; then
 fi
 
 cargo build --release
-ELF="${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/knob-dial"
+ELF="${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/esp-dial"
 
 # 16 MB flash, our partition table. Never --flash-mode qio on this board
 # (it reset-loops); espflash's default DIO is right. The app goes to ota_0

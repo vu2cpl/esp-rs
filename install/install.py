@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Knob Dial site installer: program a dial from scratch at a new place.
+"""ESP Dial site installer: program a dial from scratch at a new place.
 
 Runs on macOS, Windows and Linux (Raspberry Pi too) with Python 3.8+.
-It flashes the prebuilt site firmware (knob-dial-site.bin, next to this
+It flashes the prebuilt site firmware (esp-dial-site.bin, next to this
 script) and writes the dial's settings in the same pass, so the dial joins
 Wi-Fi and finds the radio on its first boot.
 
@@ -20,8 +20,8 @@ switch them on here or on the dial's setup page.
 
 On Windows use `py install.py`. Every answer can be changed later on the
 dial's setup page: hold the screen for 5 seconds while the dial runs (or
-menu, Restart, Wi-Fi setup), join <callsign>-knob-dial-setup (password
-vu2cpl1234; knob-dial-setup without a callsign) and open http://192.168.71.1.
+menu, Restart, Wi-Fi setup), join <callsign>-esp-dial-setup (password
+vu2cpl1234; esp-dial-setup without a callsign) and open http://192.168.71.1.
 
 Passwords and keys are typed with the echo off and only go into the dial's
 flash. The SmartLink password goes to FlexRadio's sign-in server (Auth0)
@@ -45,7 +45,7 @@ import urllib.request
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IMAGE = os.path.join(HERE, "knob-dial-site.bin")
+IMAGE = os.path.join(HERE, "esp-dial-site.bin")
 
 # Flash layout (partitions.csv, src/settings.rs).
 SETTINGS_AT = 0x800000
@@ -444,7 +444,7 @@ def questions(settings_only):
     say("\n--- This dial ---------------------------------------------------")
     cfg["callsign"] = ask_fit("callsign", "Your callsign or name (names the dial, e.g. VU2CPL; blank = none)")
     call = re.sub(r"[^a-z0-9]", "-", cfg["callsign"].strip().lower())
-    hotspot = f"{call}-knob-dial-setup" if call else "knob-dial-setup"
+    hotspot = f"{call}-esp-dial-setup" if call else "esp-dial-setup"
     say("\n--- Wi-Fi -------------------------------------------------------")
     say("Up to 4 networks; the dial joins the strongest it can see.")
     say("Leave the name blank to skip: the dial then opens its setup network")
@@ -607,17 +607,17 @@ def run(cmd):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Program a Knob Dial for a new site.")
+    ap = argparse.ArgumentParser(description="Program a ESP Dial for a new site.")
     ap.add_argument("--settings-only", action="store_true", help="write only the settings, keep the firmware")
     ap.add_argument("--smartlink", action="store_true", help="sign in to SmartLink and print the token")
     ap.add_argument("--save", metavar="FILE", help="write the settings block to FILE and flash nothing")
     ap.add_argument("--ota", metavar="DIAL_IP", help="update a dial over Wi-Fi instead of USB (keeps its settings)")
     ap.add_argument("--port", help="the dial's serial port (default: pick from a list)")
-    ap.add_argument("--image", default=IMAGE, help="firmware image (default: knob-dial-site.bin here)")
+    ap.add_argument("--image", default=IMAGE, help="firmware image (default: esp-dial-site.bin here)")
     ap.add_argument("--baud", default="921600")
     a = ap.parse_args()
 
-    say("Knob Dial site installer")
+    say("ESP Dial site installer")
     say("========================")
 
     if a.smartlink:
@@ -697,7 +697,7 @@ def main():
         say("It joins your Wi-Fi; its address shows on the screen's bottom line.")
     else:
         call = re.sub(r"[^a-z0-9]", "-", cfg.get("callsign", "").strip().lower())
-        say(f"No Wi-Fi given: join {call + '-' if call else ''}knob-dial-setup (password vu2cpl1234)")
+        say(f"No Wi-Fi given: join {call + '-' if call else ''}esp-dial-setup (password vu2cpl1234)")
         say("and open http://192.168.71.1 to finish the setup.")
     say("To change settings later: hold the screen 5 s, join the setup network,")
     say("open http://192.168.71.1.")

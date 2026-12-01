@@ -74,7 +74,7 @@ impl esp_radio_rtos_driver::SchedulerImplementation for Scheduler {
             param,
             task_stack_size,
             priority.min(self.max_task_priority()),
-            // KNOB DIAL PATCH (2026-11-26): every radio task on the first
+            // ESP DIAL PATCH (2026-11-26): every radio task on the first
             // core, as ESP-IDF pins them. Upstream leaves the ones created
             // without a core (Bluetooth, timers) free to run on either,
             // and with the second core started the dial froze every few

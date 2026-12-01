@@ -1,4 +1,4 @@
-# Knob Dial (esp-rs)
+# ESP Dial (esp-rs)
 
 A FlexRadio tuning dial on the Guition **JC3636K718C**: a 1.85-inch round
 360×360 touch screen on a rotary knob, ESP32-S3 inside. Firmware in Rust on
@@ -128,7 +128,7 @@ nothing else can read the log or flash the dial.
 ## Flex TRX (the dial as a small Flex client) - experimental
 
 Chosen at start-up or in the menu, the dial registers with the radio as a
-GUI client of its own (`client gui`, station "KnobDial"): the radio gives
+GUI client of its own (`client gui`, station "ESPDial"): the radio gives
 it its own slice, the knob tunes that slice, and the radio's receive audio
 (`remote_audio_rx`, Opus, 24 kHz) plays on the dial's speaker. Opus is
 about 10 kB/s against 197 kB/s uncompressed; over the dial's Wi-Fi the
@@ -352,8 +352,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 ## Setup
 
 1. **First power-on**, or **hold the screen for 5 seconds while the dial is
-   running**: it restarts into a hotspot **`<callsign>-knob-dial-setup`**
-   (`vu2cpl-knob-dial-setup` here; `knob-dial-setup` with no callsign set),
+   running**: it restarts into a hotspot **`<callsign>-esp-dial-setup`**
+   (`vu2cpl-esp-dial-setup` here; `esp-dial-setup` with no callsign set),
    password **`vu2cpl1234`**, and its screen says so. Your saved settings
    stay until you save new ones. (Holding the screen *while switching on*
    doesn't work: the touch chip calibrates a finger that is already down.)
@@ -411,12 +411,12 @@ Two app slots (`partitions.csv`: ota_0 / ota_1); an update goes into the
 slot that isn't running, so the running firmware stays intact. Three ways:
 
 - **Setup page** (`http://<dial IP>/`): the **Firmware** box takes a `.bin`
-  (an app image, or a merged image such as `install/knob-dial-site.bin`:
+  (an app image, or a merged image such as `install/esp-dial-site.bin`:
   the page sends only its app part) and shows the progress.
 - **From the Mac:** `python3 install/install.py --ota <dial IP>`
   (add `--image <file>` for another image than the site build).
 - **On the dial:** menu, **Firmware** (after Wi-Fi). Opening it checks
-  `https://vu2cpl.com/knob-dial/<site|shack>.json` at once ("Checking...");
+  `https://vu2cpl.com/esp-dial/<site|shack>.json` at once ("Checking...");
   when it names a later version the sheet shows **Install 0.2.2?**, and
   after Install the same sheet shows the download progress (since 0.2.2).
   Otherwise "is the latest", or "None online" with **Try again**. `install/release.sh` puts an image

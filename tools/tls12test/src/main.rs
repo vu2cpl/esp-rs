@@ -126,7 +126,7 @@ fn main() {
                                 // The dial's opening (flex.rs, 'H'), all at once.
                                 for c in [
                                     "client gui 6b6e6f62-6469-616c-2d74-657374746573",
-                                    "client station KnobDialTest",
+                                    "client station ESPDialTest",
                                     "client set enforce_network_mtu=1 network_mtu=1380",
                                     "sub slice all",
                                     "sub client all",

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Put a firmware release where the dials' menu (Firmware, Check) finds it:
 # the app image and the manifest the dial reads (src/ota.rs),
-#   <site repo>/knob-dial/<build>.json  {"version","path","size"}
-#   <site repo>/knob-dial/knob-dial-<build>-<version>.bin
+#   <site repo>/esp-dial/<build>.json  {"version","path","size"}
+#   <site repo>/esp-dial/esp-dial-<build>-<version>.bin
 # in a local clone of vu2cpl.github.io (vu2cpl.com). It commits nothing:
 # check, then commit and push the site repo yourself.
 #
@@ -23,13 +23,13 @@ case "$BUILD" in
   *) echo "usage: $0 [site|shack]" >&2; exit 1 ;;
 esac
 CARGO_TARGET_DIR="$T" cargo build --release ${FEAT[@]+"${FEAT[@]}"}
-OUT="$SITE_REPO/knob-dial"
+OUT="$SITE_REPO/esp-dial"
 mkdir -p "$OUT"
-BIN="knob-dial-$BUILD-$VER.bin"
+BIN="esp-dial-$BUILD-$VER.bin"
 espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv \
-  --target-app-partition ota_0 "$T/xtensa-esp32s3-none-elf/release/knob-dial" "$OUT/$BIN"
+  --target-app-partition ota_0 "$T/xtensa-esp32s3-none-elf/release/esp-dial" "$OUT/$BIN"
 SIZE=$(wc -c < "$OUT/$BIN" | tr -d ' ')
-printf '{"version": "%s", "path": "/knob-dial/%s", "size": %s}\n' "$VER" "$BIN" "$SIZE" > "$OUT/$BUILD.json"
+printf '{"version": "%s", "path": "/esp-dial/%s", "size": %s}\n' "$VER" "$BIN" "$SIZE" > "$OUT/$BUILD.json"
 echo "Wrote $OUT/$BIN ($SIZE B) and $OUT/$BUILD.json:"
 cat "$OUT/$BUILD.json"
 echo "Next: check them, then commit and push $SITE_REPO."

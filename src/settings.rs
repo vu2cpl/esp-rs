@@ -75,7 +75,7 @@ pub struct Settings {
     /// distances (the list as it comes).
     pub locator: String<8>,
     /// The owner's callsign or name (up to 12 characters): the dial's
-    /// names come from it (`name.rs`). Blank = "Knob Dial".
+    /// names come from it (`name.rs`). Blank = "ESP Dial".
     pub callsign: String<12>,
     /// OWRX Receiver mode's last tuning (0 = the receiver's start frequency).
     pub owrx_hz: u32,

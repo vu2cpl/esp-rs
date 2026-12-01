@@ -1,4 +1,4 @@
-"""Mac-side probe of an OpenWebRX / OpenWebRX+ receiver: what the knob dial's
+"""Mac-side probe of an OpenWebRX / OpenWebRX+ receiver: what the ESP dial's
 Receiver mode will speak (handshake, config, FFT lines, audio, S-meter).
 
 Never sends `selectprofile`: that retunes the SDR for every listener.
@@ -58,7 +58,7 @@ async def main():
     fft_n = audio_n = audio_bytes = 0
     t0 = time.time()
     tuned = False
-    async with websockets.connect(ws_url, max_size=None, user_agent_header="VU2CPL-Knob-Dial/0.1") as ws:
+    async with websockets.connect(ws_url, max_size=None, user_agent_header="VU2CPL-ESP-Dial/0.1") as ws:
         await ws.send("SERVER DE CLIENT client=openwebrx.js type=receiver")
         await ws.send(json.dumps({"type": "connectionproperties", "params": {"output_rate": 12000, "hd_output_rate": 48000}}))
         await ws.send(json.dumps({"type": "dspcontrol", "action": "start"}))

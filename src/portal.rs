@@ -1,7 +1,7 @@
 //! The settings web page, plus the captive-portal plumbing for setup mode.
 //!
 //! Setup mode (first boot, or the screen held while switching on): the dial
-//! is an access point `vu2cpl-knob-dial-setup` / `vu2cpl1234` at 192.168.71.1.
+//! is an access point `vu2cpl-esp-dial-setup` / `vu2cpl1234` at 192.168.71.1.
 //! A tiny DHCP server hands out addresses, a DNS responder answers every name
 //! with 192.168.71.1 so phones pop the page up, and the HTTP server serves the
 //! form.
@@ -415,7 +415,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str(FORM_END);
     // Firmware updates (`crate::ota`): its own box, outside the settings
     // form. The page sends a merged image's app part only (from 0x10000),
-    // so install/knob-dial-site.bin works too.
+    // so install/esp-dial-site.bin works too.
     let _ = write!(
         p,
         "<fieldset><legend>Firmware <small>({} {} build)</small></legend><p style=\"margin:.2em 0\"><small>Choose a firmware .bin. The dial checks it, installs it and restarts; the settings stay. If the new firmware fails to start it goes back to this one.</small></p><input type=file id=fw accept=.bin><p><button type=button onclick=up()>Install firmware</button></p><p id=fs></p></fieldset>",
@@ -430,7 +430,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
 
 const FORM_MAX: usize = 12288;
 
-const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
+const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>ESP Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>ESP Dial setup</h1><form method=post action=/save>";
 const FORM_END: &str = "<button type=submit>Save and restart</button></form>";
 /// Upload with progress; a merged image (partition table magic 0xAA 0x50 at
 /// 0x8000) is cut to its app part.

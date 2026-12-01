@@ -284,7 +284,7 @@ async fn id_token_inner(stack: Stack<'static>, m: &mut SlMem) -> Result<usize, &
     let _ = core::fmt::Write::write_fmt(
         &mut req,
         format_args!(
-            "POST /oauth/token HTTP/1.0\r\nHost: {AUTH0_HOST}\r\nUser-Agent: KnobDial\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /oauth/token HTTP/1.0\r\nHost: {AUTH0_HOST}\r\nUser-Agent: ESPDial\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         ),
     );
@@ -408,7 +408,7 @@ async fn register<'a>(
     let mut c = Conn::open(stack, &Server::https(SERVER_HOST), rx, tx, tls)
         .await
         .map_err(|_| "SmartLink: server unreachable")?;
-    const HEAD: &[u8] = b"application register name=KnobDial platform=ESP32 token=";
+    const HEAD: &[u8] = b"application register name=ESPDial platform=ESP32 token=";
     let n = HEAD.len() + id_len + 1;
     if n > buf.len() {
         return Err("SmartLink: id token too long");

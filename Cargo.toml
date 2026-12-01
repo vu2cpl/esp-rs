@@ -1,11 +1,11 @@
 [package]
 edition      = "2024"
-name         = "knob-dial"
+name         = "esp-dial"
 rust-version = "1.95"
 version      = "0.2.3"
 
 [[bin]]
-name = "knob-dial"
+name = "esp-dial"
 path = "./src/bin/main.rs"
 
 [features]
@@ -126,7 +126,7 @@ lto           = 'fat'
 opt-level     = 's'
 
 # esp-rtos 0.4.0 with one change (patches/esp-rtos/src/esp_radio/mod.rs,
-# "KNOB DIAL PATCH"): the radio driver's tasks are all pinned to core 0.
+# "ESP DIAL PATCH"): the radio driver's tasks are all pinned to core 0.
 # See HANDOVER, the freezes of 2026-11-26. Drop this when upstream pins them
 # or the freeze is explained otherwise.
 [patch.crates-io]

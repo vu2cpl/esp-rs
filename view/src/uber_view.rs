@@ -1092,7 +1092,7 @@ pub fn widgets<S: Surface + ?Sized>(fb: &mut S, st: &UberState, ui: &UberUi) {
         let ic = if st.usb { "\u{f287}" } else { "\u{f293}" };
         let y0 = if st.usb { 79 } else { 86 };
         label(fb, &M40, ic, 180, y0, ACCENT2);
-        label(fb, &M16, "VU2CPL Knob Dial", 180, y0 + 52, TEXT);
+        label(fb, &M16, "VU2CPL ESP Dial", 180, y0 + 52, TEXT);
         let lines: &[&str] = if st.usb {
             &["Plug into a computer, open", "UberSDR in Chrome or the", "desktop app, then SDR Control", "\u{f054}  Dial  \u{f054}  USB  \u{f054}  Connect"]
         } else {

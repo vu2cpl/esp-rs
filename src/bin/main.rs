@@ -1,4 +1,4 @@
-//! Knob Dial: a Flex / AetherSDR tuning dial on the Guition JC3636K718C
+//! ESP Dial: a Flex / AetherSDR tuning dial on the Guition JC3636K718C
 //! (ESP32-S3, 1.85" 360x360 ST77916 round display, rotary knob).
 //! Pin map and sources: docs/hardware.md.
 
@@ -39,7 +39,7 @@ use esp_radio::wifi::{
     sta::{ScanMethod, StationConfig},
 };
 use esp_storage::FlashStorage;
-use knob_dial::{
+use esp_dial::{
     display::{DMA_CHUNK, FB_BYTES, Frame, Panel},
     battery, ha, hw, portal, radio,
     settings::{Backend, Settings},
@@ -50,10 +50,10 @@ use smart_leds::{RGB8, SmartLedsWrite};
 use static_cell::StaticCell;
 
 // The project name tells the shack build from the site build: an update over
-// Wi-Fi must carry the same one (`knob_dial::ota::PROJECT`).
+// Wi-Fi must carry the same one (`esp_dial::ota::PROJECT`).
 esp_bootloader_esp_idf::esp_app_desc!(
     env!("CARGO_PKG_VERSION"),
-    knob_dial::ota::PROJECT,
+    esp_dial::ota::PROJECT,
     esp_bootloader_esp_idf::BUILD_TIME,
     esp_bootloader_esp_idf::BUILD_DATE,
     esp_bootloader_esp_idf::ESP_IDF_COMPATIBLE_VERSION,
@@ -98,7 +98,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
-    info!("knob-dial {} starting", env!("CARGO_PKG_VERSION"));
+    info!("esp-dial {} starting", env!("CARGO_PKG_VERSION"));
     {
         use core::fmt::Write as _;
         let mut r: heapless::String<32> = heapless::String::new();
@@ -129,8 +129,8 @@ async fn main(spawner: Spawner) -> ! {
     // core 0's stack at boot (2026-12-01).
     let st: &'static Settings = mk_static!(Settings, shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park()));
     // A fresh update: mark its first start, or go back to the old firmware
-    // if its first start never got far (`knob_dial::ota`).
-    knob_dial::ota::boot_check();
+    // if its first start never got far (`esp_dial::ota`).
+    esp_dial::ota::boot_check();
 
     // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
     // 80 MHz (the default is 40): the UberSDR screen moves ~0.5 MB of PSRAM a
@@ -194,16 +194,16 @@ async fn main(spawner: Spawner) -> ! {
         mems.into_iter()
     };
     // The audio ring and network buffers (~46 KB), after the settings workers.
-    let audio_mem: &'static mut knob_dial::audio::AudioMem = {
+    let audio_mem: &'static mut esp_dial::audio::AudioMem = {
         use dial_view::uber_view::{PIC_ROWS, RIM_WORDS, W};
         let wf_end = (ha2_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
         let http_at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
         let at = (http_at + HTTP_WORKERS * core::mem::size_of::<portal::HttpMem>())
-            .next_multiple_of(core::mem::align_of::<knob_dial::audio::AudioMem>());
-        assert!(at + core::mem::size_of::<knob_dial::audio::AudioMem>() <= ptr as usize + len);
+            .next_multiple_of(core::mem::align_of::<esp_dial::audio::AudioMem>());
+        assert!(at + core::mem::size_of::<esp_dial::audio::AudioMem>() <= ptr as usize + len);
         unsafe {
             // SAFETY: PSRAM nobody else uses; all-zero is a valid AudioMem.
-            let p = at as *mut knob_dial::audio::AudioMem;
+            let p = at as *mut esp_dial::audio::AudioMem;
             p.write_bytes(0, 1);
             &mut *p
         }
@@ -211,7 +211,7 @@ async fn main(spawner: Spawner) -> ! {
     // HA's reply buffer and request body (11 KB), after the audio: in DRAM it came off core
     // 0's stack, which core 1's bigger stack needed (2026-11-25).
     let ha_buf: &'static mut [u8] = {
-        let at = (audio_mem as *mut knob_dial::audio::AudioMem as usize + core::mem::size_of::<knob_dial::audio::AudioMem>()).next_multiple_of(4);
+        let at = (audio_mem as *mut esp_dial::audio::AudioMem as usize + core::mem::size_of::<esp_dial::audio::AudioMem>()).next_multiple_of(4);
         assert!(at + ha::MEM_BYTES <= ptr as usize + len);
         // SAFETY: PSRAM nobody else uses.
         unsafe {
@@ -221,8 +221,8 @@ async fn main(spawner: Spawner) -> ! {
     };
 
     // Receiver mode's spectrum socket and its inflate state (~31 KB), after HA's.
-    let recv_mem: &'static mut knob_dial::radio::receiver::RecvMem = {
-        use knob_dial::radio::receiver::RecvMem;
+    let recv_mem: &'static mut esp_dial::radio::receiver::RecvMem = {
+        use esp_dial::radio::receiver::RecvMem;
         let at = (ha_buf.as_ptr() as usize + ha::MEM_BYTES).next_multiple_of(core::mem::align_of::<RecvMem>());
         assert!(at + core::mem::size_of::<RecvMem>() <= ptr as usize + len);
         unsafe {
@@ -239,10 +239,10 @@ async fn main(spawner: Spawner) -> ! {
     };
 
     // The mic test's 3 s recording (96 KB), after the receiver's buffers.
-    let mic_mem: &'static mut knob_dial::mic::MicMem = {
-        use knob_dial::mic::MicMem;
-        let at = (recv_mem as *mut knob_dial::radio::receiver::RecvMem as usize
-            + core::mem::size_of::<knob_dial::radio::receiver::RecvMem>())
+    let mic_mem: &'static mut esp_dial::mic::MicMem = {
+        use esp_dial::mic::MicMem;
+        let at = (recv_mem as *mut esp_dial::radio::receiver::RecvMem as usize
+            + core::mem::size_of::<esp_dial::radio::receiver::RecvMem>())
         .next_multiple_of(core::mem::align_of::<MicMem>());
         assert!(at + core::mem::size_of::<MicMem>() <= ptr as usize + len);
         unsafe {
@@ -256,7 +256,7 @@ async fn main(spawner: Spawner) -> ! {
     // Flex TRX: the UDP socket for the radio's audio (20 KB), after the mic's.
     let flex_mem: &'static mut radio::flexaudio::FlexMem = {
         use radio::flexaudio::FlexMem;
-        let at = (mic_mem as *mut knob_dial::mic::MicMem as usize + core::mem::size_of::<knob_dial::mic::MicMem>())
+        let at = (mic_mem as *mut esp_dial::mic::MicMem as usize + core::mem::size_of::<esp_dial::mic::MicMem>())
             .next_multiple_of(core::mem::align_of::<FlexMem>());
         assert!(at + core::mem::size_of::<FlexMem>() <= ptr as usize + len);
         unsafe {
@@ -300,8 +300,8 @@ async fn main(spawner: Spawner) -> ! {
     };
 
     // The WireGuard tunnel's packet queues and UDP buffers (~46 KB), after those.
-    let wg_mem: &'static mut knob_dial::wg::WgMem = {
-        use knob_dial::wg::WgMem;
+    let wg_mem: &'static mut esp_dial::wg::WgMem = {
+        use esp_dial::wg::WgMem;
         let at = (inst_mem as *mut radio::instances::InstMem as usize + core::mem::size_of::<radio::instances::InstMem>())
             .next_multiple_of(core::mem::align_of::<WgMem>());
         assert!(at + core::mem::size_of::<WgMem>() <= ptr as usize + len);
@@ -316,9 +316,9 @@ async fn main(spawner: Spawner) -> ! {
 
     // The SmartLink radio list's buffers (~50 KB), after the tunnel's
     // buffers and its socket tables (placed below, when the VPN is set up).
-    let sl_mem: &'static mut knob_dial::smartlink::SlMem = {
-        use knob_dial::smartlink::SlMem;
-        let res_at = (wg_mem as *mut knob_dial::wg::WgMem as usize + core::mem::size_of::<knob_dial::wg::WgMem>())
+    let sl_mem: &'static mut esp_dial::smartlink::SlMem = {
+        use esp_dial::smartlink::SlMem;
+        let res_at = (wg_mem as *mut esp_dial::wg::WgMem as usize + core::mem::size_of::<esp_dial::wg::WgMem>())
             .next_multiple_of(core::mem::align_of::<embassy_net::StackResources<4>>());
         let at = (res_at + core::mem::size_of::<embassy_net::StackResources<4>>()).next_multiple_of(core::mem::align_of::<SlMem>());
         assert!(at + core::mem::size_of::<SlMem>() <= ptr as usize + len);
@@ -331,9 +331,9 @@ async fn main(spawner: Spawner) -> ! {
     };
 
     // The firmware download's buffers (~45 KB), after the SmartLink ones.
-    let ota_mem: &'static mut knob_dial::ota::OtaMem = {
-        use knob_dial::ota::OtaMem;
-        let at = (sl_mem as *mut knob_dial::smartlink::SlMem as usize + core::mem::size_of::<knob_dial::smartlink::SlMem>())
+    let ota_mem: &'static mut esp_dial::ota::OtaMem = {
+        use esp_dial::ota::OtaMem;
+        let at = (sl_mem as *mut esp_dial::smartlink::SlMem as usize + core::mem::size_of::<esp_dial::smartlink::SlMem>())
             .next_multiple_of(core::mem::align_of::<OtaMem>());
         assert!(at + core::mem::size_of::<OtaMem>() <= ptr as usize + len);
         unsafe {
@@ -389,7 +389,7 @@ async fn main(spawner: Spawner) -> ! {
             })
             .unwrap();
     }
-    let mut panel = Panel::new(spi, lcd_rst, knob_dial::display::Backlight(lcd_bl));
+    let mut panel = Panel::new(spi, lcd_rst, esp_dial::display::Backlight(lcd_bl));
     panel.init();
 
     // ---- touch + haptic I2C (CST816 0x15, DRV2605 0x5A)
@@ -447,7 +447,7 @@ async fn main(spawner: Spawner) -> ! {
     let resources = mk_static!(StackResources<18>, StackResources::new());
 
     if setup {
-        let ssid = knob_dial::name::ap_ssid();
+        let ssid = esp_dial::name::ap_ssid();
         info!("setup mode: AP {}", ssid);
         let ap = AccessPointConfig::default()
             .with_ssid(ssid.as_str().try_into().unwrap())
@@ -493,7 +493,7 @@ async fn main(spawner: Spawner) -> ! {
     // guessed "Apple laptop" for it, 2026-12-01).
     let mut dhcp = embassy_net::DhcpConfig::default();
     let mut host = heapless::String::new();
-    let _ = host.push_str(&knob_dial::name::host());
+    let _ = host.push_str(&esp_dial::name::host());
     dhcp.hostname = Some(host);
     let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(dhcp), resources, seed);
 
@@ -509,7 +509,7 @@ async fn main(spawner: Spawner) -> ! {
     let st_boot: &'static Settings = st;
     spawner.spawn(radio_task(stack, st_boot, link_mem).unwrap());
     // The site build has no HA page.
-    if !knob_dial::SITE {
+    if !esp_dial::SITE {
         spawner.spawn(ha_task(stack, st_boot, ha_buf).unwrap());
     }
     spawner.spawn(lp700_task(stack).unwrap());
@@ -532,7 +532,7 @@ async fn main(spawner: Spawner) -> ! {
     // Flex link needs it (setting wg_mode).
     {
         use embassy_net::{Config, Ipv4Address, StaticConfigV4};
-        let addr = knob_dial::wg::address(st).unwrap_or(Ipv4Address::new(192, 168, 4, 254));
+        let addr = esp_dial::wg::address(st).unwrap_or(Ipv4Address::new(192, 168, 4, 254));
         let o = addr.octets();
         let cfg = Config::ipv4_static(StaticConfigV4 {
             address: Ipv4Cidr::new(addr, 24),
@@ -542,7 +542,7 @@ async fn main(spawner: Spawner) -> ! {
         // Its socket tables (3 KB) in PSRAM, after the tunnel's buffers: in
         // .bss they came off core 0's stack (2026-11-26).
         let res: &'static mut StackResources<4> = {
-            let at = (wg_mem as *mut knob_dial::wg::WgMem as usize + core::mem::size_of::<knob_dial::wg::WgMem>())
+            let at = (wg_mem as *mut esp_dial::wg::WgMem as usize + core::mem::size_of::<esp_dial::wg::WgMem>())
                 .next_multiple_of(core::mem::align_of::<StackResources<4>>());
             assert!(at + core::mem::size_of::<StackResources<4>>() <= ptr as usize + len);
             // SAFETY: PSRAM nobody else uses, written with a valid value.
@@ -552,8 +552,8 @@ async fn main(spawner: Spawner) -> ! {
                 &mut *p
             }
         };
-        let (tun, tun_runner) = embassy_net::new(knob_dial::wg::TunDev, cfg, res, seed ^ 0x5a5a_5a5a);
-        knob_dial::wg::set_stack(tun);
+        let (tun, tun_runner) = embassy_net::new(esp_dial::wg::TunDev, cfg, res, seed ^ 0x5a5a_5a5a);
+        esp_dial::wg::set_stack(tun);
         spawner.spawn(tun_net_task(tun_runner).unwrap());
         spawner.spawn(wg_task(stack, wg_mem).unwrap());
     }
@@ -725,21 +725,21 @@ fn station((ssid, pass): (&str, &str)) -> StationConfig {
 /// The remembered networks in the order to try them: the one chosen on the
 /// dial (if any), then those heard in the last scan, strongest first, then
 /// the rest (a hidden one is never heard).
-fn join_order() -> heapless::Vec<u8, { knob_dial::settings::NETS }> {
+fn join_order() -> heapless::Vec<u8, { esp_dial::settings::NETS }> {
     let st = shared::settings();
     let heard = shared::nets();
-    let mut order: heapless::Vec<u8, { knob_dial::settings::NETS }> = heapless::Vec::new();
-    if let Some(i) = (0..knob_dial::settings::NETS).find(|&i| !st.wifi_pick.is_empty() && st.net(i).0 == st.wifi_pick.as_str()) {
+    let mut order: heapless::Vec<u8, { esp_dial::settings::NETS }> = heapless::Vec::new();
+    if let Some(i) = (0..esp_dial::settings::NETS).find(|&i| !st.wifi_pick.is_empty() && st.net(i).0 == st.wifi_pick.as_str()) {
         let _ = order.push(i as u8);
     }
     for (name, _) in heard.iter() {
-        if let Some(i) = (0..knob_dial::settings::NETS).find(|&i| st.net(i).0 == name.as_str())
+        if let Some(i) = (0..esp_dial::settings::NETS).find(|&i| st.net(i).0 == name.as_str())
             && !order.contains(&(i as u8))
         {
             let _ = order.push(i as u8);
         }
     }
-    for i in 0..knob_dial::settings::NETS {
+    for i in 0..esp_dial::settings::NETS {
         if !st.net(i).0.is_empty() && !order.contains(&(i as u8)) {
             let _ = order.push(i as u8);
         }
@@ -851,10 +851,10 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                                 tries = 0;
                             }
                             if let Ok(r) = controller.rssi()
-                                && knob_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
+                                && esp_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
                             {
                                 // The screens show it.
-                                knob_dial::radio::CHANGED.signal(());
+                                esp_dial::radio::CHANGED.signal(());
                             }
                         }
                         // The setup page's "Scan again".
@@ -865,7 +865,7 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                     Ok(d) => warn!("wifi: disconnected from {:02x?}: {:?}, rssi {}", d.bssid, d.reason, d.rssi),
                     Err(e) => warn!("wifi: disconnected: {e:?}"),
                 }
-                knob_dial::radio::flexaudio::RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
+                esp_dial::radio::flexaudio::RSSI.store(0, core::sync::atomic::Ordering::Relaxed);
                 wifi_lost();
             }
             Err(e) => {
@@ -881,58 +881,58 @@ async fn wifi_task(mut controller: WifiController<'static>) {
 /// Holds the AP controller for setup mode (dropping it would stop the AP).
 #[embassy_executor::task]
 async fn lp700_task(stack: Stack<'static>) {
-    knob_dial::meters::run_lp700(stack).await
+    esp_dial::meters::run_lp700(stack).await
 }
 
 #[embassy_executor::task]
 async fn uber_task(rx: esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx<'static, esp_hal::Async>) {
-    knob_dial::radio::uber::run(rx).await
+    esp_dial::radio::uber::run(rx).await
 }
 
 #[embassy_executor::task]
 async fn ble_task(bt: esp_hal::peripherals::BT<'static>) {
-    knob_dial::radio::ble::run(bt).await
+    esp_dial::radio::ble::run(bt).await
 }
 
 #[embassy_executor::task]
-async fn receiver_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::receiver::RecvMem) {
-    knob_dial::radio::receiver::run(stack, mem).await
+async fn receiver_task(stack: Stack<'static>, mem: &'static mut esp_dial::radio::receiver::RecvMem) {
+    esp_dial::radio::receiver::run(stack, mem).await
 }
 
 #[embassy_executor::task]
-async fn tun_net_task(mut runner: Runner<'static, knob_dial::wg::TunDev>) {
+async fn tun_net_task(mut runner: Runner<'static, esp_dial::wg::TunDev>) {
     runner.run().await
 }
 
 #[embassy_executor::task]
-async fn wg_task(stack: Stack<'static>, mem: &'static mut knob_dial::wg::WgMem) {
-    knob_dial::wg::run(stack, mem).await
+async fn wg_task(stack: Stack<'static>, mem: &'static mut esp_dial::wg::WgMem) {
+    esp_dial::wg::run(stack, mem).await
 }
 
 
 #[embassy_executor::task]
-async fn instances_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::instances::InstMem) {
-    knob_dial::radio::instances::run(stack, mem).await
+async fn instances_task(stack: Stack<'static>, mem: &'static mut esp_dial::radio::instances::InstMem) {
+    esp_dial::radio::instances::run(stack, mem).await
 }
 
 #[embassy_executor::task]
-async fn ota_task(stack: Stack<'static>, mem: &'static mut knob_dial::ota::OtaMem) {
-    knob_dial::ota::run(stack, mem).await
+async fn ota_task(stack: Stack<'static>, mem: &'static mut esp_dial::ota::OtaMem) {
+    esp_dial::ota::run(stack, mem).await
 }
 
 #[embassy_executor::task]
 async fn ota_confirm_task() {
-    knob_dial::ota::confirm_task().await
+    esp_dial::ota::confirm_task().await
 }
 
 #[embassy_executor::task]
-async fn smartlink_task(stack: Stack<'static>, mem: &'static mut knob_dial::smartlink::SlMem) {
-    knob_dial::smartlink::list_task(stack, mem).await
+async fn smartlink_task(stack: Stack<'static>, mem: &'static mut esp_dial::smartlink::SlMem) {
+    esp_dial::smartlink::list_task(stack, mem).await
 }
 
 #[embassy_executor::task]
-async fn audio_net_task(stack: Stack<'static>, mem: &'static mut knob_dial::audio::AudioMem) {
-    knob_dial::audio::run(stack, mem).await
+async fn audio_net_task(stack: Stack<'static>, mem: &'static mut esp_dial::audio::AudioMem) {
+    esp_dial::audio::run(stack, mem).await
 }
 
 #[embassy_executor::task]
@@ -944,7 +944,7 @@ async fn audio_play_task(
     dout: esp_hal::peripherals::GPIO42<'static>,
     mute: esp_hal::peripherals::GPIO46<'static>,
 ) {
-    knob_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
+    esp_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
 }
 
 #[embassy_executor::task]
@@ -958,9 +958,9 @@ async fn mic_task(
     dma: esp_hal::peripherals::DMA_CH2<'static>,
     clk: esp_hal::peripherals::GPIO5<'static>,
     din: esp_hal::peripherals::GPIO4<'static>,
-    mem: &'static mut knob_dial::mic::MicMem,
+    mem: &'static mut esp_dial::mic::MicMem,
 ) {
-    knob_dial::mic::run(i2s, dma, clk, din, mem).await
+    esp_dial::mic::run(i2s, dma, clk, din, mem).await
 }
 
 /// How late core 0's tasks run: a 5 ms timer's worst lateness per 10 s.
@@ -1076,7 +1076,7 @@ async fn lag_task() {
 
 #[embassy_executor::task]
 async fn spe_task(stack: Stack<'static>) {
-    knob_dial::meters::run_spe(stack).await
+    esp_dial::meters::run_spe(stack).await
 }
 
 #[embassy_executor::task]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild install/knob-dial-site.bin: the site firmware (`--features site`)
+# Rebuild install/esp-dial-site.bin: the site firmware (`--features site`)
 # merged with its bootloader and partition table into one image for 0x0,
 # which install.py flashes with esptool.
 set -euo pipefail
@@ -10,5 +10,5 @@ if [ -d /Volumes/HUB_NVME ]; then T=/Volumes/HUB_NVME/claude-scratch/esp-rs/targ
 CARGO_TARGET_DIR="$T" cargo build --release --features site
 espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb \
   --partition-table partitions.csv --target-app-partition ota_0 \
-  "$T/xtensa-esp32s3-none-elf/release/knob-dial" install/knob-dial-site.bin
-ls -l install/knob-dial-site.bin
+  "$T/xtensa-esp32s3-none-elf/release/esp-dial" install/esp-dial-site.bin
+ls -l install/esp-dial-site.bin

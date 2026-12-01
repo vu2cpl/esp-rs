@@ -25,7 +25,7 @@ else
 fi
 : "${PORT:?No port selected}"
 
-ELF="${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/knob-dial"
+ELF="${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/esp-dial"
 ARGS=(--chip esp32s3 --port "$PORT")
 [[ -f "$ELF" ]] && ARGS+=(--elf "$ELF")
 exec espflash monitor "${ARGS[@]}"

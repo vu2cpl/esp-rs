@@ -1,4 +1,4 @@
-# Knob Dial (esp-rs) — Project Handover
+# ESP Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
 **Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
@@ -306,7 +306,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `coex`. Writes go into `uber.rs` as frames (`BLE_IN`), input records
   come back as notifications (`BLE_OUT`, `VIA_BLE`); connect = HELLO,
   disconnect = BYE, no silence timeout over BLE. Advertises the service
-  UUID, scan response "VU2CPL Knob Dial". Boot log: `ble: up ..., heap
+  UUID, scan response "VU2CPL ESP Dial". Boot log: `ble: up ..., heap
   free 40164 B`; Wi-Fi, LP-700 and SPE still connect.
   **RAM:** BLE did not link at first (`.bss` 23 KB past the end of DRAM).
   Freed: the settings page workers' memory (`portal::HttpMem`, ~15 KB
@@ -365,7 +365,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   900 ms). Volume and mute follow the page's (Manoj's choice); gain =
   (volume/100)^2. Gotcha: **the server refuses a session ("Invalid
   session") whose `/connection` had no User-Agent** (`websocket.go`
-  checks the UA mapping), so the dial sends `VU2CPL-Knob-Dial/0.1`. Core-0
+  checks the UA mapping), so the dial sends `VU2CPL-ESP-Dial/0.1`. Core-0
   `.stack` went 49.9 -> 34.5 KB (12 KB I2S DMA buffer in internal RAM).
   Log: `audio: buffer N ms, N underruns in 10 s`. The dial takes one of
   UberSDR's listener slots while it plays.
@@ -674,7 +674,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     expected then). So the first reading stands: `ppTask` busy-waits in
     `CompatSemaphore::take_with_deadline`.
     **Test fix:** `patches/esp-rtos` = esp-rtos 0.4.0 with one change in
-    `src/esp_radio/mod.rs` ("KNOB DIAL PATCH"): `task_create` pins every
+    `src/esp_radio/mod.rs` ("ESP DIAL PATCH"): `task_create` pins every
     radio task to core 0 (upstream leaves tasks created without a core,
     e.g. Bluetooth and timer tasks, free to run on either core;
     ESP-IDF pins them). `[patch.crates-io]` in Cargo.toml. Reasoning:
@@ -1017,7 +1017,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       `<ap-1>`, `<ap-2>`; the firewall rule and VLAN numbers are gone.
       Earlier the same day the 6600's serial and both remote radios'
       public IPs were taken out. `git filter-repo` rewrote every commit
-      and dropped the old `install/knob-dial-site.bin` copies (they held
+      and dropped the old `install/esp-dial-site.bin` copies (they held
       192.168.1.x defaults); a fresh one is committed.
     - **Locator setting** (`locator`, Maidenhead 4 or 6 characters; setup
       page "This dial", installer): the OpenWebRX list's distances come
@@ -1025,13 +1025,26 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       fixed home position in the code. Blank = no distances, list as it
       comes. Shack default from `shack.env` (the 6-character square).
     - **Callsign setting** (`callsign`, up to 12 characters; installer asks
-      it first): `src/name.rs` names the dial: "VU2CPL" (no "Knob Dial" after it, Manoj)
+      it first): `src/name.rs` names the dial: "VU2CPL" (no "ESP Dial" after it, Manoj)
       (Bluetooth, UberSDR page, start-up chooser), "VU2CPL  home" (the home
-      receiver row), Flex station `VU2CPL-Dial` (was `KnobDial`; **not yet
+      receiver row), Flex station `VU2CPL-Dial` (was `ESPDial`; **not yet
       tested on the radio**: if the radio refuses the '-', drop it), DHCP
-      `vu2cpl-dial` (was `esp-dial`), hotspot `vu2cpl-knob-dial-setup`.
-      Blank: "Knob Dial", `knob-dial`, `knob-dial-setup` (the spare has no
+      `vu2cpl-dial` (was `esp-dial`), hotspot `vu2cpl-esp-dial-setup`.
+      Blank: "ESP Dial", `esp-dial`, `esp-dial-setup` (the spare has no
       callsign yet, so its hotspot name changes after 0.2.3).
+    - **Renamed Knob Dial -> ESP Dial everywhere** (Manoj: "esp dial is a
+      more apt name", "change everywhere"): crate `esp-dial` / `esp_dial`,
+      docs, installer (`install/esp-dial-site.bin`), user agents
+      (`VU2CPL-ESP-Dial/0.1`), SmartLink `application register
+      name=ESPDial`, the update path `vu2cpl.com/esp-dial/<build>.json`
+      and the image's project name (`esp-dial`, `esp-dial-site`). **A dial
+      on 0.2.2 or older refuses 0.2.3 over Wi-Fi** (its check wants
+      `knob-dial`), so each needs one USB flash (`./flash.sh` or
+      `install.py`; settings kept). The settings block keeps its `KD1` /
+      `KD2` markers on purpose (new markers = lost settings). With no
+      callsign the dial shows "ESP Dial", host `esp-dial`, hotspot
+      `esp-dial-setup`; with one just the call ("VU2CPL", Manoj: no "Knob
+      Dial" after it).
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
     - **Still public elsewhere:** the published images on vu2cpl.com
       (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack
@@ -1057,14 +1070,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     say "add :port if not 8089/8888" (a blank was refused while the
     prompt said blank = default); Flex TRX is the default start mode.
     **0.2.2 release:** version bumped; `release.sh site` wrote
-    knob-dial-site-0.2.2.bin (1,939,408 B) + site.json into the
+    esp-dial-site-0.2.2.bin (1,939,408 B) + site.json into the
     vu2cpl.github.io clone. **Published** (Manoj: "Yes, publish 0.2.2";
     vu2cpl.github.io 2ca841e): served with Content-Length 1,939,408,
     SHA-256 identical. The spare installed it from the new sheet (Manoj);
     its setup page reports "0.2.2 site build", Flex audio 0 lost, Wi-Fi
     -66 dBm. Main dial (shack build, <dial-ip>) got 0.2.2 by
     `install.py --ota` (1,959,072 B), stayed up past 30 s, settings kept;
-    then Manoj chose "Publish shack too": shack.json + knob-dial-shack-0.2.2.bin
+    then Manoj chose "Publish shack too": shack.json + esp-dial-shack-0.2.2.bin
     (vu2cpl.github.io 7e3fc8e, SHA-256 identical online). The shack image
     holds no secrets (keys and tokens are only in the dial's settings) but
     does hold shack LAN addresses and vu2cpl.ddns.net:51821. Core 0
@@ -1506,7 +1519,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         with nothing and from scratch", from Mac, Windows and Linux, with
         HA removed, WireGuard kept, and the LP-500/700 and SPE meters
         optional "just like the pi rebuild script". Cargo feature `site`
-        (`knob_dial::SITE`): no `ha_task`, HA pill greyed and its taps
+        (`esp_dial::SITE`): no `ha_task`, HA pill greyed and its taps
         ignored, no HA fieldset on the setup page; WireGuard endpoint and
         SmartLink radio default blank (blank `sl_radio` = the account's
         first radio); `lp700_on` / `spe_on` default off and the setup page
@@ -1520,7 +1533,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         platform, install esptool (brew / pip --user /
         --break-system-packages, else prints the command), ask the
         questions, port from a list (Espressif USB first), optional full
-        erase, then one `write-flash` of `knob-dial-site.bin` at 0x0 and a
+        erase, then one `write-flash` of `esp-dial-site.bin` at 0x0 and a
         settings block at 0x800000 (slot 0 `KD2` seq 1 + zlib CRC-32, slot 1
         erased). `--settings-only`, `--smartlink` (Auth0 password-realm
         sign-in, the password typed by the user and never stored),
@@ -1535,8 +1548,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         at 0x800000 (settings kept). `src/ota.rs`: `Writer` writes the
         spare slot sector by sector through `shared::with_flash` (core 0,
         4 KB internal buffer), checks the head (0xE9, chip id 9, app
-        descriptor 0xABCD5432, `hash_appended`, project name `knob-dial` /
-        `knob-dial-site`: main.rs `esp_app_desc!` sets it per build), the
+        descriptor 0xABCD5432, `hash_appended`, project name `esp-dial` /
+        `esp-dial-site`: main.rs `esp_app_desc!` sets it per build), the
         image's SHA-256 on arrival and read back, then
         `activate_next_partition` + state New. Rollback in the app
         (espflash's bootloader has none): `boot_check` turns New into
@@ -1546,7 +1559,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         text handling: the body is binary), the page's Firmware box (JS
         cuts a merged image to its app part), `install.py --ota IP`.
         Online: menu row **Firmware** (after Wi-Fi) -> sheet Check /
-        Install; `ota::run` fetches `vu2cpl.com/knob-dial/<site|shack>.json`
+        Install; `ota::run` fetches `vu2cpl.com/esp-dial/<site|shack>.json`
         (version, path, size) with `net::Conn` (TLS not verified) and
         downloads the image; `instances::make_room` holds the receiver's
         links for heap as a list fetch does. `install/release.sh` writes
@@ -1564,12 +1577,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         logged "confirmed: true". The menu's Check reached vu2cpl.com
         and showed "0.2.0, none online" (404, nothing published; Manoj
         confirmed on the dial). **Published 2026-12-01 (Manoj: "publish
-        0.2.1"):** site build 0.2.1 at vu2cpl.com/knob-dial/site.json and
-        knob-dial-site-0.2.1.bin (vu2cpl.github.io 31b1091; served with
+        0.2.1"):** site build 0.2.1 at vu2cpl.com/esp-dial/site.json and
+        esp-dial-site-0.2.1.bin (vu2cpl.github.io 31b1091; served with
         Content-Length, SHA-256 identical). Only the site build is
         published; shack.json is 404 (the shack build carries shack
         addresses), so the main dial still says "none online".
-        `install/knob-dial-site.bin` stays 0.2.0 on purpose: a spare dial
+        `install/esp-dial-site.bin` stays 0.2.0 on purpose: a spare dial
         installed from it should offer 0.2.1 under Firmware, Check, which
         tests the download. Not yet tried: that download. Core 0 `.stack`: shack 18,552 B, site
         20,272 B. Gotcha: `kill %1` on `(stty; cat port) &` leaves `cat`
@@ -1626,7 +1639,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     was written, so the dial restarted in normal mode: three holds, three
     crashes. Now setup mode spawns `save_task` and clears the flag with
     `save_soon` (the same shallow-stack path every other save uses). After
-    the flash: hold -> "setup mode: AP vu2cpl-knob-dial-setup" -> "saved
+    the flash: hold -> "setup mode: AP vu2cpl-esp-dial-setup" -> "saved
     true", no crash. Lesson: never write flash from main's boot frame.
   - **2026-11-26 late, receiver list (FLASHED, WORKS: Manoj "works"):**
     First flash: the directory refused the handshake (`HandshakeFailure`):
@@ -1715,7 +1728,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     (highest `power_peak_w`, held 2.5 s, `PK_HOLD` in `ui.rs`), labelled
     PEAK HOLD; the small line keeps avg and the live peak (Manoj's ask).
   - How it is built: `flex.rs` in TRX sends `client gui <fixed id>`,
-    `client station KnobDial`, `client udpport 4993`, subscribes, creates
+    `client station ESPDial`, `client udpport 4993`, subscribes, creates
     `remote_audio_rx compression=none` and `dax_tx`. `flexaudio.rs`: UDP
     4993, class 0x03E3 (28 B header, 128 stereo BE f32 frames, 24 kHz) to
     the audio ring (`audio::ext_*`); mic 16 kHz blocks (`mic::TXQ`) ->
@@ -1898,7 +1911,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 3. Setup screen appears and is readable. Noise or a fading image means the
    init table or QSPI framing is wrong (`src/display.rs`). A mirrored or
    upside-down image means the MADCTL value (0x36) is wrong.
-4. Hotspot `vu2cpl-knob-dial-setup` is visible. A phone gets an IP (DHCP),
+4. Hotspot `vu2cpl-esp-dial-setup` is visible. A phone gets an IP (DHCP),
    and the page opens. **Not known yet:** whether `set_config` alone starts
    the AP in esp-radio beta.1, or whether it needs an explicit start.
 5. Save, reboot, joins the shack Wi-Fi, IP shows on screen.

@@ -40,7 +40,7 @@ def brief(keys,maxn=30):
             else: print('  ',l[:230])
     lines=[]
 pump(1); brief(['V1','H'],3)
-a=cmd(f'client gui {CID}'); b=cmd('client program KnobDial'); c=cmd('client station KnobDial')
+a=cmd(f'client gui {CID}'); b=cmd('client program ESPDial'); c=cmd('client station ESPDial')
 pump(1.5); print('--- gui:',reply(a),'| program:',reply(b),'| station:',reply(c))
 cmd('sub slice all'); cmd('sub tx all'); cmd('sub client all'); cmd('sub pan all'); cmd('sub audio_stream all')
 s=cmd(f'client udpport {uport}')

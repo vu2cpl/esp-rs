@@ -1,9 +1,9 @@
 //! The dial's names, from the `callsign` setting (a callsign or a name,
 //! up to 12 characters): "VU2CPL" on Bluetooth and the
 //! UberSDR page, "VU2CPL-Dial" as the Flex station, "vu2cpl-dial" for
-//! DHCP and "vu2cpl-knob-dial-setup" for the setup hotspot. Blank: the
-//! same without the call ("Knob Dial", "knob-dial-setup").
-//! (Manoj: just the call, no "Knob Dial" after it.)
+//! DHCP and "vu2cpl-esp-dial-setup" for the setup hotspot. Blank: the
+//! same without the call ("ESP Dial", "esp-dial-setup").
+//! (Manoj: just the call, no "ESP Dial" after it.)
 
 use heapless::String;
 
@@ -24,7 +24,7 @@ fn slug<const N: usize>(out: &mut String<N>, s: &str, lower: bool) {
 pub fn label() -> String<24> {
     let c = call();
     let mut s = String::new();
-    let _ = s.push_str(if c.trim().is_empty() { "Knob Dial" } else { c.trim() });
+    let _ = s.push_str(if c.trim().is_empty() { "ESP Dial" } else { c.trim() });
     s
 }
 
@@ -42,7 +42,7 @@ pub fn station() -> String<24> {
     let mut s = String::new();
     let c = call();
     if c.trim().is_empty() {
-        let _ = s.push_str("KnobDial");
+        let _ = s.push_str("ESPDial");
     } else {
         slug(&mut s, &c, false);
         let _ = s.push_str("-Dial");
@@ -55,7 +55,7 @@ pub fn host() -> String<32> {
     let mut s = String::new();
     let c = call();
     if c.trim().is_empty() {
-        let _ = s.push_str("knob-dial");
+        let _ = s.push_str("esp-dial");
     } else {
         slug(&mut s, &c, true);
         let _ = s.push_str("-dial");
@@ -63,7 +63,7 @@ pub fn host() -> String<32> {
     s
 }
 
-/// "vu2cpl-knob-dial-setup": the setup hotspot.
+/// "vu2cpl-esp-dial-setup": the setup hotspot.
 pub fn ap_ssid() -> String<32> {
     let mut s = String::new();
     let c = call();
@@ -71,6 +71,6 @@ pub fn ap_ssid() -> String<32> {
         slug(&mut s, &c, true);
         let _ = s.push('-');
     }
-    let _ = s.push_str("knob-dial-setup");
+    let _ = s.push_str("esp-dial-setup");
     s
 }

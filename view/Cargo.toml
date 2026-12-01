@@ -2,7 +2,7 @@
 edition = "2024"
 name    = "dial-view"
 version = "0.1.0"
-description = "Knob Dial screens without hardware: HA model, colours, fonts and drawing. Used by the firmware and by tools/render on the Mac."
+description = "ESP Dial screens without hardware: HA model, colours, fonts and drawing. Used by the firmware and by tools/render on the Mac."
 
 [dependencies]
 embedded-graphics = "0.8.2"

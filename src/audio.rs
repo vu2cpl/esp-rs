@@ -43,7 +43,7 @@ use crate::radio::uber;
 
 /// Sent with /connection and the WebSocket: the server refuses a session
 /// whose /connection carried no User-Agent ("Invalid session", websocket.go).
-pub const UA: &str = "VU2CPL-Knob-Dial/0.1";
+pub const UA: &str = "VU2CPL-ESP-Dial/0.1";
 
 /// A server text message that is worth a log line.
 const ERR: &[u8] = b"\"type\":\"error\"";

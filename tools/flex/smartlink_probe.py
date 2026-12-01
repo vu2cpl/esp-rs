@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SmartLink probe for the Knob Dial (Mac only, stdlib only).
+"""SmartLink probe for the ESP Dial (Mac only, stdlib only).
 
 Answers: can the dial reach the 6600 over SmartLink with what it already
 has (embedded-tls: TLS 1.3 only, AES-128-GCM)? It walks the whole chain
@@ -80,7 +80,7 @@ class Server:
         self.s = ssl.create_default_context().wrap_socket(raw, server_hostname=SERVER[0])
         self.buf = b""
         print(f"2. SmartLink server: {self.s.version()} {self.s.cipher()[0]}")
-        self.send(f"application register name=KnobDialProbe platform=macOS token={token}")
+        self.send(f"application register name=ESPDialProbe platform=macOS token={token}")
 
     def send(self, line):
         self.s.sendall(line.encode() + b"\n")

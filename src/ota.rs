@@ -7,8 +7,8 @@
 //! - **Pushed:** `POST /update` on the settings page, the app image as the
 //!   body: the page's Firmware box, or `install.py --ota <dial IP>`.
 //! - **Pulled:** the menu's Firmware row asks
-//!   `https://vu2cpl.com/knob-dial/<build>.json` (`{"version": "0.2.1",
-//!   "path": "/knob-dial/....bin", "size": 1908656}`) and downloads the image
+//!   `https://vu2cpl.com/esp-dial/<build>.json` (`{"version": "0.2.1",
+//!   "path": "/esp-dial/....bin", "size": 1908656}`) and downloads the image
 //!   it names.
 //!
 //! Checks before the switch: an ESP32-S3 app image (magic byte, chip id),
@@ -53,8 +53,8 @@ use crate::{
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The app descriptor's project name (main.rs `esp_app_desc!`): an update
 /// must carry the same one.
-pub const PROJECT: &str = if crate::SITE { "knob-dial-site" } else { "knob-dial" };
-/// The online manifest's name: `https://vu2cpl.com/knob-dial/<BUILD>.json`.
+pub const PROJECT: &str = if crate::SITE { "esp-dial-site" } else { "esp-dial" };
+/// The online manifest's name: `https://vu2cpl.com/esp-dial/<BUILD>.json`.
 pub const BUILD: &str = if crate::SITE { "site" } else { "shack" };
 
 const HOST: &str = "vu2cpl.com";
@@ -459,9 +459,10 @@ fn check_head(b: &[u8]) -> Result<(), &'static str> {
     let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(32)];
     if name != PROJECT.as_bytes() {
         return Err(match name {
-            b"knob-dial" => "this is the shack build; this dial runs the site build",
-            b"knob-dial-site" => "this is the site build; this dial runs the shack build",
-            _ => "not Knob Dial firmware",
+            b"esp-dial" => "this is the shack build; this dial runs the site build",
+            b"esp-dial-site" => "this is the site build; this dial runs the shack build",
+            b"knob-dial" | b"knob-dial-site" => "Knob Dial firmware (before 0.2.3): flash it over USB",
+            _ => "not ESP Dial firmware",
         });
     }
     let ver = &b[48..80];
@@ -572,7 +573,7 @@ async fn get<'a>(
     let mut req: String<256> = String::new();
     let _ = write!(
         req,
-        "GET {path} HTTP/1.1\r\nHost: {HOST}\r\nUser-Agent: Knob-Dial/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {HOST}\r\nUser-Agent: ESP-Dial/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
     );
     sock.write_all(req.as_bytes()).await.map_err(|_| "could not reach vu2cpl.com")?;
     let mut n = 0;
@@ -615,7 +616,7 @@ async fn manifest(
     tls: &mut TlsMem,
 ) -> Result<Option<(String<16>, String<96>, u32)>, &'static str> {
     let mut path: String<64> = String::new();
-    let _ = core::fmt::write(&mut path, format_args!("/knob-dial/{BUILD}.json"));
+    let _ = core::fmt::write(&mut path, format_args!("/esp-dial/{BUILD}.json"));
     let (mut sock, status, len, at, mut n) = get(stack, &path, rx, tx, chunk, tls).await?;
     if status == 404 {
         sock.abort();

@@ -1,14 +1,14 @@
-# Knob Dial site installer
+# ESP Dial site installer
 
-Programs a Knob Dial (Guition JC3636K718C) from scratch at a new place:
+Programs a ESP Dial (Guition JC3636K718C) from scratch at a new place:
 the site firmware and the dial's settings in one pass, from **macOS,
 Windows or Linux** (a Raspberry Pi too). No Rust toolchain is needed.
 
 | File | What it is |
 | --- | --- |
 | `install.py` | The installer (Python 3.8+; installs esptool if it is missing) |
-| `knob-dial-site.bin` | The site firmware, merged image for address 0x0 |
-| `make-image.sh` | Rebuilds `knob-dial-site.bin` from the source (needs the esp-rs toolchain) |
+| `esp-dial-site.bin` | The site firmware, merged image for address 0x0 |
+| `make-image.sh` | Rebuilds `esp-dial-site.bin` from the source (needs the esp-rs toolchain) |
 | `release.sh` | Puts an update and its manifest in the vu2cpl.github.io clone (for the dial's menu) |
 
 ## The site build
@@ -45,7 +45,7 @@ It asks, in order:
 
 1. The platform it detected, to confirm (`[Y/n]`), then your callsign or
    name: it names the dial (Bluetooth, the Flex station, the router, the
-   setup hotspot `<callsign>-knob-dial-setup`).
+   setup hotspot `<callsign>-esp-dial-setup`).
 2. Wi-Fi: up to 4 networks and their passwords (typed with the echo off).
    The dial joins the strongest. Leave it blank to set Wi-Fi on the dial's
    own setup network instead.
@@ -92,7 +92,7 @@ The same works from the dial's setup page (Firmware box) and, once a
 release is online, from the dial's menu (Firmware: it checks at once and offers Install).
 
 `release.sh [site|shack]` puts the app image and the manifest the dial reads
-(`knob-dial/<build>.json`) into the vu2cpl.github.io clone. Bump `version`
+(`esp-dial/<build>.json`) into the vu2cpl.github.io clone. Bump `version`
 in `Cargo.toml` first: a dial offers only a later version.
 
 ## If the dial doesn't answer on USB
@@ -104,7 +104,7 @@ and hold it, switch on, let go. Then run the installer again.
 ## Later changes
 
 Hold the screen for 5 seconds while the dial runs (or menu, Restart, Wi-Fi
-setup). It restarts into the hotspot **&lt;callsign&gt;-knob-dial-setup** (password
+setup). It restarts into the hotspot **&lt;callsign&gt;-esp-dial-setup** (password
 **vu2cpl1234**); open **http://192.168.71.1**. Once the dial is on Wi-Fi the
 same page is at http://&lt;dial IP&gt;/ (the IP is on the screen's bottom line).
 

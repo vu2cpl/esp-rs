@@ -6,7 +6,7 @@ ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode 
 ctx.minimum_version = ssl.TLSVersion.TLSv1_3
 s = ctx.wrap_socket(socket.create_connection((host, port)), server_hostname=host)
 print("tls", s.version(), s.cipher())
-s.sendall(f"GET /ws/ HTTP/1.1\r\nHost: {host}\r\nUser-Agent: VU2CPL-Knob-Dial/0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLW93cngxMg==\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
+s.sendall(f"GET /ws/ HTTP/1.1\r\nHost: {host}\r\nUser-Agent: VU2CPL-ESP-Dial/0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a25vYi1kaWFsLW93cngxMg==\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
 head = b""
 while not head.endswith(b"\r\n\r\n"):
     head += s.recv(1)
