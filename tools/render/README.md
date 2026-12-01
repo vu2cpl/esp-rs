@@ -16,7 +16,7 @@ It writes one PNG per screen plus `sheet.png` (all HA screens with captions)
 and `tx.png` (the TX screen with six sample transmissions, the last two an SPE warning and an SPE error), `flex.png` (Flex TRX with the panadapter behind the screen, the TALK button, the VOL page and the ZOOM page at 96 kHz), `flex-controller.png` (Flex Controller, ZOOM greyed), `mic-tx.png` (the screen while the dial itself transmits), plus the
 UberSDR screens (`uber.png`, including Receiver mode and OWRX Receiver on 2 m, `u7`), its backgrounds (`backgrounds.png`) and the
 menu, sheets and the five-way start-up chooser, the menu as seen from Controller, Receiver and the Flex, the receiver list (`m13`-`m16`), the VPN switch (`m17`, `m18`), the Wi-Fi row and list (`m19`, `m20`), the LP-700 / SPE On / Off row and sheet (`m21`, `m22`), the Disconnect row in Receiver and Flex TRX (`m23`, `m24`) and the Disconnected screen (`m25`, `m26`), OWRX Receiver's list, menu, Disconnected screen and Band list free, locked and empty (`m27`-`m32`), the SmartLink rows, sheet and radio list (ready, signing in, failed) (`m33`-`m37`) (the lists drawn as rollers), and the mic test (`menu.png`), into the folder given (default `out`). The HA content is sample data in
-`src/sample.txt`, in the format HA's template returns (`src/ha_pages.j2`).
+`src/sample_ha.txt` (made-up devices), in the format HA's template returns (`src/ha_pages.example.j2`).
 
 It also checks that the UberSDR screen's partial redraw (frequency rows
 only, after a small tuning step) gives exactly the same pixels as a full

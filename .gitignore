@@ -47,3 +47,6 @@ target-site/
 
 # The shack build's home addresses (see shack.env.example)
 shack.env
+
+# The shack's own HA page list (see src/ha_pages.example.j2)
+ha_pages.local.j2

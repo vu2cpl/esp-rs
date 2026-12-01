@@ -1,0 +1,38 @@
+P|1 Shack
+E|switch.main_power|16A Master|on||
+E|switch.psu_13v8|13.8V|on||
+E|switch.radio_power|Flex Radio|off||
+E|switch.radio_ptt|Flex PTT|off||
+E|switch.rotator_power|Rotator|off||
+E|input_number.rotator_target|Heading|319.0|°|0,359,1,1,1
+E|sensor.rotator_heading|Rotator Heading|318|°|
+P|2 Lightning
+E|switch.antenna|Antenna|on||
+E|script.antenna_toggle|Shack — Antenna toggle (lightning logic)|off||
+E|binary_sensor.lightning_bypass|BYPASS|off||
+E|script.bypass_toggle|Shack — Bypass toggle (lightning logic)|off||
+E|sensor.lightning_reconnect_timer|Reconnect|20|min|
+E|sensor.lightning_bypass_remaining|Byp left|0|min|
+E|binary_sensor.lightning_manual_hold|Manual hold|off||
+P|3 Readings
+E|sensor.energy_voltage|Volts|231|V|
+E|sensor.energy_current|Amps|1.147|A|
+E|sensor.energy_power|Power|243|W|
+E|sensor.energy_today|Today|3.049|kWh|
+E|sensor.battery|Battery|100|%|
+P|4 Lights
+E|light.bedroom|Bedroom|off||0
+E|light.bedroom_2|Bedroom 2|off||0
+E|light.office|Office|off||0
+E|light.porch|Porch|off||
+E|light.living|Living|off||
+P|5 Home
+E|switch.heater_1|Heater 1|off||
+E|switch.heater_2|Heater 2|off||
+E|switch.heater_3|Heater 3|off||
+E|switch.heater_4|Heater 4|off||
+E|switch.heater_5|Heater 5|off||
+E|switch.load_1|Load 1|on||
+E|switch.load_2|Load 2|on||
+E|switch.load_3|Utility|on||
+E|switch.dryer|Dryer|on||

@@ -11,7 +11,7 @@ use dial_view::{
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-const SAMPLE: &str = include_str!("sample.txt");
+const SAMPLE: &str = include_str!("sample_ha.txt");
 const D: usize = 360;
 
 /// A plain RGB565 canvas.

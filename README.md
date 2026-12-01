@@ -33,7 +33,7 @@ Embassy, `no_std`).
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
   - **HA:** Home Assistant entities in five pages: 1 Shack, 2 Lightning,
     3 Readings, 4 Lights, 5 Home. The pages and their entity IDs are
-    listed in `src/ha_pages.j2` (edit there; the number isn't shown).
+    listed in your `ha_pages.local.j2` (the number isn't shown).
     Each item shows the name Manoj's own HA dashboard cards give it
     (`13.8V`, `Flex Radio`...), or HA's name when no card names it.
     The look is "Pills" (after madpsy's UberSDR dial): each item is a
@@ -380,7 +380,9 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    token must belong to an admin, because the dial reads its entities
    through HA's template API, which HA keeps for admins (a non-admin token
    shows "HA: token not admin"). Nothing needs setting up in HA: the pages
-   and entities are listed in `src/ha_pages.j2` (up to 6 pages and 40
+   and entities are listed in `ha_pages.local.j2` at the repo root (not in
+   git: copy [`src/ha_pages.example.j2`](src/ha_pages.example.j2) and put
+   your own entities in; without it the build uses the example) (up to 6 pages and 40
    entities, in the order written). The
    dial shows each entity's HA name exactly as HA has it (cut with ".." if
    it doesn't fit); it never shortens or rewords names.
@@ -511,7 +513,7 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `tools/ubersdr/spectest.py` | Mac-side test of UberSDR's spectrum WebSocket (what Receiver mode speaks) |
 | `tools/flex/` | Mac-side probe scripts for the Flex API (read state, clean orphan slices, the GUI-client prototype, the SmartLink probe) |
 | `tools/lvfont/convert.py` | Converts LVGL font sources into `view/src/lvfont/` |
-| `src/ha_pages.j2` | Template the dial asks HA to render: pages and entities (Manoj's list) with their HA names and states |
+| `src/ha_pages.example.j2` | Example of the template the dial asks HA to render: pages and entities with their HA names and states. Your own list: `ha_pages.local.j2` (not in git) |
 | `src/portal.rs` | Settings web page, setup hotspot DHCP and DNS |
 | `src/settings.rs` | Settings in the `dialcfg` flash partition |
 | `src/battery.rs` | Battery voltage on GPIO6, percent and charging guess |

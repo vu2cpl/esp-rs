@@ -143,7 +143,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   Manoj chose: several HA pages, a confirm tap for risky entities only, the
   knob for rotator heading and light brightness, and entities picked **in
   HA**. So the dial's entity list (`ha_entities`) is gone. Every HA label
-  named `Dial: <page>` is a page; the dial POSTs `src/ha_pages.j2` to
+  named `Dial: <page>` is a page; the dial POSTs `ha_pages.local.j2` (was `src/ha_pages.j2`) to
   `/api/template` once per poll and gets `P|page` / `E|id|name|state|unit|extra`
   lines back (about 1 KB for 3 pages). Up to 6 pages, 24 entities, sorted by
   name; "Shack ..." prefixes and "(...)" tails are dropped. Tap **HA** again
@@ -186,7 +186,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   primitives), `ha_view.rs` (drawing, plus the bottom bar every page
   shares), `ha_input.rs` (knob/tap rules returning an `Action`). New tool
   **`tools/render/`** draws the same code into 360x360 PNGs on the Mac from
-  `tools/render/src/sample.txt` (its README has the command; run from
+  `tools/render/src/sample_ha.txt` (its README has the command; run from
   outside the repo so the Xtensa config doesn't apply). Screens:
   - top pill `< Shack 1/5 >`, same place on all HA views; tap left/right
     half for previous/next page; `< back` inside an opened item;
@@ -1057,6 +1057,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       Err(Net(NoServer))` then "receiver not reached, offering the list",
       200 receivers fetched, an OpenWebRX one chosen; the meters stay
       quiet. Manoj set callsign VU2CPL and his locator on its page.
+    - **HA page list moved out of git** (Manoj: "move it to a local
+      file"): the real list (his entities, dashboard names, family
+      members' geyser sockets) is `ha_pages.local.j2` at the repo root
+      (gitignored); `build.rs` copies it to `OUT_DIR/ha_pages.j2` for the
+      shack build, else `src/ha_pages.example.j2` (made-up devices). The
+      render sample is `tools/render/src/sample_ha.txt` with the same
+      made-up devices; HANDOVER and code use generic entity ids
+      (`switch.radio_power`, `input_number.rotator_target`, ...). The old
+      `src/ha_pages.j2` and `tools/render/src/sample.txt` are removed from
+      history; entity and family names rewritten everywhere else.
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
     - **GitHub repo recreated** (Manoj deleted the old one; checked first:
       no tags, releases, issues, PRs, forks, hooks, keys or secrets):
@@ -1850,7 +1860,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   on it (no storm sensors now: timers + manual hold). Judge on the board.
 
 - **Names from his dashboards (2026-11-25, flashed):** Manoj: "why not
-  take names from the current dashboard?". `names` in `src/ha_pages.j2`
+  take names from the current dashboard?". `names` in `ha_pages.local.j2` (was `src/ha_pages.j2`)
   holds the card name his own dashboards give each item (Radio: 16A Master,
   13.8V, Flex Radio, Flex PTT, Rotator, Antenna, BYPASS, Volts, Amps...;
   Home: Load 1, Load 2, Utility, Dryer, Battery; Lights: Porch,
@@ -1867,7 +1877,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 
 - **HA labels dropped; pages are Manoj's list in the template (2026-11-25,
   flashed):** labels kept going round in circles (each page needed another
-  HA change and his OK). `src/ha_pages.j2` now holds his five pages and
+  HA change and his OK). `ha_pages.local.j2` (was `src/ha_pages.j2`) now holds his five pages and
   entity IDs in his order; HA only supplies names and states. The `Dial:`
   labels in HA (old and new) are no longer used; they can be deleted in HA
   whenever he likes, the dial doesn't care.
@@ -1878,11 +1888,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - **Only numbered Dial: labels are read (2026-11-25, flashed):** the old
   `Dial: Lights` / `Dial: Shack` / `Dial: Status` labels put items Manoj had
   not chosen on the dial (Upstairs, Foyer Light, Mbr 1, Monitor, FlexRadio,
-  LP-700 SWR...). `src/ha_pages.j2` now skips any `Dial:` label not starting
+  LP-700 SWR...). `ha_pages.local.j2` (was `src/ha_pages.j2`) now skips any `Dial:` label not starting
   with a digit; HA itself unchanged. The dial now has only 1 Shack and
   2 Lightning until labels for 3 Readings, 4 Lights, 5 Home (and the two
   toggle scripts on Lightning) are added, which needs his OK.
-  `tools/render/src/sample.txt` is now exactly his list with HA's live names.
+  `tools/render/src/sample_ha.txt` held his list (now made-up devices).
 
 - **AUTO tuning step (2026-11-25, flashed):** Manoj asked for the UberSDR
   dial's speed-dependent step. UberSDR multiplies its step x2 / x4 below

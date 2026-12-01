@@ -161,7 +161,7 @@ pub fn draw<D: Target>(fb: &mut D, h: &HaState, ui: &HaUi) {
         header(fb, title, None, col, false);
         text(fb, &F_MID, lines[0], 180, 140, FG);
         text(fb, &F_MID, lines[1], 180, 166, FG);
-        let foot = if h.link == HaLink::Up { "see src/ha_pages.j2" } else { "the dial's web page" };
+        let foot = if h.link == HaLink::Up { "see ha_pages.local.j2" } else { "the dial's web page" };
         text(fb, &F_SMALL, foot, 180, 198, DIM);
         return;
     }

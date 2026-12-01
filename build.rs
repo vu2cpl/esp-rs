@@ -226,4 +226,10 @@ fn shack() {
     );
     let dir = std::env::var("OUT_DIR").unwrap();
     std::fs::write(format!("{dir}/shack.rs"), out).unwrap();
+    // The HA page list: the shack's own (not in git) or the example.
+    println!("cargo:rerun-if-changed=ha_pages.local.j2");
+    println!("cargo:rerun-if-changed=src/ha_pages.example.j2");
+    let local = std::path::Path::new("ha_pages.local.j2");
+    let src = if !site && local.exists() { local } else { std::path::Path::new("src/ha_pages.example.j2") };
+    std::fs::copy(src, format!("{dir}/ha_pages.j2")).unwrap();
 }

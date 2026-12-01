@@ -2,9 +2,9 @@
 //! and acts on them over HA's REST API.
 //!
 //! - Pages: Manoj's own list of pages and entity IDs, in his order, written
-//!   in src/ha_pages.j2 (HA labels are not used: 2026-11-25). HA supplies
+//!   in ha_pages.local.j2 (HA labels are not used: 2026-11-25). HA supplies
 //!   each entity's name and state; names are shown exactly as HA has them.
-//! - State: one `POST /api/template` renders [`TEMPLATE`] (src/ha_pages.j2),
+//! - State: one `POST /api/template` renders [`TEMPLATE`] (ha_pages.local.j2),
 //!   which returns every page and entity as `|`-separated lines (about 1 KB).
 //!   Template rendering needs an **admin** user's token: a 401 there with a
 //!   working `/api/` shows as [`HaLink::NotAdmin`].
@@ -41,7 +41,9 @@ pub use dial_view::model::{Entity, HaLink, HaState, Kind, parse};
 use dial_view::model::kind_of;
 
 /// The template the dial asks HA to render (see the module docs).
-const TEMPLATE: &str = include_str!("ha_pages.j2");
+// `ha_pages.local.j2` (repo root, not in git) when it exists, else
+// `src/ha_pages.example.j2`: build.rs copies it into OUT_DIR.
+const TEMPLATE: &str = include_str!(concat!(env!("OUT_DIR"), "/ha_pages.j2"));
 
 #[derive(Clone, Copy, Debug)]
 pub enum Op {

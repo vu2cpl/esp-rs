@@ -1,0 +1,27 @@
+{#- An EXAMPLE of the dial's HA pages and items, in the order shown. Your
+    own list goes in `ha_pages.local.j2` at the repo root (not in git;
+    build.rs uses it in place of this file). `names`: the name your own HA
+    dashboards give an item; items not named here show HA's name as it is.
+    Up to 6 pages and 40 items. -#}
+{%- set names = {'sensor.energy_power':'Power','sensor.battery':'Battery','switch.load_1':'Load 1','switch.load_2':'Load 2','switch.load_3':'Utility','switch.dryer':'Dryer','switch.main_power':'16A Master','switch.rotator_power':'Rotator','switch.psu_13v8':'13.8V','switch.antenna':'Antenna','switch.radio_power':'Flex Radio','switch.radio_ptt':'Flex PTT','sensor.energy_voltage':'Volts','sensor.energy_current':'Amps','sensor.energy_today':'Today','binary_sensor.lightning_bypass':'BYPASS','binary_sensor.lightning_manual_hold':'Manual hold','sensor.lightning_reconnect_timer':'Reconnect','sensor.lightning_bypass_remaining':'Byp left','input_number.rotator_target':'Heading','light.porch':'Porch','light.living':'Living'} -%}
+{%- set pages = [
+ ['1 Shack', ['switch.main_power','switch.psu_13v8','switch.radio_power','switch.radio_ptt','switch.rotator_power','input_number.rotator_target','sensor.rotator_heading']],
+ ['2 Lightning', ['switch.antenna','script.antenna_toggle','binary_sensor.lightning_bypass','script.bypass_toggle','sensor.lightning_reconnect_timer','sensor.lightning_bypass_remaining','binary_sensor.lightning_manual_hold']],
+ ['3 Readings', ['sensor.energy_voltage','sensor.energy_current','sensor.energy_power','sensor.energy_today','sensor.battery']],
+ ['4 Lights', ['light.bedroom','light.bedroom_2','light.office','light.porch','light.living']],
+ ['5 Home', ['switch.heater_1','switch.heater_2','switch.heater_3','switch.heater_4','switch.heater_5','switch.load_1','switch.load_2','switch.load_3','switch.dryer']],
+] -%}
+{%- for p in pages -%}
+P|{{ p[0] }}
+{% for i in p[1] if states[i] is not none -%}
+{%- set s = states[i] -%}
+{%- set a = s.attributes -%}
+{%- set b = 'script.' ~ s.object_id[:-7] if s.object_id.endswith('_target') else '' -%}
+E|{{ s.entity_id }}|{{ names.get(i, s.name) | replace('|','/') }}|
+{%- if a.device_class | default('') == 'timestamp' and as_timestamp(s.state, none) -%}{{ as_timestamp(s.state) | timestamp_custom('%H:%M') }}{%- else -%}{{ s.state }}{%- endif -%}
+|{{ a.unit_of_measurement | default('') }}|
+{%- if s.domain == 'light' -%}{{ (a.brightness | int(0)) if (a.supported_color_modes | default(['onoff']) | reject('in', ['onoff']) | list) else '' }}
+{%- elif s.domain == 'input_number' -%}{{ a.min | int }},{{ a.max | int }},{{ [a.step | int(1), 1] | max }},{{ 1 if b and states(b ~ '_go') != 'unknown' else 0 }},{{ 1 if b and states(b ~ '_stop') != 'unknown' else 0 }}
+{%- endif %}
+{% endfor -%}
+{%- endfor -%}
