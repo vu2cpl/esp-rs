@@ -514,6 +514,21 @@ fn set_session(sid: &str) {
     });
 }
 
+/// The server the audio session is on (the spectrum link joins it there).
+static SERVER: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<Option<Server>>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(None));
+
+fn set_server(srv: &Server) {
+    SERVER.lock(|s| *s.borrow_mut() = Some(srv.clone()));
+}
+
+/// The server of the audio session ([`current_session`]).
+pub fn session_server() -> Option<Server> {
+    SERVER.lock(|s| s.borrow().clone())
+}
+
 /// The audio link's session id, while it has one.
 pub fn current_session() -> Option<String<36>> {
     SESSION.lock(|s| {
@@ -552,8 +567,11 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         }
         stack.wait_config_up().await;
         let sid = new_session_id();
-        // The server as the setup page has it now.
+        // The server as the setup page has it now (the LAN for the shack's
+        // tunnel when at home).
+        crate::net::check_home(stack).await;
         let srv = Server::current();
+        set_server(&srv);
         UBER_BUSY.store(true, Ordering::Relaxed);
         let r = async {
             register(stack, &srv, &sid, rx, tx, tls).await?;

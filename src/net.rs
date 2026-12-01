@@ -38,6 +38,42 @@ pub struct TlsMem {
 
 /// The home server, used while the setting is blank.
 pub const HOME: &str = "http://<ubersdr-host>:8080";
+/// The shack's own UberSDR tunnel: on a network where [`HOME`] answers,
+/// the dial uses [`HOME`] instead (the trip out to ubersdr.org and back
+/// in dropped out where the LAN was clean, 2026-12-01).
+pub const UBER_TUNNEL: &str = "vu2cpl.tunnel.ubersdr.org";
+/// [`HOME`] answered at the last check: 0 not checked, 1 yes, 2 no.
+static AT_HOME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// When [`AT_HOME`] was decided (ms since boot).
+static AT_HOME_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// When the UberSDR setting is the shack's tunnel, see whether the box
+/// answers on the LAN (a TCP connect, 2 s at most; again after 60 s).
+/// [`Server::current`] then picks [`HOME`].
+pub async fn check_home(stack: Stack<'static>) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let tunnel = crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()).host == UBER_TUNNEL);
+    let now = embassy_time::Instant::now().as_millis() as u32;
+    if !tunnel || (AT_HOME.load(Relaxed) != 0 && now.wrapping_sub(AT_HOME_MS.load(Relaxed)) < 60_000) {
+        return;
+    }
+    let home = Server::parse(HOME);
+    let Ok(ip) = home.host.parse::<Ipv4Address>() else { return };
+    let (mut rb, mut tb) = ([0u8; 64], [0u8; 64]);
+    let mut sock = TcpSocket::new(stack, &mut rb, &mut tb);
+    let ok = matches!(
+        embassy_time::with_timeout(Duration::from_secs(2), sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), home.port))).await,
+        Ok(Ok(()))
+    );
+    sock.abort();
+    let _ = embassy_time::with_timeout(Duration::from_millis(200), sock.flush()).await;
+    let was = AT_HOME.swap(if ok { 1 } else { 2 }, Relaxed);
+    AT_HOME_MS.store(now, Relaxed);
+    if was != if ok { 1 } else { 2 } {
+        log::info!("net: {}", if ok { "home UberSDR answers on the LAN: using it, not the tunnel" } else { "home UberSDR not on this network: using the tunnel" });
+    }
+}
+
 /// The shack's OpenWebRX+ (OWRX Receiver mode's setting left blank).
 pub const OWRX_HOME: &str = "http://<ubersdr-host>:8874";
 
@@ -117,7 +153,11 @@ impl Server {
         if crate::radio::receiver::OWRX.load(core::sync::atomic::Ordering::Relaxed) {
             crate::shared::with_settings(|s| Server::parse_owrx(s.owrx_server.as_str()))
         } else {
-            crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()))
+            let srv = crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()));
+            if srv.host == UBER_TUNNEL && AT_HOME.load(core::sync::atomic::Ordering::Relaxed) == 1 {
+                return Server::parse(HOME);
+            }
+            srv
         }
     }
 

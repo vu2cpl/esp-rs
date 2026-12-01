@@ -188,7 +188,12 @@ page to the receiver's HTTPS address, e.g.
 `https://vu2cpl.tunnel.ubersdr.org` (blank = the home server,
 `http://<ubersdr-host>:8080`). The dial then reaches it over any internet
 connection (TLS 1.3; the server's certificate is not checked yet). Audio
-and spectrum share one session, as the web page does.
+and spectrum share one session, as the web page does. **At home it uses
+the LAN by itself (since 2026-12-01):** with the setting on the shack's
+tunnel, the dial first tries `<ubersdr-host>:8080` (2 s); if the box
+answers it plays from there, else through the tunnel. Going out to
+ubersdr.org and back in over the same line dropped out where the LAN
+was clean.
 
 **Choose receiver (since 2026-11-26):** in Receiver mode the menu's second
 row opens the list of receivers: your home one, then every public UberSDR

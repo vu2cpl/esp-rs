@@ -518,6 +518,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
         rx.publish(false);
         stack.wait_config_up().await;
         // The server as the setup page has it now.
+        crate::net::check_home(stack).await;
         let srv = Server::current();
         if srv.owrx != rx.owrx {
             let now = rx.keep();
@@ -597,6 +598,9 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
         }
         Timer::after(Duration::from_millis(100)).await;
     };
+    // Where the audio session is (both links must be on one server).
+    let s_audio = audio::session_server();
+    let srv = s_audio.as_ref().unwrap_or(srv);
     let mut sock = Conn::open(stack, srv, &mut rbuf[..], &mut tbuf[..], tls).await?;
     let host = srv.host_header();
     let mut req: String<400> = String::new();

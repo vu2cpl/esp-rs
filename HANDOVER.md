@@ -1202,9 +1202,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         `uberaudio.py` in scratch; but over another uplink, 152.57.x), and
         the dial on **VU2CPL home** (LAN) had 0 underruns, 5 fps spectrum,
         core 0 ~5 ms. So: the hairpin route (home -> ubersdr.org -> home)
-        is slow now, not the dial; at home use the LAN entry. Idea, not
-        built: pick the LAN address by itself on the home Wi-Fi (like the
-        VPN's Auto). Also fixed: "spectrum slowed" logged on every pass
+        is slow now, not the dial; at home use the LAN entry. **Then
+        built** (Manoj: "make it pick the LAN address on home wifi"):
+        with `uber_server` on `net::UBER_TUNNEL`, `net::check_home` tries
+        a TCP connect to `net::HOME` (2 s, again after 60 s) before each
+        audio / spectrum session, and `Server::current` returns HOME when
+        it answered. No Wi-Fi names needed. The spectrum link takes the
+        audio session's server (`audio::session_server`) so the two never
+        split. Tested: tunnel chosen -> "home UberSDR answers on the LAN",
+        no TLS, 0 underruns after the first 10 s. Core 0 `.stack` 17.4 KB
+        (~2.8 KB spare at boot). Also fixed: "spectrum slowed" logged on every pass
         while the rate change waited for its 120 ms gap.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
