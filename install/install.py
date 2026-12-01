@@ -144,6 +144,15 @@ def ask_fit(key, prompt, default=""):
             return v
 
 
+def ask_needed(key, prompt):
+    """Like ask_fit, but blank is not an answer."""
+    while True:
+        v = ask_fit(key, prompt)
+        if v:
+            return v
+        say("  Needed: the dial has no address to fall back on.")
+
+
 def ask_secret_fit(key, prompt):
     while True:
         v = ask_secret(prompt)
@@ -306,6 +315,18 @@ def list_ports():
     return ports
 
 
+def chip_mac(esp, major, port, baud):
+    """Read the chip on `port`: its MAC, or None (no ESP32-S3 answered)."""
+    cmd = esp + ["--chip", "esp32s3", "--port", port, "--baud", baud, sub(major, "read-mac")]
+    say("$ " + " ".join(cmd))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    for line in (r.stdout + r.stderr).splitlines():
+        if line.strip().upper().startswith("MAC:"):
+            return line.split(":", 1)[1].strip()
+    say((r.stdout + r.stderr).strip()[-600:])
+    return None
+
+
 def pick_port():
     while True:
         ports = list_ports()
@@ -435,7 +456,8 @@ def questions(settings_only):
         n += 1
 
     say("\n--- What the dial does at power-on --------------------------------")
-    i = ask_choice("Start mode:", [label for _, label in START_MODES])
+    # Flex TRX (the dial on its own, with speaker and mic) by default.
+    i = ask_choice("Start mode:", [label for _, label in START_MODES], default=1)
     cfg["start_mode"] = START_MODES[i][0]
 
     say("\n--- FlexRadio -----------------------------------------------------")
@@ -450,12 +472,12 @@ def questions(settings_only):
     say("\n--- Optional extras -------------------------------------------------")
     if ask_yes("LP-500 / LP-700 wattmeter on the TX screen (needs LP-700-Server)?", False):
         cfg["lp700_on"] = 1
-        cfg["lp700_host"] = ask_fit("lp700_host", "LP-700-Server address (IP or IP:port, port 8089 if left out)")
+        cfg["lp700_host"] = ask_needed("lp700_host", "LP-700-Server address (e.g. 192.168.1.20; add :port if not 8089)")
     else:
         cfg["lp700_on"] = 0
     if ask_yes("SPE Expert amplifier on the TX screen (needs spe-remote)?", False):
         cfg["spe_on"] = 1
-        cfg["spe_host"] = ask_fit("spe_host", "spe-remote address (IP or IP:port, port 8888 if left out)")
+        cfg["spe_host"] = ask_needed("spe_host", "spe-remote address (e.g. 192.168.1.20; add :port if not 8888)")
     else:
         cfg["spe_on"] = 0
 
@@ -622,6 +644,17 @@ def main():
     major = esptool_major(esp)
     port = a.port or pick_port()
 
+    # Which chip is this? Asked before anything is written: a wrong port
+    # (another USB device, or the other dial) stops here.
+    mac = chip_mac(esp, major, port, a.baud)
+    if not mac:
+        die(f"No ESP32-S3 answered on {port}: not the dial, or it needs download mode\n"
+            "(hold BOOT, tap RESET, let go of BOOT) - or pick another port.")
+    say(f"\nFound an ESP32-S3 on {port}, MAC {mac}.")
+    if not ask_yes("Is this the dial to program?"):
+        say("Nothing written.")
+        return
+
     say("")
     if flash_fw:
         erase = ask_yes("Erase the whole flash first (a clean start; removes anything on it)?")
@@ -634,7 +667,6 @@ def main():
         return
 
     base = esp + ["--chip", "esp32s3", "--port", port, "--baud", a.baud]
-    run(base + [sub(major, "read-mac")])
     if erase:
         run(base + [sub(major, "erase-flash")])
     fd, cfg_path = tempfile.mkstemp(suffix=".bin", prefix="dialcfg-")

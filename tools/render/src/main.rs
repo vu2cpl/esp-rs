@@ -766,8 +766,11 @@ fn main() {
                 ];
                 m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
             })),
-            ("m42-firmware-sheet.png", "Firmware sheet (no update known yet)", Box::new(|f: &mut Canvas| m::sheet(f, "Firmware 0.2.0", ACCENT2, &["Cancel", "Check"], None))),
-            ("m43-firmware-install.png", "Firmware sheet (an update found)", Box::new(|f: &mut Canvas| m::sheet(f, "Install 0.2.1?", ACCENT2, &["Cancel", "Install"], None))),
+            ("m42-firmware-checking.png", "Firmware sheet: opening it checks at once", Box::new(|f: &mut Canvas| m::sheet(f, "Checking...", ACCENT2, &["Close"], None))),
+            ("m43-firmware-install.png", "Firmware sheet: an update found, straight to Install", Box::new(|f: &mut Canvas| m::sheet(f, "Install 0.2.2?", ACCENT2, &["Cancel", "Install"], None))),
+            ("m44-firmware-latest.png", "Firmware sheet: already the latest", Box::new(|f: &mut Canvas| m::sheet(f, "0.2.2 is the latest", ACCENT2, &["Close"], None))),
+            ("m45-firmware-downloading.png", "Firmware sheet: after Install, the progress in the same sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Downloading 37%", ACCENT2, &["Close"], None))),
+            ("m46-firmware-failed.png", "Firmware sheet: the check failed or nothing online", Box::new(|f: &mut Canvas| m::sheet(f, "None online", ACCENT2, &["Close", "Try\nagain"], None))),
             ("m33-flex-menu-smartlink.png", "Menu on the Flex screen: SmartLink and SmartLink radio rows (after VPN)", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },

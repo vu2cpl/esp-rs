@@ -998,6 +998,29 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     internal RAM: PSRAM must not be used while the flash cache is off), the
     slot is erased and written with `write_nor`, read back with `read_nor`;
     aligned buffers need no sector copy. Same format on flash.
+  - **2026-12-01 evening, v0.2.2: Firmware sheet goes straight to the
+    answer; installer fixes; spare dial tested (Manoj: "firmware check ui
+    is not intuitive"):** tapping menu **Firmware** now runs the check
+    itself (`ota::check()` sets Checking at once) and the sheet title
+    comes from `ota::title()`: "Checking...", "Install X?" (Cancel /
+    Install), "X is the latest" (Close), "None online" / "Update failed"
+    (Close / Try again). Install and Try again keep the sheet up, so it
+    shows "Downloading N%" and "Restarting...". Renders m42-m46.
+    `confirm_task` takes its partition-table buffer before the 30 s wait
+    (retries if the heap is short). **Spare dial (44:bd:8d:6e:40:74)**
+    installed with `install.py` (site 0.2.0), then the menu downloaded
+    0.2.1 from vu2cpl.com: 1,938,944 B written and checked in 39-56 s,
+    "confirmed: true". One earlier rollback was my fault: `espflash
+    board-info` reset it within 30 s of the new start. The spare's Wi-Fi
+    reads about 8 dB better than the main dial's. **Installer:** it reads
+    the chip MAC and asks "Is this the dial to program?" before writing
+    (it had picked AetherSDR's usbmodem13101); LP-700 / SPE prompts now
+    say "add :port if not 8089/8888" (a blank was refused while the
+    prompt said blank = default); Flex TRX is the default start mode.
+    **0.2.2 release:** version bumped; `release.sh site` wrote
+    knob-dial-site-0.2.2.bin (1,939,408 B) + site.json into the
+    vu2cpl.github.io clone; publishing waits for Manoj's OK. Core 0
+    `.stack`: shack 18,544 B, site 20,264 B.
   - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
     meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
     Manoj: "tx screen is shown for a longer time than its tx ... the

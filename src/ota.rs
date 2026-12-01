@@ -168,11 +168,36 @@ pub fn offer() -> Option<String<16>> {
     (state() == State::Available).then(|| OFFER.lock(|o| o.borrow().0.clone()))
 }
 
-/// Ask vu2cpl.com for a newer version (the menu).
+/// Ask vu2cpl.com for a newer version (the menu). Shows "Checking" at
+/// once, so the sheet never shows the last result meanwhile.
 pub fn check() {
-    if !busy() {
+    if !busy() && !matches!(state(), State::Checking | State::Downloading | State::Restarting) {
+        set(State::Checking);
         CMD.signal(Cmd::Check);
     }
+}
+
+/// The progress of a download or an upload, in percent.
+pub fn pct() -> u8 {
+    PCT.load(Relaxed)
+}
+
+/// The Firmware sheet's title.
+pub fn title() -> String<32> {
+    use core::fmt::Write as _;
+    let mut s = String::new();
+    let _ = match state() {
+        State::Idle => write!(s, "Firmware {VERSION}"),
+        State::Checking => write!(s, "Checking..."),
+        State::UpToDate => write!(s, "{VERSION} is the latest"),
+        State::Available => OFFER.lock(|o| write!(s, "Install {}?", o.borrow().0)),
+        State::NotFound => write!(s, "None online"),
+        State::Failed => write!(s, "Update failed"),
+        State::Downloading => write!(s, "Downloading {}%", pct()),
+        State::Receiving => write!(s, "Receiving {}%", pct()),
+        State::Restarting => write!(s, "Restarting..."),
+    };
+    s
 }
 
 /// Download and install the version a check found (the menu).
@@ -227,15 +252,24 @@ pub fn boot_check() {
 
 /// Up [`CONFIRM_AFTER`]: the running firmware is good.
 pub async fn confirm_task() {
-    Timer::after(CONFIRM_AFTER).await;
-    let Some(mut pt) = zeroed::<[u8; PARTITION_TABLE_MAX_LEN]>() else { return };
-    shared::with_flash(|fl| {
-        if let Ok(mut u) = OtaUpdater::new(fl, &mut pt)
-            && u.current_ota_state() == Ok(OtaImageState::PendingVerify)
-        {
-            let ok = u.set_current_ota_state(OtaImageState::Valid).is_ok();
-            log::info!("ota: firmware {VERSION} confirmed: {ok}");
+    // The buffer first, while the heap is still free: 30 s in, the links
+    // may have taken it, and an update left unconfirmed would be undone at
+    // the next restart.
+    let mut pt = loop {
+        match zeroed::<[u8; PARTITION_TABLE_MAX_LEN]>() {
+            Some(b) => break b,
+            None => Timer::after(Duration::from_secs(1)).await,
         }
+    };
+    Timer::after(CONFIRM_AFTER).await;
+    shared::with_flash(|fl| match OtaUpdater::new(fl, &mut pt) {
+        Ok(mut u) => {
+            if u.current_ota_state() == Ok(OtaImageState::PendingVerify) {
+                let ok = u.set_current_ota_state(OtaImageState::Valid).is_ok();
+                log::info!("ota: firmware {VERSION} confirmed: {ok}");
+            }
+        }
+        Err(e) => log::warn!("ota: could not read the slots to confirm: {e:?}"),
     });
 }
 

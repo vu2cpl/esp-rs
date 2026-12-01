@@ -47,8 +47,8 @@ It asks, in order:
 2. Wi-Fi: up to 4 networks and their passwords (typed with the echo off).
    The dial joins the strongest. Leave it blank to set Wi-Fi on the dial's
    own setup network instead.
-3. The start mode: Flex Controller, Flex TRX, UberSDR Controller, UberSDR
-   Receiver or OWRX Receiver.
+3. The start mode: Flex Controller, Flex TRX (the default), UberSDR
+   Controller, UberSDR Receiver or OWRX Receiver.
 4. The Flex radio's IP (blank = discovery on the same subnet).
 5. UberSDR and OpenWebRX servers (both may be blank).
 6. Optional extras, each `[y/N]`: the LP-500 / LP-700 wattmeter
@@ -86,7 +86,7 @@ The dial's address is on its screen's bottom line. The dial checks the
 image, writes it to its spare slot (about 95 s), restarts into it, and goes
 back to the old firmware by itself if the new one doesn't stay up 30 s.
 The same works from the dial's setup page (Firmware box) and, once a
-release is online, from the dial's menu (Firmware, Check, Install).
+release is online, from the dial's menu (Firmware: it checks at once and offers Install).
 
 `release.sh [site|shack]` puts the app image and the manifest the dial reads
 (`knob-dial/<build>.json`) into the vu2cpl.github.io clone. Bump `version`

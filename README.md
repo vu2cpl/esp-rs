@@ -407,9 +407,11 @@ slot that isn't running, so the running firmware stays intact. Three ways:
   the page sends only its app part) and shows the progress.
 - **From the Mac:** `python3 install/install.py --ota <dial IP>`
   (add `--image <file>` for another image than the site build).
-- **On the dial:** menu, **Firmware** (after Wi-Fi), **Check** asks
-  `https://vu2cpl.com/knob-dial/<site|shack>.json`; when it names a later
-  version the sheet offers **Install**. `install/release.sh` puts an image
+- **On the dial:** menu, **Firmware** (after Wi-Fi). Opening it checks
+  `https://vu2cpl.com/knob-dial/<site|shack>.json` at once ("Checking...");
+  when it names a later version the sheet shows **Install 0.2.2?**, and
+  after Install the same sheet shows the download progress (since 0.2.2).
+  Otherwise "is the latest", or "None online" with **Try again**. `install/release.sh` puts an image
   and its manifest in the vu2cpl.github.io clone (it commits nothing).
 
 The dial checks the image (ESP32-S3, the same build: a shack image is

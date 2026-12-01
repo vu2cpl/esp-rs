@@ -143,10 +143,12 @@ fn choices(item: usize) -> &'static [&'static str] {
         OFF_AFTER => &["Auto", "5 min", "10 min", "20 min", "30 min", "1 h"],
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
         RESTART => &["Cancel", "Restart", "Wi-Fi\nsetup"],
+        // Opening the sheet checks; it then offers what fits the answer.
         FIRMWARE => match crate::ota::state() {
             crate::ota::State::Available => &["Cancel", "Install"],
-            s if crate::ota::busy() || s == crate::ota::State::Checking || s == crate::ota::State::Restarting => &["Cancel"],
-            _ => &["Cancel", "Check"],
+            s if crate::ota::busy() || s == crate::ota::State::Checking || s == crate::ota::State::Restarting => &["Close"],
+            crate::ota::State::Failed | crate::ota::State::NotFound => &["Close", "Try\nagain"],
+            _ => &["Close"],
         },
         VPN | SMARTLINK => &["Off", "Auto", "Always"],
         LP | SPE => &["On", "Off"],
@@ -763,9 +765,19 @@ impl Ui {
                     .position(|(cx, cy, size)| (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2).pow(2))
                 {
                     if item == FIRMWARE {
+                        // Install and Try again keep the sheet up: it shows
+                        // the progress and the answer.
                         match choices(FIRMWARE).get(i) {
-                            Some(&"Check") => crate::ota::check(),
-                            Some(&"Install") => crate::ota::install(),
+                            Some(&"Install") => {
+                                crate::ota::install();
+                                self.m_dirty = true;
+                                return;
+                            }
+                            Some(&"Try\nagain") => {
+                                crate::ota::check();
+                                self.m_dirty = true;
+                                return;
+                            }
                             _ => {}
                         }
                     } else if item == RESTART {
@@ -962,6 +974,15 @@ impl Ui {
                     crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
                     self.menu = Menu::Mic;
                 }
+                Some(FIRMWARE) => {
+                    // Straight to the answer: check on opening (unless an
+                    // update is already on offer or under way).
+                    use crate::ota::State;
+                    if !matches!(crate::ota::state(), State::Available | State::Downloading | State::Receiving | State::Restarting) {
+                        crate::ota::check();
+                    }
+                    self.menu = Menu::Sheet(FIRMWARE);
+                }
                 Some(item) => self.menu = Menu::Sheet(item),
             },
             _ => {}
@@ -1126,15 +1147,7 @@ impl Ui {
                 m::roller(fb, "W I - F I", ACCENT, &r, 0, sel, r.len(), if sel == 0 { "BACK" } else { "JOIN" })
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
-            Menu::Sheet(FIRMWARE) => {
-                use core::fmt::Write as _;
-                let mut t: heapless::String<32> = heapless::String::new();
-                let _ = match crate::ota::offer() {
-                    Some(v) => write!(t, "Install {v}?"),
-                    None => write!(t, "Firmware {}", crate::ota::VERSION),
-                };
-                m::sheet(fb, &t, ACCENT2, choices(FIRMWARE), None)
-            }
+            Menu::Sheet(FIRMWARE) => m::sheet(fb, &crate::ota::title(), ACCENT2, choices(FIRMWARE), None),
             Menu::Mic => {
                 use core::sync::atomic::Ordering::Relaxed;
                 use crate::mic;
