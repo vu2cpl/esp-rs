@@ -1183,6 +1183,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         (the flash write turns the cache off), and a static 4 KB would
         come off core 0's stack. Now: no block -> nothing written,
         `settings::NO_MEM`, the save task retries every 2 s for a minute.
+      - vu3knb.co.in stuttered ("plays now too with some stutter"): it
+        sends ~22 kB/s (waterfall 8 lines/s x 4096 bins = ~16 kB/s, audio
+        5.4), measured from the Mac. The dial took in ~13 kB/s with 2.5-5 s
+        stalls, and OWRX queues everything for a listener in one FIFO
+        (`mp_send`), so audio fell behind the waterfall. A listener cannot
+        slow OWRX's waterfall (checked `connection.py`). `RecvMem::rx` (the
+        TCP receive window, PSRAM) went 16 -> 32 KB, as `AudioMem::rx`
+        did for UberSDR: now 20-30 kB/s, pauses mostly under 0.7 s,
+        139-180 audio frames per 10 s (real time), 0-2 underruns. Manoj:
+        "Sounds good". Still seen: an occasional `esp_wifi_internal_tx`
+        error 257 (no memory for a Wi-Fi send).
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

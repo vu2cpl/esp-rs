@@ -47,8 +47,11 @@ pub static IN: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
 
 /// Big buffers, in PSRAM (main.rs places them).
 pub struct RecvMem {
-    /// (16 KB: the receive window, see `AudioMem::rx`.)
-    pub rx: [u8; 16384],
+    /// The receive window, see `AudioMem::rx`. 32 KB (was 16): an
+    /// OpenWebRX far away (vu3knb.co.in, ~22 kB/s, mostly waterfall)
+    /// came in at ~13 kB/s with 2.5-5 s stalls and the audio fell behind
+    /// (2026-12-01).
+    pub rx: [u8; 32768],
     pub tx: [u8; 512],
     pub frame: [u8; 8320],
     pub codes: [u8; 8192],
