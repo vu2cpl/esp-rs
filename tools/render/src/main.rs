@@ -247,14 +247,17 @@ fn main() {
     {
         use dial_view::tx_view::{self, Lp, Spe, Tx};
         let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { avg, peak: peak * 0.8, hold: peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
-        let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap() });
+        let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: false });
+        let spe_err = |out: f32, temp: i32, warn: &str| Some(Spe { oper: true, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: true });
         let txs: Vec<(&str, &str, Tx)> = vec![
             ("t1-barefoot.png", "95 W, amp in standby", Tx { lp: lp(95.0, 131.0, 1.06, ""), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap() }),
             ("t2-amp.png", "980 W through the SPE", Tx { lp: lp(980.0, 1240.0, 1.32, ""), spe: spe(true, 965.0, 48, ""), band: "40m".try_into().unwrap() }),
             ("t3-swr.png", "SWR 1.7, amp hot", Tx { lp: lp(610.0, 720.0, 1.7, ""), spe: spe(true, 600.0, 62, ""), band: "15m".try_into().unwrap() }),
             ("t4-alarm.png", "High SWR alarm", Tx { lp: lp(410.0, 520.0, 2.6, "HIGH SWR"), spe: spe(true, 400.0, 55, ""), band: "10m".try_into().unwrap() }),
+            ("t5-spe-warn.png", "SPE warning (grey)", Tx { lp: lp(560.0, 700.0, 1.2, ""), spe: spe(true, 550.0, 44, "SPE: tune, no power"), band: "17m".try_into().unwrap() }),
+            ("t6-spe-error.png", "SPE error (red)", Tx { lp: lp(300.0, 410.0, 1.4, ""), spe: spe_err(290.0, 51, "SPE: SWR too high"), band: "12m".try_into().unwrap() }),
         ];
-        let mut sheet = Canvas::new(cols * tw, th, Rgb565::new(3, 6, 4));
+        let mut sheet = Canvas::new(txs.len() * tw, th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, t)) in txs.iter().enumerate() {
             let mut cv = Canvas::new(D, D, BG);
             tx_view::draw(&mut cv, t);

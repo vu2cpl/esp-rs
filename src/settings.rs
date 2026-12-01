@@ -66,6 +66,10 @@ pub struct Settings {
     /// The UberSDR server for Receiver mode and its audio (see `net.rs`);
     /// blank = the home server.
     pub uber_server: String<64>,
+    /// LP-700-Server and spe-remote for the TX screen, `a.b.c.d[:port]`;
+    /// blank = the Node-RED Pi (`meters::LP700`, `meters::SPE`).
+    pub lp700_host: String<40>,
+    pub spe_host: String<40>,
     pub ha_port: u16,
     /// Long-lived access token (HA profile -> Security). Never shown back on
     /// the settings page.
@@ -132,6 +136,8 @@ impl Default for Settings {
             led_ring: true,
             ha_host: String::new(),
             uber_server: String::new(),
+            lp700_host: String::new(),
+            spe_host: String::new(),
             ha_port: 8123,
             ha_token: String::new(),
             force_setup: false,
@@ -233,6 +239,8 @@ impl Settings {
                 "led_ring" => st.led_ring = v != "0",
                 "ha_host" => st.ha_host = s(v),
                 "uber_server" => st.uber_server = s(v),
+                "lp700_host" => st.lp700_host = s(v),
+                "spe_host" => st.spe_host = s(v),
                 "ha_port" => st.ha_port = v.parse().unwrap_or(8123),
                 "ha_token" => st.ha_token = s(v),
                 "force_setup" => st.force_setup = v == "1",
@@ -275,7 +283,7 @@ impl Settings {
     pub fn write_text(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
         write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\nlp700_host={}\nspe_host={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -309,6 +317,8 @@ impl Settings {
             self.wg_peer,
             self.wg_psk,
             self.wg_endpoint,
+            self.lp700_host,
+            self.spe_host,
         )?;
         for i in 1..NETS {
             let (a, b) = self.net(i);
@@ -532,6 +542,8 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
             "ha_host" => st.ha_host = url_decode(v),
             "uber_server" => st.uber_server = url_decode(v),
+            "lp700_host" => st.lp700_host = url_decode(v),
+            "spe_host" => st.spe_host = url_decode(v),
             // Not on the page: for setting the start-up mode from a script
             // (0 Flex Controller, 1 Uber Controller, 2 Uber Receiver, 3 Flex TRX).
             "start_mode" => st.start_mode = url_decode::<4>(v).parse().unwrap_or(st.start_mode).min(3),

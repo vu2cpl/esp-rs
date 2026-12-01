@@ -61,13 +61,17 @@ Embassy, `no_std`).
   power big (the highest peak, held 2.5 s), avg / peak under it, a power
   arc round the rim that follows the peak hold (cyan tick = average) and
   ranges by itself from 10 W to 2 kW (the scale is shown), the SWR bar,
-  and the amp's OPER / STBY, output and PA temperature; a meter or amp
-  alarm shows as a red bar. It comes up when the LP-700 sees more than
-  2 W or the amp reports TX, and goes 3 s after. Colours follow the
+  and the amp's OPER / STBY, output and PA temperature; a meter alarm or
+  amp error shows as a red bar, an amp warning (in short words, e.g.
+  "SPE: ATU bypassed") as a grey one. On the Flex link it follows the
+  radio's own TX / RX, so it goes the moment the radio unkeys; with TCI
+  or UberSDR it comes up when the LP-700 sees more than 2 W or the amp
+  reports TX, and goes 0.8 s after. Colours follow the
   LP-700 app and MacExpert (avg cyan, peak orange, SWR green / yellow /
   red at 1.5 and 2.0). The dial only listens to both servers on
-  the Node-RED Pi (LP-700-Server `:8089/ws`, spe-remote `:8888/ws`; addresses
-  fixed in `src/meters.rs` for now) and never sends them a command.
+  the Node-RED Pi (LP-700-Server `:8089/ws`, spe-remote `:8888/ws`; other
+  addresses can be set on the settings page under "TX screen meters")
+  and never sends them a command.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -75,7 +79,9 @@ Embassy, `no_std`).
   while charging). The board has no charge-status pin, so "charging" is
   guessed from the voltage.
 - **LED ring:** shows the page (tuning position, volume level, band, mode).
-  Red all round when there's no link. Each LED lights in turn at start-up.
+  Red all round when there's no link. While transmitting it shows the
+  power in the TX arc's colours, all red on an alarm, SWR 2.0 or more or
+  an amp error, and solid red while the dial's own TALK is on. Each LED lights in turn at start-up.
 - **Haptic tick** on each detent and a click on each touch.
 
 ## Two ways to reach the radio

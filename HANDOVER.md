@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-11-27 · **Status:** menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -231,9 +231,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   grows during one transmission. **Rim drawn as radial strokes:** 90
   embedded-graphics Arcs took ~1 s a frame (each scans its bounding
   square); strokes draw in ~20-35 ms. Core-0 stack 21.5 KB after the two
-  tasks (socket buffers 1 KB rx / 128 B tx). Open: server addresses are
-  constants (add to the settings page); SPE `warnings` codes are shown
-  raw; LED ring does nothing special during TX.
+  tasks (socket buffers 1 KB rx / 128 B tx). The server addresses, the
+  SPE warnings and the LED ring during TX were done on 2026-12-01 (see
+  that entry); the TX/RX switch then moved to the radio's own state.
   A 1 kW transmission was missed once (HA reads failed at the same time:
   likely a Wi-Fi drop): feed timeout is now 10 s (was 30 s), reconnect
   pause 1..10 s (was 2..30 s), and each connect is logged.
@@ -997,6 +997,34 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     internal RAM: PSRAM must not be used while the flash cache is off), the
     slot is erased and written with `write_nor`, read back with `read_nor`;
     aligned buffers need no sector copy. Same format on flash.
+  - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
+    meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
+    Manoj: "tx screen is shown for a longer time than its tx ... the
+    moment we stop tx, is it not supposed to go back to rx?" The screen
+    held 3 s after the last sign of TX, and the LP-700's `power_peak_w`
+    stayed above 2 W after unkey, restarting the 3 s. Now both Flex modes
+    send `sub tx all` and the TX screen follows the radio's `interlock
+    state=` alone (`flex::TX_KNOWN`, `ON_AIR`; `ui::tx_check`). TCI and
+    UberSDR modes still use the meters, hold 0.8 s (`meters::HOLD`). Trade-
+    off: on the Flex link a transmission from another rig through the
+    LP-700 / SPE does not bring the screen up (ask Manoj if he uses one).
+    **LED ring during TX** (`ui::tx_ring`): peak-hold power round the
+    ring in the arc's colours on the arc's scale; all red on an LP-700
+    alarm, SWR >= 2.0 or an SPE error; solid red during the dial's own
+    TALK; dim red with no LP-700 link. Not rendered; Manoj's verdict on
+    the ring itself is open.
+    **SPE warnings:** spe-remote already sends the manual's words
+    (`WARNING_MAP` / `ERROR_MAP` in its `spe/protocol.py`); one (27
+    letters) was cut off. `meters::spe_words` shortens them ("SPE:
+    antenna SWR", "SPE: ATU bypassed"); errors on a red bar, warnings on
+    a grey one (`Spe::err`). Render samples t5 / t6.
+    **Meter addresses:** settings `lp700_host`, `spe_host` (`a.b.c.d` or
+    `a.b.c.d:port`, blank = <meters-host>:8089 / :8888), on the settings
+    page under "TX screen meters", read at each connect. Core 0's
+    `.stack` 19.3 -> 19.0 KB.
+    Same day: an orphan 40 m slice (slice 3, 7.1475, gone client) removed
+    with `tools/flex/cleanup.py`. A TALK tap 20 s after a boot keyed the
+    radio (Manoj's, testing).
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1380,8 +1408,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    pan and squelch drag (touch-move events), band/mode pickers (Receiver
    mode handles the codes already); Receiver's choice of server (madpsy's instance list); deep sleep
    not yet tried on the board (opt-in, default Never); Bluetooth works (quick tuning, whole waterfall lines); maybe faster `line()` (~12 ms) and column-clipped
-   redraws for marker moves. Also: LP-700 / SPE addresses on the
-   settings page, SPE warning codes shown raw, LED ring during TX. Idea: HA
+   redraws for marker moves. (LP-700 / SPE addresses on the settings page,
+   SPE warnings in words and the LED ring during TX: done 2026-12-01.) Idea: HA
    WebSocket push instead of polling.
 8. **The freeze** (Wi-Fi task busy-waiting, see the Flex TRX entry of
    2026-11-26): find what starts it (test: run with nobody reading the

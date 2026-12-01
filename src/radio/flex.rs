@@ -48,6 +48,11 @@ pub static PTT: AtomicBool = AtomicBool::new(false);
 pub static KEYED: AtomicBool = AtomicBool::new(false);
 /// The radio says it is transmitting (interlock state).
 pub static ON_AIR: AtomicBool = AtomicBool::new(false);
+/// The radio has told this session its TX state (an `interlock state=`
+/// line): from then on [`ON_AIR`] is the truth, and the TX screen follows
+/// it alone, without the meters' hold (Manoj 2026-12-01: "the moment we
+/// stop tx, is it not supposed to go back to rx?").
+pub static TX_KNOWN: AtomicBool = AtomicBool::new(false);
 /// The link's own limit on one transmission, a little over the UI's 180 s
 /// (60 s until 2026-11-26; Manoj asked for 180).
 /// Where our own slice (Flex TRX) last was: Hz (0 = not known) and the
@@ -200,6 +205,7 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
                 PTT.store(false, Ordering::Relaxed);
                 KEYED.store(false, Ordering::Relaxed);
                 ON_AIR.store(false, Ordering::Relaxed);
+                TX_KNOWN.store(false, Ordering::Relaxed);
                 log::warn!("flex: session ended: {r:?}");
             }
             Err(e) => {
@@ -628,9 +634,12 @@ async fn handle_line(
                 send(w, &mut c.seq, "sub client all").await?;
                 c.seq_slices = c.seq;
                 send(w, &mut c.seq, "slice list").await?;
+                // TX state (interlock lines, a few per transmission) in
+                // both Flex modes: the TX screen follows the radio's own
+                // TX / RX.
+                send(w, &mut c.seq, "sub tx all").await?;
                 if c.trx {
                     send(w, &mut c.seq, "sub pan all").await?;
-                    send(w, &mut c.seq, "sub tx all").await?;
                     c.rx_asked = true;
                     c.seq_audio = c.seq;
                     send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
@@ -809,6 +818,7 @@ async fn handle_line(
             } else if body.starts_with("interlock ") {
                 if let Some(v) = kv(body, "state") {
                     let on = v == "TRANSMITTING";
+                    TX_KNOWN.store(true, Ordering::Relaxed);
                     if ON_AIR.swap(on, Ordering::Relaxed) != on || c.keyed.is_some() {
                         log::info!("flex: interlock {v} {}", kv(body, "reason").unwrap_or(""));
                         super::CHANGED.signal(());

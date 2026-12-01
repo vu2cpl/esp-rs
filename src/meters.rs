@@ -24,9 +24,29 @@ use heapless::{String, Vec};
 
 use crate::radio;
 
-/// Where the two servers are (the Node-RED Pi).
+/// Where the two servers are by default (the Node-RED Pi). The settings page
+/// can name others (`lp700_host`, `spe_host`: `a.b.c.d` or `a.b.c.d:port`).
 pub const LP700: ([u8; 4], u16) = ([0, 0, 0, 0], 8089);
 pub const SPE: ([u8; 4], u16) = ([0, 0, 0, 0], 8888);
+
+/// `a.b.c.d[:port]`; blank or unreadable gives `default`.
+pub fn parse_addr(s: &str, default: ([u8; 4], u16)) -> ([u8; 4], u16) {
+    let s = s.trim();
+    let (h, p) = s.split_once(':').unwrap_or((s, ""));
+    let mut ip = [0u8; 4];
+    let mut parts = h.split('.');
+    for b in ip.iter_mut() {
+        match parts.next().and_then(|x| x.parse().ok()) {
+            Some(v) => *b = v,
+            None => return default,
+        }
+    }
+    if parts.next().is_some() {
+        return default;
+    }
+    let port = if p.is_empty() { default.1 } else { p.parse().unwrap_or(default.1) };
+    (ip, port)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Meters {
@@ -45,7 +65,10 @@ pub struct Meters {
     pub out: f32,
     pub temp: i32,
     pub level: String<4>,
+    /// The amp's warning or error, in short words ([`spe_words`]).
     pub warn: String<24>,
+    /// `warn` is an error (the amp tripped), not a warning.
+    pub spe_err: bool,
     pub spe_tx_at: Option<Instant>,
 }
 
@@ -64,6 +87,7 @@ static STATE: Mutex<CriticalSectionRawMutex, RefCell<Meters>> = Mutex::new(RefCe
     temp: 0,
     level: String::new(),
     warn: String::new(),
+    spe_err: false,
     spe_tx_at: None,
 }));
 
@@ -103,8 +127,10 @@ pub fn snapshot() -> Meters {
 
 /// Power on the meter above this (W) counts as transmitting.
 const RF_W: f32 = 2.0;
-/// The TX screen stays this long after the last sign of transmitting.
-pub const HOLD: Duration = Duration::from_secs(3);
+/// Without the radio's own TX state (TCI, UberSDR modes) the TX screen
+/// stays this long after the last sign of transmitting: the meter's
+/// readings arrive in bursts. Was 3 s; Manoj wants RX back at once.
+pub const HOLD: Duration = Duration::from_millis(800);
 
 /// Transmitting now, or within [`HOLD`]: the LP-700 sees power, or the amp
 /// says TX.
@@ -183,8 +209,39 @@ fn on_spe(j: &str) {
         }
         let e = field(j, "error").unwrap_or("").trim();
         let w = field(j, "warnings").unwrap_or("").trim();
-        put(&mut m.warn, if !e.is_empty() { e } else { w });
+        m.spe_err = !e.is_empty();
+        put(&mut m.warn, spe_words(if m.spe_err { e } else { w }, m.spe_err));
     });
+}
+
+/// The SPE's warning or error in short words that fit the TX screen's bar.
+/// spe-remote sends the amp manual's texts (its `WARNING_MAP` /
+/// `ERROR_MAP` in `spe/protocol.py`); one of them is 27 letters, more than
+/// the bar holds. Texts not listed here are shown as they come.
+pub fn spe_words(t: &str, err: bool) -> &str {
+    const WARN: [(&str, &str); 12] = [
+        ("ALARM AMPLIFIER", "SPE alarm"),
+        ("NO SELECTED ANTENNA", "SPE: no antenna"),
+        ("SWR ANTENNA", "SPE: antenna SWR"),
+        ("NO VALID BAND", "SPE: no valid band"),
+        ("POWER LIMIT EXCEEDED", "SPE: power limit"),
+        ("OVERHEATING", "SPE: overheating"),
+        ("ATU NOT AVAILABLE", "SPE: no ATU"),
+        ("TUNING WITH NO POWER", "SPE: tune, no power"),
+        ("ATU BYPASSED", "SPE: ATU bypassed"),
+        ("POWER SWITCH HELD BY REMOTE", "SPE: remote power"),
+        ("COMBINER OVERHEATING", "SPE: combiner hot"),
+        ("COMBINER FAULT", "SPE: combiner fault"),
+    ];
+    const ERR: [(&str, &str); 5] = [
+        ("SWR EXCEEDING LIMITS", "SPE: SWR too high"),
+        ("AMPLIFIER PROTECTION", "SPE: protection"),
+        ("INPUT OVERDRIVING", "SPE: overdrive"),
+        ("EXCESS OVERHEATING", "SPE: too hot"),
+        ("COMBINER FAULT", "SPE: combiner fault"),
+    ];
+    let list: &[(&str, &str)] = if err { &ERR } else { &WARN };
+    list.iter().find(|(k, _)| k.eq_ignore_ascii_case(t)).map_or(t, |&(_, v)| v)
 }
 
 // ---- a listen-only WebSocket client ------------------------------------
@@ -216,10 +273,13 @@ impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
 
 /// Keep one server's feed going: connect, read text frames into `on_text`,
 /// reconnect with a growing pause. `set_up` marks the link up / down.
-async fn feed(stack: Stack<'static>, name: &str, at: ([u8; 4], u16), on_text: fn(&str), set_up: fn(bool)) -> ! {
-    let ip = Ipv4Address::new(at.0[0], at.0[1], at.0[2], at.0[3]);
+async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), on_text: fn(&str), set_up: fn(bool)) -> ! {
     let mut pause = 1u64;
     loop {
+        // Read each time: a new address on the settings page applies at the
+        // next connect.
+        let at = addr();
+        let ip = Ipv4Address::new(at.0[0], at.0[1], at.0[2], at.0[3]);
         stack.wait_config_up().await;
         while paused() {
             Timer::after(Duration::from_millis(100)).await;
@@ -337,9 +397,11 @@ async fn pong(sock: &mut TcpSocket<'_>, data: &[u8]) -> Result<(), End> {
 }
 
 pub async fn run_lp700(stack: Stack<'static>) -> ! {
-    feed(stack, "lp700", LP700, on_lp700, |up| update(|m| m.lp_up = up)).await
+    let addr = || crate::shared::with_settings(|s| parse_addr(&s.lp700_host, LP700));
+    feed(stack, "lp700", addr, on_lp700, |up| update(|m| m.lp_up = up)).await
 }
 
 pub async fn run_spe(stack: Stack<'static>) -> ! {
-    feed(stack, "spe", SPE, on_spe, |up| update(|m| m.spe_up = up)).await
+    let addr = || crate::shared::with_settings(|s| parse_addr(&s.spe_host, SPE));
+    feed(stack, "spe", addr, on_spe, |up| update(|m| m.spe_up = up)).await
 }

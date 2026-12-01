@@ -65,8 +65,10 @@ pub struct Spe {
     pub temp: i32,
     /// "L" / "M" / "H".
     pub level: String<4>,
-    /// Warning or error text from the amp, if any.
+    /// Warning or error text from the amp, if any, in short words.
     pub warn: String<24>,
+    /// `warn` is an error (the amp tripped): red bar; a warning is grey.
+    pub err: bool,
 }
 
 /// A full scale for `w` watts: the first of these above it with headroom.
@@ -86,7 +88,7 @@ pub fn swr_colour(s: f32) -> Rgb565 {
 }
 
 /// MacExpert's power gradient at `t` (0..1).
-fn ramp(t: f32) -> Rgb565 {
+pub fn ramp(t: f32) -> Rgb565 {
     const C: [Rgb565; 5] = [A_CYAN, A_GREEN, A_YELLOW, A_ORANGE, A_RED];
     let t = t.clamp(0.0, 1.0) * 4.0;
     let i = (t as usize).min(3);
@@ -208,10 +210,18 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
         None => {}
     }
 
-    // Alarm (meter or amp): a red bar across the bottom of the content.
-    let alarm = t.lp.as_ref().map(|l| l.alarm.as_str()).filter(|s| !s.is_empty()).or(t.spe.as_ref().map(|s| s.warn.as_str()).filter(|s| !s.is_empty()));
-    if let Some(a) = alarm {
-        rbox(fb, 70, 232, 220, 28, 14, A_RED);
+    // Alarm across the bottom of the content: the meter's alarm or the
+    // amp's error on red; an amp warning (e.g. ATU bypassed) on grey.
+    let lp_alarm = t.lp.as_ref().map(|l| l.alarm.as_str()).filter(|s| !s.is_empty());
+    let spe = t.spe.as_ref().filter(|s| !s.warn.is_empty()).map(|s| (s.warn.as_str(), s.err));
+    let bar = match (lp_alarm, spe) {
+        (Some(a), _) => Some((a, A_RED)),
+        (None, Some((w, true))) => Some((w, A_RED)),
+        (None, Some((w, false))) => Some((w, G_TRACK)),
+        _ => None,
+    };
+    if let Some((a, c)) = bar {
+        rbox(fb, 70, 232, 220, 28, 14, c);
         text(fb, &F_PILL, &fit(&F_PILL, a, 200), 180, 251, FG);
     }
 }

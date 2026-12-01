@@ -774,8 +774,11 @@ impl Ui {
     /// Show or drop the TX screen; keep its scale for the transmission.
     fn tx_check(&mut self) {
         let m = meters::snapshot();
-        // The meters see RF; in Flex TRX the radio also says so itself.
-        let on = meters::transmitting(&m) || radio::flex::ON_AIR.load(core::sync::atomic::Ordering::Relaxed);
+        // On the Flex link the radio says TX / RX itself: follow it alone,
+        // so the screen drops the moment the radio unkeys. Elsewhere (TCI,
+        // UberSDR) the meters decide, with a short hold.
+        use core::sync::atomic::Ordering::Relaxed;
+        let on = if radio::flex::TX_KNOWN.load(Relaxed) { radio::flex::ON_AIR.load(Relaxed) } else { meters::transmitting(&m) };
         if on != self.tx_on {
             log::info!("ui: TX screen {}", if on { "on" } else { "off" });
         }
@@ -824,7 +827,7 @@ impl Ui {
                 scale: self.tx_scale.max(10.0),
                 alarm: m.alarm.clone(),
             }),
-            spe: m.spe_up.then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone() }),
+            spe: m.spe_up.then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone(), err: m.spe_err }),
             band,
         }
     }
@@ -1115,12 +1118,44 @@ impl Ui {
         }
     }
 
+    /// The ring while transmitting. The dial's own push-to-talk: all red.
+    /// Otherwise the peak-hold power round the ring in the TX arc's colours
+    /// (cyan to red, on the same auto-ranged scale), and all red when the
+    /// LP-700 alarms, the SWR reaches 2.0 or the SPE reports an error.
+    fn tx_ring(&self) -> [RGB8; RING_LEDS] {
+        let red = RGB8::new(255, 0, 0);
+        if self.ptt.is_some() {
+            return [red; RING_LEDS];
+        }
+        let m = meters::snapshot();
+        if !m.alarm.is_empty() || (m.lp_up && m.swr >= 2.0) || (m.spe_up && m.spe_err) {
+            return [red; RING_LEDS];
+        }
+        let mut leds = [RGB8::new(10, 14, 28); RING_LEDS];
+        if !m.lp_up {
+            // No meter: a dim red ring says TX without a power reading.
+            return [RGB8::new(90, 0, 0); RING_LEDS];
+        }
+        let f = (self.pk_hold.max(m.peak) / self.tx_scale.max(10.0)).clamp(0.0, 1.0);
+        let n = libm::ceilf(f * RING_LEDS as f32) as usize;
+        for (i, l) in leds.iter_mut().enumerate().take(n) {
+            let c = tx_view::ramp(i as f32 / (RING_LEDS - 1) as f32);
+            // Rgb565 to 8-bit channels.
+            *l = RGB8::new(c.r() << 3 | c.r() >> 2, c.g() << 2 | c.g() >> 4, c.b() << 3 | c.b() >> 2);
+        }
+        leds
+    }
+
     fn ring(&mut self) {
         if !self.led_ring || self.dark() {
             RING.signal([RGB8::default(); RING_LEDS]);
             return;
         }
-        if radio::uber_active() && !self.tx_on {
+        if self.tx_on || self.ptt.is_some() {
+            RING.signal(self.tx_ring());
+            return;
+        }
+        if radio::uber_active() {
             RING.signal(self.uber_ring());
             return;
         }
