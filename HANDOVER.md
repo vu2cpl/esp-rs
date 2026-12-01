@@ -1406,8 +1406,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         dropped ~14%. Now: **200 of 200 per 2 s, 0 dropped**, slowest
         encode 8.5-10.7 ms, sends <= 1.3 ms. Pseudostack raised to 48 KB
         (decoder and encoder share it). Core 0 `.stack` 20,440 B.
-        The Wi-Fi signal falls from -60 to -78..-84 dBm while the 6600
-        transmits (RF near the dial). Fixed in passing: the decoder's "bad"
+        The Wi-Fi signal falls from -60 to -78..-84 dBm during a
+        transmission: Manoj says it is mostly his hand on the dial (TALK),
+        which shadows the antenna (as the README warns), not the 6600's RF. Fixed in passing: the decoder's "bad"
         count shared a name with the transmit failure count. **On the air
         (2026-12-01):** recorded on UberSDR at 7.100 LSB with a Mac script
         (the dial's own UberSDR session: POST /connection, /ws pcm-zstd):
