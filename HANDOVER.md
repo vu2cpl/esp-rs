@@ -1045,6 +1045,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       callsign the dial shows "ESP Dial", host `esp-dial`, hotspot
       `esp-dial-setup`; with one just the call ("VU2CPL", Manoj: no "Knob
       Dial" after it).
+    - **Spare flashed 0.2.3 over USB** (Manoj: "Yes, flash the spare";
+      MAC 44:bd:8d:6e:40:74 checked): settings kept, Wi-Fi and the Flex
+      came straight up. Its log showed two things the old build had
+      hidden by falling back to shack addresses: the meters (on, fields
+      blank) dialled 0.0.0.0, and a blank UberSDR server was looked up
+      as "". Fixed after that flash: a meter with no address waits
+      quietly; `net::resolve` returns `NetErr::NoServer` for a blank
+      name, and the receiver then offers "Choose receiver" at once.
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
     - **Still public elsewhere:** the published images on vu2cpl.com
       (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack

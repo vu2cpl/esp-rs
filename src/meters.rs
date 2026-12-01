@@ -302,6 +302,13 @@ async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), o
         // next connect.
         let at = addr();
         let ip = Ipv4Address::new(at.0[0], at.0[1], at.0[2], at.0[3]);
+        // No address (a site dial with the meter on but its field blank):
+        // nothing to reach, so wait quietly for one to be set.
+        if ip.is_unspecified() {
+            set_up(false);
+            Timer::after(Duration::from_secs(5)).await;
+            continue;
+        }
         stack.wait_config_up().await;
         while paused() {
             Timer::after(Duration::from_millis(100)).await;

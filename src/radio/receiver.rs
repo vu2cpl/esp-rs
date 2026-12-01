@@ -559,6 +559,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
         log::warn!("receiver: spectrum ended: {r:?}");
         // Twice in a row without getting anywhere: offer the other receivers.
         fails = if began.elapsed() < Duration::from_secs(20) { fails.saturating_add(1) } else { 0 };
+        // No server set at all (a site dial, field blank): offer the list now.
+        if matches!(r, Err(End::Net(crate::net::NetErr::NoServer))) && fails < 2 {
+            fails = 2;
+        }
         if fails == 2 {
             instances::OFFER.store(true, Ordering::Relaxed);
         }

@@ -178,6 +178,8 @@ impl Server {
 pub enum NetErr {
     /// The name did not resolve.
     Dns,
+    /// No server is set (blank field, nothing to fall back on).
+    NoServer,
     Connect,
     /// The TLS handshake failed.
     Handshake,
@@ -215,6 +217,10 @@ impl rand_core::RngCore for HwRng {
 pub async fn resolve(stack: Stack<'static>, host: &str) -> Result<Ipv4Address, NetErr> {
     if let Ok(ip) = host.parse::<Ipv4Address>() {
         return Ok(ip);
+    }
+    // No server set (a site dial with the field blank): nothing to look up.
+    if host.is_empty() {
+        return Err(NetErr::NoServer);
     }
     match stack.dns_query(host, DnsQueryType::A).await {
         Ok(v) => match v.first() {
