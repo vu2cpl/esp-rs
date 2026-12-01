@@ -280,6 +280,11 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 - Over SmartLink the top line reads `Flex SL 6400` (the radio's name).
 - The radio's SmartLink port speaks TLS 1.2 only, so the dial has its own
   small TLS 1.2 client (`src/tls12.rs`).
+- Switching radios from the menu works both ways (tested 2026-12-01). While
+  the dial signs in (about a second), the LP-700 / SPE meters and the HA
+  page pause, so the sign-in has the memory it needs.
+- At home leave SmartLink on Auto: the 6600 is then reached over the LAN,
+  not out through the internet and back.
 - Some radios on the account may belong to other people: do not use TALK
   on them.
 

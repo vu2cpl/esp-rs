@@ -1280,11 +1280,37 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         the VPN off and on: the VPN was not the cause of the first failures
         (the numbering and handle length were). Core 0 `.stack` 17.58 KB;
         second heap 47 KB; `SlMem` in PSRAM.
-      - **Froze once** after ~2 min on the 6400 (log silent, no panic;
-        frame rate and packets fell first): it looks like the known freeze
-        (open item 8). The dial reset cleanly, and the radio kept no orphan
-        client (checked with `TLS12_MODE=state`). **The 6400 and 6600M may be
-        other people's radios: no TALK on them.**
+      - **The 6400 and 6600M may be other people's radios: no TALK on
+        them.**
+    **SmartLink crashes and freezes fixed (2026-12-01 evening, FLASHED;
+    Manoj switched 6600 -> 6400 -> 6600 -> 6400 over SmartLink, all worked):**
+    three causes, each seen in the log:
+      - **Heap panic on a radio switch** ("memory allocation of 3288 bytes
+        failed" boxing `smart()`): opening the SmartLink radio list signed in
+        again while connected (two TLS 1.3 links, ~20 KB), and the settings
+        save wanted 4 KB at the same time. Now the list is fetched only when
+        none is known (the session's sign-in fills it); `smartlink::heap_room`
+        makes the link wait for 10 KB and the list for 26 KB, failing softly
+        ("low memory") instead of panicking.
+      - **Wi-Fi short of heap during a sign-in** (`esp_wifi_internal_tx`
+        error 257, "server unreachable", once 2 KB free): while `BUSY` (a
+        sign-in) is held, Home Assistant waits and the LP-700 / SPE feeds
+        count as paused (closed); the sign-in waits up to 3 s for 26 KB.
+        Sign-in 11.6 s -> 0.7-0.9 s; TLS 1.2 up with 33.9 KB free.
+      - **UI core stack overflow** (`Detected a write to the stack guard
+        value on AppCpu`, as the Flex panadapter started; the silent freezes
+        fit an overflow that missed the guard). `ha::STATE` (7.2 KB) moved
+        from DRAM to PSRAM (`ha::init`, placed after the UI's HA copy; the
+        waterfall areas start after it), the UI stack 20 -> 24 KB, and core
+        0's `.stack` 17.5 -> **20.6 KB**.
+      - Also seen: the 6600 over SmartLink from home goes out and back in
+        through the shack's public address; before the heap fix its replies
+        crawled (the dial made extra slices: all four were in use once). At
+        home leave SmartLink on Auto (the LAN is used for the 6600).
+      - The 6400 drops audio for the first ~20 s (underruns; the dial drops
+        the panadapter to 2 fps), then ~1,870 packets / 10 s with none.
+      - Dial menu -> Wi-Fi was still on Manoj's phone hotspot `<phone-hotspot>` from
+        the 2026-11-27 test: set back to Auto (each boot tried it first).
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1679,9 +1705,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    whether **SmartLink** is possible. SmartLink: **done 2026-12-01** (own
    TLS 1.2 client; RX audio and panadapter from the 6400). Still open:
    try it away from home on the phone hotspot; switching radios back and
-   forth; TALK over SmartLink (only on his own 6600); the one freeze on
-   the 6400 (above); quiet the harmless "TLS read: ConnectionClosed"
-   warning after Auth0 (HTTP/1.0 close).
+   forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
+   the first ~20 s of audio drops on the 6400; HA polls every 30 s even
+   off its page (Manoj asked: poll only while the page shows?); quiet the
+   harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
+   close).
    **Flex TRX transmit audio: good on the air when the signal holds
    (2026-11-26, he made contacts), choppy below about -80 dBm.**
    Leading cause: the hand on the dial shadows the antenna (RSSI to -87
@@ -1700,8 +1728,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    screen is drawn in `ui.rs`, not in `view/`).
 9. OWRX Receiver: try public receivers away from home; the 12 KB config message is cut at 8 KB; the
    start-up memory crunch (heap 1.4 KB, Wi-Fi tx no-mem for ~1 min after
-   boot on <home-wifi>); core 0 stack margin is ~3 KB at boot: HA's
-   7.2 KB `ha::STATE` to PSRAM would give lasting room. Audio first is
+   boot on <home-wifi>); `ha::STATE` is in PSRAM since 2026-12-01 (core 0
+   `.stack` 20.6 KB, UI stack 24 KB). Audio first is
    untested on UberSDR and Flex TRX (it only acts on dropouts).
 10. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
