@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1168,7 +1168,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       - HTTPS receivers (rf.siritech.net, rxhb.hmpepca.com, …) dropped
         the link right after the 101. Cause: the stack fix had sent WS
         frames in 32-byte pieces, and their proxies reset on that.
-        Reproduced from the Mac (`mimic.py` in scratch): pieces = reset,
+        Reproduced from the Mac (`tools/owrx/mimic.py`): pieces = reset,
         whole frame = 96 / 252 KB in 8 s. `ws_send` now builds the frame
         in place in `frame` (PSRAM) and writes it once. Tested:
         "siritech plays too".
@@ -1199,7 +1199,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         from home**: 1-3 underruns per 10 s, audio in 16 KB records twice a
         second with ~0.9 s gaps, core 0 delays ~40 ms. The Mac pulled the
         same audio from the tunnel at 26 kB/s with < 50 ms gaps (script
-        `uberaudio.py` in scratch; but over another uplink, 152.57.x), and
+        `tools/ubersdr/uberaudio.py`; but over another uplink, 152.57.x), and
         the dial on **VU2CPL home** (LAN) had 0 underruns, 5 fps spectrum,
         core 0 ~5 ms. So: the hairpin route (home -> ubersdr.org -> home)
         is slow now, not the dial; at home use the LAN entry. **Then
