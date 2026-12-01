@@ -160,6 +160,9 @@ pub struct Ui {
     m_auto: bool,
     m_keep: i32,
     m_seen: u32,
+    /// The group open (0 = the top list) and the top list's row it is on.
+    m_up: usize,
+    m_top: i32,
     /// `ota::seen()` when the menu was drawn.
     m_ota: u32,
     /// Backlight percent (menu: Brightness) and the level last set.
@@ -248,6 +251,8 @@ impl Ui {
             m_auto: false,
             m_keep: 0,
             m_seen: 0,
+            m_up: 0,
+            m_top: 0,
             m_ota: 0,
             bright: 100,
             saver: Saver::Awake,

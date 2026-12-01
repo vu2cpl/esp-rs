@@ -583,6 +583,41 @@ fn main() {
             Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
             Row { icon: "\u{f00d}", title: "Close", value: None },
         ];
+        // The grouped menu (2026-12-02).
+        let top = [
+            Row { icon: "\u{f013}", title: "Radio", value: Some("2.7 kHz  ANT1  100 W") },
+            Row { icon: "\u{f079}", title: "Switch mode", value: Some("Flex TRX") },
+            Row { icon: "\u{f1eb}", title: "Disconnect", value: Some("free the slice") },
+            Row { icon: "\u{f06e}", title: "Display", value: Some("background, brightness") },
+            Row { icon: "\u{f070}", title: "Saver and sleep", value: Some("dim, off and sleep") },
+            Row { icon: "\u{f1eb}", title: "Network", value: Some("Auto: shack") },
+            Row { icon: "\u{f0e7}", title: "TX meters", value: Some("LP-700 and SPE") },
+            Row { icon: "\u{f095}", title: "Mic test", value: Some("level and playback") },
+            Row { icon: "\u{f019}", title: "Firmware", value: Some("0.2.3") },
+            Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+            Row { icon: "\u{f00d}", title: "Close", value: None },
+        ];
+        let radio = [
+            Row { icon: "\u{f053}", title: "Back", value: None },
+            Row { icon: "\u{f028}", title: "Filter width", value: Some("2.7 kHz") },
+            Row { icon: "\u{f1eb}", title: "RX antenna", value: Some("ANT1") },
+            Row { icon: "\u{f1eb}", title: "TX antenna", value: Some("ANT1") },
+            Row { icon: "\u{f028}", title: "AGC", value: Some("Med") },
+            Row { icon: "\u{f028}", title: "NR  noise reduction", value: Some("On, 50") },
+            Row { icon: "\u{f028}", title: "NB  noise blanker", value: Some("Off") },
+            Row { icon: "\u{f028}", title: "ANF  auto notch", value: Some("Off") },
+            Row { icon: "\u{f028}", title: "WNB  wideband NB", value: Some("Off") },
+            Row { icon: "\u{f0e7}", title: "RF power", value: Some("100 W") },
+            Row { icon: "\u{f0e7}", title: "Tune power", value: Some("10 W") },
+        ];
+        let display = [
+            Row { icon: "\u{f053}", title: "Back", value: None },
+            Row { icon: "\u{f03e}", title: "Background", value: Some("Both") },
+            Row { icon: "\u{f0e7}", title: "Background speed", value: Some("Battery\n5/s") },
+            Row { icon: "\u{f06e}", title: "Centre readout", value: Some("SNR") },
+            Row { icon: "\u{f06e}", title: "Brightness", value: Some("80%") },
+            Row { icon: "\u{f0f3}", title: "Haptics", value: Some("On") },
+        ];
         type Draw<'a> = Box<dyn Fn(&mut Canvas) + 'a>;
         let shots: Vec<(&str, &str, Draw)> = vec![
             ("m1-menu.png", "Menu (cog)", Box::new(|f: &mut Canvas| m::roller(f, "C O N T R O L L E R", ACCENT2, &rows, 0, 3, rows.len(), "OPEN"))),
@@ -594,6 +629,16 @@ fn main() {
             ("m5-speed.png", "Background speed sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background speed", ACCENT2, &["Battery\n5/s", "Smooth\n10/s"], Some(0)))),
             ("m7-bright.png", "Brightness sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Brightness", ACCENT2, &["20%", "40%", "60%", "80%", "100%"], Some(3)))),
             ("m8-restart.png", "Restart sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Restart?", ACCENT2, &["Cancel", "Restart", "Wi-Fi\nsetup"], None))),
+            ("m50-groups.png", "Menu (cog) in Flex TRX: similar rows grouped, Radio first", Box::new(|f: &mut Canvas| m::roller(f, "F L E X   T R X", ACCENT, &top, 0, 0, top.len(), "OPEN"))),
+            ("m51-loop.png", "The knob loops: past Close it comes back to Radio", Box::new(|f: &mut Canvas| m::roller(f, "F L E X   T R X", ACCENT, &top, 0, top.len() - 1, top.len(), "CLOSE"))),
+            ("m52-radio.png", "Radio group: the slice's and transmitter's settings", Box::new(|f: &mut Canvas| m::roller(f, "R A D I O", ACCENT, &radio, 0, 1, radio.len(), "ADJUST"))),
+            ("m53-radio-dsp.png", "Radio group, further down: noise DSP", Box::new(|f: &mut Canvas| m::roller(f, "R A D I O", ACCENT, &radio, 0, 5, radio.len(), "ADJUST"))),
+            ("m54-display.png", "Display group", Box::new(|f: &mut Canvas| m::roller(f, "D I S P L A Y", ACCENT, &display, 0, 1, display.len(), "OPEN"))),
+            ("m55-filter.png", "Filter width: the knob widens or narrows (LSB: the edge by the carrier stays)", Box::new(|f: &mut Canvas| m::adjust(f, "Filter width", "2.7 kHz", "-2800 to -100 Hz", 2700.0 / 6000.0, None))),
+            ("m56-nr.png", "NR level: turn down past 0 for Off", Box::new(|f: &mut Canvas| m::adjust(f, "NR  noise reduction", "On, 50", "down past 0: Off", 0.5, None))),
+            ("m57-rfpower.png", "RF power, with the SPE in Operate", Box::new(|f: &mut Canvas| m::adjust(f, "RF power", "40 W", "0 to 100 W", 0.4, Some("SPE in OPERATE")))),
+            ("m58-rxant.png", "RX antenna: the radio's own list", Box::new(|f: &mut Canvas| m::sheet(f, "RX antenna", ACCENT2, &["ANT1", "ANT2", "RX_A", "RX_B", "XVTA", "XVTB"], Some(0)))),
+            ("m59-agc.png", "AGC", Box::new(|f: &mut Canvas| m::sheet(f, "AGC", ACCENT2, &["Off", "Slow", "Med", "Fast"], Some(2)))),
             ("m6-start.png", "Start-up: choose the mode", Box::new(|f: &mut Canvas| m::chooser(f, "VU2CPL ESP Dial", &[
                 Choice { icon: "\u{f1eb}", title: "CONTROLLER", sub: "Flex", colour: ACCENT },
                 Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },

@@ -398,7 +398,7 @@ pub fn spe_words(t: &str, err: bool) -> &str {
 #[derive(Debug)]
 enum End {
     Closed,
-    /// The dial's push-to-talk wants the feeds off.
+    /// The feeds are paused (a SmartLink sign-in needs the heap).
     Paused,
     Handshake,
     #[allow(dead_code)]

@@ -643,6 +643,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
     };
     METER_FWD.store(0, Ordering::Relaxed);
     METER_SWR.store(0, Ordering::Relaxed);
+    super::rig::reset();
     // Slice statuses are long: 1,610 characters on the 6600 (a 1 KB buffer
     // dropped every one, so the dial always said "no slice open").
     line.clear();
@@ -890,11 +891,22 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
                 if matches!(cmd, Cmd::Ptt) {
                     continue; // handled at the top of the loop
                 }
-                let Some(idx) = active_slice(&c.slices, c.trx) else {
+                let slice = active_slice(&c.slices, c.trx);
+                let mut text: String<64> = String::new();
+                if let Cmd::Rig(set) = cmd {
+                    // The transmitter's power needs no slice.
+                    if super::rig::command(set, slice.unwrap_or(0), &mut text).is_some()
+                        && (slice.is_some() || matches!(set, super::rig::Set::RfPower(_) | super::rig::Set::TunePower(_)))
+                    {
+                        log::info!("flex: {text}");
+                        send(w, &mut c.seq, &text).await?;
+                    }
+                    continue;
+                }
+                let Some(idx) = slice else {
                     log::warn!("flex: no slice in use, dropping {cmd:?}");
                     continue;
                 };
-                let mut text: String<64> = String::new();
                 match cmd {
                     Cmd::Tune(hz) => {
                         let _ = write!(text, "slice tune {idx} {}.{:06}", hz / 1_000_000, hz % 1_000_000);
@@ -905,7 +917,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
                     Cmd::Volume(v) => {
                         let _ = write!(text, "slice set {idx} audio_level={v}");
                     }
-                    Cmd::Ptt => {}
+                    Cmd::Ptt | Cmd::Rig(_) => {}
                 }
                 send(w, &mut c.seq, &text).await?;
             }
@@ -1242,6 +1254,7 @@ async fn handle_line(
                     }
                 }
             } else if body.starts_with("transmit ") {
+                super::rig::on_transmit(body);
                 if let Some(v) = kv(body, "mic_selection") {
                     let mut m = String::new();
                     let _ = m.push_str(&v[..v.len().min(8)]);
@@ -1341,6 +1354,7 @@ fn slice_status(rest: &str, c: &mut Conn) {
         return;
     }
     let (trx, handle) = (c.trx, c.handle);
+    super::rig::on_slice(idx, body);
     let s = &mut c.slices[idx];
     s.seen = true;
     if let Some(h) = kv(body, "client_handle").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
@@ -1387,6 +1401,7 @@ fn active_slice(sl: &[Slice; MAX_SLICES], trx: bool) -> Option<usize> {
 }
 
 fn publish(sl: &[Slice; MAX_SLICES], trx: bool) {
+    super::rig::set_active(active_slice(sl, trx));
     let Some(i) = active_slice(sl, trx) else {
         update(|s| {
             s.label.clear();

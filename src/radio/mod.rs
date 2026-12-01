@@ -17,6 +17,7 @@ pub mod uber;
 pub mod ble;
 pub mod receiver;
 pub mod instances;
+pub mod rig;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -211,6 +212,8 @@ pub enum Cmd {
     Volume(u8),
     /// Push-to-talk changed (the state is `flex::PTT`): wake the link.
     Ptt,
+    /// A Flex setting from the cog menu's Radio list.
+    Rig(rig::Set),
 }
 
 pub static STATE: Mutex<CriticalSectionRawMutex, RefCell<RadioState>> =

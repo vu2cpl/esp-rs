@@ -18,7 +18,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 
 ## Current state
 
-- Repo: https://github.com/vu2cpl/esp-rs (private, branch `master`).
+- Repo: https://github.com/vu2cpl/esp-rs (public since 2026-12-02, GPL-3.0-or-later, branch `master`).
 - `cargo build --release` is clean (one linker RWX warning, the same as the
   stock esp-generate template). App image 650 KB of an 8 MB slot.
 - `espflash save-image` with `partitions.csv` succeeds (dry run, no board).
@@ -1105,6 +1105,36 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       tested on the air with TALK: **LP-700, SPE, RADIO in turn** (Manoj),
       SENT 200/200 per 2 s except one hand-on-dial dip to -91 dBm. A
       later build only adds a log line "ui: TX meter <source>".
+    - **Radio group and a grouped, looping menu** (2026-12-02; Manoj:
+      "ant selections and bandwidth? dsp settings", "add tx power also",
+      "Cog menu rows", "you can have flex sub menus", "group similar menus
+      that way for others also ... run menu in a loop"): the cog's top list
+      is now Radio (Flex modes), Switch mode, Disconnect, Display, Saver and
+      sleep, Network (Flex: Wi-Fi, VPN, SmartLink, SmartLink radio), TX
+      meters, Mic test, Firmware, Restart, Close; each group opens a roller
+      of its own with Back first (`Menu::Group`, `m_up` / `m_top` in
+      `Ui`). The knob wraps in every list; lists longer than the screen
+      draw the rows from the other end (`uber_menu::looped`). **Radio**
+      (`src/radio/rig.rs`): per-slice filter, RX / TX antenna (as indices
+      into `ant_list` / `tx_ant_list`), AGC, NR / NB / ANF / WNB on and
+      level, from the slice status lines, plus `transmit` rfpower /
+      tunepower / max_power_level; the menu applies a change locally, then
+      sends `filt`, `slice set <n> rxant= / txant= / agc_mode= / nr= /
+      nr_level= ...` or `transmit set rfpower= / tunepower=`
+      (`Cmd::Rig`). New knob screen `uber_menu::adjust` for the filter, the
+      DSP levels and the powers; antennas and AGC use sheets. TX antenna and
+      powers don't change while ON_AIR (every radio; no greying); a red
+      "SPE in OPERATE" line on the power screens. **Stack:** the state went
+      into .data first and took core 0 `.stack` to 17,760 B, so `Rig` now
+      lives in PSRAM after the OTA buffers (`rig::init` from main.rs; a
+      flash `EMPTY` answers before it); new string literals also land in
+      DRAM here. `.stack` shack 17,992 B, site 19,712 B. Flashed on the main
+      dial and tried by Manoj: AGC, NR and NB up / down / off / on, RF and
+      tune power all sent and accepted (no failed command), every group
+      opened and closed, no crash. **Not yet tried on the radio:** Filter
+      width and the RX / TX antenna sheets (a TX antenna sheet was opened
+      and closed). One RF power step sent the same value twice (a radio
+      status arriving between knob steps); harmless.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2099,14 +2129,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    untested on UberSDR and Flex TRX (it only acts on dropouts).
 10. Ideas for later: RIT/XIT page, show the S-meter, slice A/B
    switching. (OTA updates: done 0.2.0.)
-11. **Next after the meters (Manoj 2026-12-02): antenna, bandwidth, DSP.**
-   His list: RX / TX antenna per slice (choices from the radio's antenna
-   list), filter width on the knob (steps per mode), DSP (NR, NB, ANF with
-   levels, AGC mode; RF and tune power could join). The page bar is full
-   (six pills, and shared controls must not move): proposed a roller page,
-   like the menu, behind one pill, or ZOOM becoming a MORE page holding
-   ZOOM / ANT / BW / DSP. His call. Also open: the radio's meters in **Flex
-   Controller** (needs its own UDP port just for meters).
+11. **Radio group (done 2026-12-02, cog → Radio):** still to try on the
+   radio: Filter width (SSB edge kept, CW / AM centred) and choosing an RX
+   / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
+   meters in **Flex Controller** (needs its own UDP port just for meters).
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 

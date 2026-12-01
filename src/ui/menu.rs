@@ -16,7 +16,7 @@ use crate::{
     display::{Frame, Panel},
     hw::{self, EVENTS, Event},
     meters,
-    radio::{self, uber},
+    radio::{self, rig, uber},
     settings::Settings,
     shared,
 };
@@ -38,6 +38,10 @@ pub(super) enum Menu {
     Bands,
     /// The Flex modes: the SmartLink account's radios.
     SlRadios,
+    /// A group of rows (its item in [`ITEMS`]), opened from the list.
+    Group(usize),
+    /// A Radio value the knob changes (its item).
+    Adjust(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -90,7 +94,27 @@ const SL_RADIO: usize = 24;
 /// Every mode: the firmware version, and updates over Wi-Fi (`crate::ota`)
 /// (after the Wi-Fi row).
 const FIRMWARE: usize = 25;
-const N_ITEMS: usize = 26;
+/// A group's first row: back to the list.
+const UP: usize = 26;
+/// The groups (rows that open a list of their own, see [`group`]).
+const GRP_MODE: usize = 27;
+const GRP_DISPLAY: usize = 28;
+const GRP_SAVER: usize = 29;
+const GRP_NET: usize = 30;
+const GRP_METERS: usize = 31;
+const GRP_RADIO: usize = 32;
+/// The Radio group (the Flex modes): `radio::rig`.
+const FILTER: usize = 33;
+const RXANT: usize = 34;
+const TXANT: usize = 35;
+const AGC: usize = 36;
+const NR: usize = 37;
+const NB: usize = 38;
+const ANF: usize = 39;
+const WNB: usize = 40;
+const RFPOW: usize = 41;
+const TUNEPOW: usize = 42;
+const N_ITEMS: usize = 43;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -119,7 +143,211 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f1eb}", "SmartLink"),
     ("\u{f095}", "SmartLink radio"),
     ("\u{f019}", "Firmware"),
+    ("\u{f053}", "Back"),
+    ("\u{f079}", "Switch mode"),
+    ("\u{f06e}", "Display"),
+    ("\u{f070}", "Saver and sleep"),
+    ("\u{f1eb}", "Network"),
+    ("\u{f0e7}", "TX meters"),
+    ("\u{f013}", "Radio"),
+    ("\u{f028}", "Filter width"),
+    ("\u{f1eb}", "RX antenna"),
+    ("\u{f1eb}", "TX antenna"),
+    ("\u{f028}", "AGC"),
+    ("\u{f028}", "NR  noise reduction"),
+    ("\u{f028}", "NB  noise blanker"),
+    ("\u{f028}", "ANF  auto notch"),
+    ("\u{f028}", "WNB  wideband NB"),
+    ("\u{f0e7}", "RF power"),
+    ("\u{f0e7}", "Tune power"),
 ];
+
+/// A group's title over its list.
+fn group_title(g: usize) -> &'static str {
+    match g {
+        GRP_MODE => "S W I T C H   M O D E",
+        GRP_DISPLAY => "D I S P L A Y",
+        GRP_SAVER => "S A V E R",
+        GRP_NET => "N E T W O R K",
+        GRP_METERS => "T X   M E T E R S",
+        _ => "R A D I O",
+    }
+}
+
+fn is_group(i: usize) -> bool {
+    (GRP_MODE..=GRP_RADIO).contains(&i)
+}
+
+/// The Radio rows the knob adjusts on a screen of their own.
+fn is_adjust(i: usize) -> bool {
+    matches!(i, FILTER | NR | NB | ANF | WNB | RFPOW | TUNEPOW)
+}
+
+/// The Radio rows with a sheet of choices (from the radio).
+fn is_rig_sheet(i: usize) -> bool {
+    matches!(i, RXANT | TXANT | AGC)
+}
+
+/// The Flex modes (Controller, TRX).
+fn flex(at: u8) -> bool {
+    at == 0 || at == 3
+}
+
+/// A group's rows: Back, then its items.
+fn group(g: usize, at: u8) -> heapless::Vec<usize, N_ITEMS> {
+    let list: &[usize] = match g {
+        GRP_MODE => &[BACK, SWITCH, SWITCH2, SWITCH3],
+        GRP_DISPLAY => &[BG, SPEED, READOUT, BRIGHT, HAPTICS],
+        GRP_SAVER => &[SAVER, SAVER_AFTER, OFF_AFTER, SLEEP],
+        GRP_NET => &[WIFI, VPN, SMARTLINK, SL_RADIO],
+        GRP_METERS => &[LP, SPE],
+        GRP_RADIO => &[FILTER, RXANT, TXANT, AGC, NR, NB, ANF, WNB, RFPOW, TUNEPOW],
+        _ => &[],
+    };
+    let mut v = heapless::Vec::new();
+    let _ = v.push(UP);
+    for &i in list {
+        if g == GRP_NET && i != WIFI && !flex(at) {
+            continue;
+        }
+        let _ = v.push(i);
+    }
+    v
+}
+
+/// The Radio rows' values (and the Radio row's summary).
+fn rig_value(item: usize, r: &rig::Rig) -> heapless::String<24> {
+    use core::fmt::Write as _;
+    let mut t = heapless::String::new();
+    let s = r.now();
+    let watts = |w: Option<u8>| w.map_or(heapless::String::<8>::new(), |w| {
+        let mut t = heapless::String::new();
+        let _ = write!(t, "{w} W");
+        t
+    });
+    let width = |s: &rig::SliceRig| {
+        let w = (s.hi as i32 - s.lo as i32).max(0);
+        let mut t: heapless::String<12> = heapless::String::new();
+        let _ = if w < 1000 { write!(t, "{w} Hz") } else { write!(t, "{:.1} kHz", w as f32 / 1000.0) };
+        t
+    };
+    let _ = match item {
+        RFPOW => write!(t, "{}", watts(r.rfpower)),
+        TUNEPOW => write!(t, "{}", watts(r.tunepower)),
+        _ => {
+            let Some(s) = s else {
+                let _ = t.push_str("no slice yet");
+                return t;
+            };
+            match item {
+                FILTER => write!(t, "{}", width(&s)),
+                RXANT => write!(t, "{}", rig::ant(&r.ants, s.rxant).unwrap_or("?")),
+                TXANT => write!(t, "{}", rig::ant(&r.tx_ants, s.txant).unwrap_or("?")),
+                AGC => write!(t, "{}", rig::AGC_NAMES.get(s.agc as usize).unwrap_or(&"?")),
+                NR | NB | ANF | WNB => {
+                    let d = s.dsp[item - NR];
+                    if d.on { write!(t, "On, {}", d.level) } else { write!(t, "Off") }
+                }
+                _ => write!(t, "{}  {}  {}", width(&s), rig::ant(&r.ants, s.rxant).unwrap_or(""), watts(r.rfpower)),
+            }
+        }
+    };
+    t
+}
+
+/// A Radio sheet's choices: the radio's antennas, or the AGC modes.
+fn rig_choices(item: usize) -> heapless::Vec<heapless::String<8>, 8> {
+    rig::with(|r| {
+        let list = match item {
+            RXANT => r.ants.as_str(),
+            TXANT => r.tx_ants.as_str(),
+            _ => "Off,Slow,Med,Fast",
+        };
+        list.split(',').filter(|a| !a.is_empty()).map(|a| heapless::String::try_from(&a[..a.len().min(8)]).unwrap_or_default()).collect()
+    })
+}
+
+fn rig_current(item: usize) -> Option<usize> {
+    let s = rig::with(|r| r.now())?;
+    let i = match item {
+        RXANT => s.rxant,
+        TXANT => s.txant,
+        _ => s.agc,
+    };
+    (i != 255).then_some(i as usize)
+}
+
+/// On the air: the TX antenna and power stay as they are.
+fn on_air() -> bool {
+    radio::flex::ON_AIR.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+fn tx_item(i: usize) -> bool {
+    matches!(i, TXANT | RFPOW | TUNEPOW)
+}
+
+/// Choose `i` on a Radio sheet.
+fn rig_choose(item: usize, i: usize) {
+    if tx_item(item) && on_air() {
+        return;
+    }
+    let i = i as u8;
+    rig::apply(match item {
+        RXANT => rig::Set::RxAnt(i),
+        TXANT => rig::Set::TxAnt(i),
+        _ => rig::Set::Agc(i),
+    });
+}
+
+/// One knob step on an Adjust screen.
+fn rig_step(item: usize, dir: i32) {
+    if tx_item(item) && on_air() {
+        return;
+    }
+    let (s, rf, tune, max) = rig::with(|r| (r.now(), r.rfpower, r.tunepower, r.max_power));
+    match item {
+        RFPOW | TUNEPOW => {
+            let Some(w) = (if item == RFPOW { rf } else { tune }) else { return };
+            // 1 W steps up to 10 W, then 5 W.
+            let w = w as i32;
+            let step = if w < 10 || (w == 10 && dir < 0) { 1 } else { 5 };
+            let n = ((w + dir * step) / step * step).clamp(0, max as i32) as u8;
+            if n as i32 != w {
+                rig::apply(if item == RFPOW { rig::Set::RfPower(n) } else { rig::Set::TunePower(n) });
+            }
+        }
+        _ => {
+            let Some(s) = s else { return };
+            match item {
+                FILTER => {
+                    let (lo, hi) = rig::filter_step(s.lo, s.hi, dir);
+                    if (lo, hi) != (s.lo, s.hi) {
+                        rig::apply(rig::Set::Filter(lo, hi));
+                    }
+                }
+                _ => {
+                    // Off below the bottom: the first step up turns it on
+                    // at the level it had.
+                    let k = (item - NR) as u8;
+                    let d = s.dsp[k as usize];
+                    if !d.on {
+                        if dir > 0 {
+                            rig::apply(rig::Set::DspOn(k, true));
+                        }
+                    } else if d.level == 0 && dir < 0 {
+                        rig::apply(rig::Set::DspOn(k, false));
+                    } else {
+                        let l = (d.level as i32 + dir * 5).clamp(0, 100) as u8;
+                        if l != d.level {
+                            rig::apply(rig::Set::DspLevel(k, l));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
 /// 3 never, 4 dim then off).
@@ -228,47 +456,53 @@ fn receiving(at: u8) -> bool {
     at == 2 || at == 4
 }
 
-/// The items in the order the list shows them: "Choose receiver" second,
-/// in Receiver mode only.
+/// The top list's rows (groups open lists of their own, see [`group`]).
 fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
     let mut v = heapless::Vec::new();
-    for i in 0..RECV {
-        if i == RESTART {
-            let _ = v.push(WIFI);
-            let _ = v.push(FIRMWARE);
-        }
+    let mut add = |i| {
         let _ = v.push(i);
-        if i == BACK && receiving(at) {
-            let _ = v.push(RECV);
-        }
-        if i == BACK && at == 4 {
-            let _ = v.push(BAND);
-        }
-        if i == SWITCH2 {
-            let _ = v.push(SWITCH3);
-        }
-        if i == SWITCH2 && (at == 0 || at == 3) {
-            let _ = v.push(VPN);
-            let _ = v.push(SMARTLINK);
-            let _ = v.push(SL_RADIO);
-        }
-        if i == SWITCH2 && (receiving(at) || at == 3) {
-            let _ = v.push(DISCONNECT);
-        }
-        if i == HAPTICS {
-            let _ = v.push(LP);
-            let _ = v.push(SPE);
-        }
+    };
+    if receiving(at) {
+        add(RECV);
     }
+    if at == 4 {
+        add(BAND);
+    }
+    if flex(at) {
+        add(GRP_RADIO);
+    }
+    add(GRP_MODE);
+    if receiving(at) || at == 3 {
+        add(DISCONNECT);
+    }
+    add(GRP_DISPLAY);
+    add(GRP_SAVER);
+    add(if flex(at) { GRP_NET } else { WIFI });
+    add(GRP_METERS);
+    add(MIC);
+    add(FIRMWARE);
+    add(RESTART);
+    add(CLOSE);
     v
 }
 
 /// The list; three of its rows switch the dial (see [`switch_row`]).
 /// `recv` = the receiver in use, for the "Choose receiver" row.
 #[allow(clippy::too_many_arguments)]
-fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr: &'a str, fw: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
-    order(at)
-        .into_iter()
+fn rows<'a>(
+    items: &[usize],
+    s: &Prefs,
+    at: u8,
+    recv: &'a str,
+    wifi: &'a str,
+    band: &'a str,
+    slr: &'a str,
+    fw: &'a str,
+    rigv: &'a [(usize, heapless::String<24>)],
+) -> heapless::Vec<Row<'a>, N_ITEMS> {
+    items
+        .iter()
+        .copied()
         .map(|i| {
             if i <= SWITCH2 || i == SWITCH3 {
                 let (icon, title, value, _) = switch_row(i, at);
@@ -278,7 +512,13 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr:
                 icon: ITEMS[i].0,
                 title: ITEMS[i].1,
                 value: match i {
-                    CLOSE => None,
+                    CLOSE | UP => None,
+                    GRP_MODE => MODE_NAMES.get(at as usize).copied(),
+                    GRP_DISPLAY => Some("background, brightness"),
+                    GRP_SAVER => Some("dim, off and sleep"),
+                    GRP_NET => Some(wifi),
+                    GRP_METERS => Some("LP-700 and SPE"),
+                    _ if is_group(i) || is_adjust(i) || is_rig_sheet(i) => rigv.iter().find(|r| r.0 == i).map(|r| r.1.as_str()),
                     RESTART => Some("choose the mode"),
                     MIC => Some("level and playback"),
                     DISCONNECT if at == 3 => Some("free the slice"),
@@ -630,6 +870,7 @@ impl Ui {
 
     pub(super) fn menu_open(&mut self) {
         self.menu = Menu::List;
+        self.m_up = 0;
         self.m_sel = 0;
         self.m_dirty = true;
     }
@@ -651,6 +892,7 @@ impl Ui {
             inst::fetch();
         }
         self.m_keep = self.m_sel;
+        self.m_up = 0;
         self.menu = Menu::Receivers;
         self.m_auto = auto;
         let cur = crate::net::Server::current();
@@ -671,10 +913,30 @@ impl Ui {
         }
     }
 
+    /// The rows of the top list or the group on the screen.
+    fn items(&self) -> heapless::Vec<usize, N_ITEMS> {
+        match self.menu {
+            Menu::Group(g) => group(g, where_now()),
+            _ => order(where_now()),
+        }
+    }
+
+    /// Where Back goes from a sheet or a list opened from a row: the group
+    /// the row is in, or the top list.
+    fn parent(&self) -> Menu {
+        if self.m_up != 0 { Menu::Group(self.m_up) } else { Menu::List }
+    }
+
+    /// Back to the list the row was in, on that row.
+    fn back(&mut self) {
+        self.menu = self.parent();
+        self.m_sel = self.m_keep;
+    }
+
     /// Rows in the list on the screen now (a roller).
     fn menu_len(&self) -> usize {
         match self.menu {
-            Menu::List => order(where_now()).len(),
+            Menu::List | Menu::Group(_) => self.items().len(),
             Menu::Receivers => recv_len(),
             Menu::Wifi => wifi_rows().len(),
             Menu::SlRadios => sl_rows().len(),
@@ -695,7 +957,23 @@ impl Ui {
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
-            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => self.menu_move(dir),
+            // The knob goes round: past the last row to the first.
+            Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
+                let n = self.menu_len() as i32;
+                if n > 0 {
+                    self.m_sel = (self.m_sel + dir).rem_euclid(n);
+                }
+            }
+            Menu::Adjust(item) => rig_step(item, dir),
+            Menu::Sheet(item) if is_rig_sheet(item) => {
+                let n = rig_choices(item).len() as i32;
+                if let Some(cur) = rig_current(item) {
+                    let next = (cur as i32 + dir).clamp(0, n - 1) as usize;
+                    if next != cur {
+                        rig_choose(item, next);
+                    }
+                }
+            }
             Menu::Sheet(item) => {
                 let n = choices(item).len() as i32;
                 if let Some(cur) = current(item, &self.cfg()) {
@@ -712,7 +990,7 @@ impl Ui {
     /// A swipe moves the band a row per finger's row height; dragging
     /// down brings the rows above into it.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
-        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios) {
+        if matches!(self.menu, Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios) {
             let rows = (dy + dy.signum() * 13) / 26;
             self.menu_move(-rows);
             self.m_dirty = true;
@@ -723,9 +1001,12 @@ impl Ui {
         log::info!("menu: tap {x},{y} in {:?} (row {})", self.menu, self.m_sel);
         match self.menu {
             Menu::Off => return,
-            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
+            Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
                 let sel = self.m_sel.max(0) as usize;
-                match m::roller_hit(sel, self.menu_len(), x, y) {
+                let n = self.menu_len();
+                // The receiver list is drawn a window at a time: no loop.
+                let looped = self.menu != Menu::Receivers && n > 2 * m::SIDE;
+                match m::roller_hit(sel, n, x, y, looped) {
                     // Another row: the band goes to it.
                     m::Hit::Row(i) if i != sel => self.m_sel = i as i32,
                     m::Hit::Row(_) | m::Hit::Action => {
@@ -733,7 +1014,13 @@ impl Ui {
                             return;
                         }
                     }
-                    // The title: back to the screen under the menu.
+                    // The title: up from a group, else back to the screen
+                    // under the menu.
+                    m::Hit::Outside if matches!(self.menu, Menu::Group(_)) => {
+                        self.menu = Menu::List;
+                        self.m_sel = self.m_top;
+                        self.m_up = 0;
+                    }
                     m::Hit::Outside => {
                         self.menu_close();
                         return;
@@ -746,18 +1033,32 @@ impl Ui {
                 let (cx, cy, size) = m::MIC_BTN;
                 if (x - bx).pow(2) + (y - by).pow(2) <= (br + 12).pow(2) || y > by + br {
                     crate::mic::TESTING.store(false, core::sync::atomic::Ordering::Relaxed);
-                    self.menu = Menu::List;
+                    self.menu = self.parent();
                 } else if (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2 + 10).pow(2) {
                     crate::mic::RECORD.signal(());
                 } else {
                     return;
                 }
             }
+            // Anywhere: done.
+            Menu::Adjust(_) => self.menu = self.parent(),
+            Menu::Sheet(item) if is_rig_sheet(item) => {
+                let (bx, by, br) = m::BACK;
+                let hit = m::sheet_buttons(rig_choices(item).len())
+                    .iter()
+                    .position(|(cx, cy, size)| (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2).pow(2));
+                if let Some(i) = hit {
+                    rig_choose(item, i);
+                } else if (x - bx).pow(2) + (y - by).pow(2) > (br + 8).pow(2) {
+                    return;
+                }
+                self.menu = self.parent();
+            }
             Menu::Sheet(item) => {
                 let (bx, by, br) = m::BACK;
                 if (x - bx).pow(2) + (y - by).pow(2) <= (br + 8).pow(2) {
                     self.commit();
-                    self.menu = Menu::List;
+                    self.menu = self.parent();
                 } else if let Some(i) = m::sheet_buttons(choices(item).len())
                     .iter()
                     .position(|(cx, cy, size)| (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2).pow(2))
@@ -798,7 +1099,7 @@ impl Ui {
                         self.choose(item, i);
                         self.commit();
                     }
-                    self.menu = Menu::List;
+                    self.menu = self.parent();
                 } else {
                     return;
                 }
@@ -820,8 +1121,7 @@ impl Ui {
                             self.menu_close();
                             return false;
                         }
-                        self.menu = Menu::List;
-                        self.m_sel = self.m_keep;
+                        self.back();
                     }
                     1 => {
                         inst::choose("");
@@ -845,8 +1145,7 @@ impl Ui {
             }
             Menu::Bands => {
                 if i == 0 {
-                    self.menu = Menu::List;
-                    self.m_sel = self.m_keep;
+                    self.back();
                     return true;
                 }
                 // Locked (someone else listening) or the band in use: stay.
@@ -863,8 +1162,7 @@ impl Ui {
             }
             Menu::SlRadios => {
                 if i == 0 {
-                    self.menu = Menu::List;
-                    self.m_sel = self.m_keep;
+                    self.back();
                     return true;
                 }
                 // A radio by its name (the row saying why there are none:
@@ -896,8 +1194,7 @@ impl Ui {
             }
             Menu::Wifi => {
                 if i == 0 {
-                    self.menu = Menu::List;
-                    self.m_sel = self.m_keep;
+                    self.back();
                     return true;
                 }
                 // Auto (row 1) or a network by its name.
@@ -927,7 +1224,30 @@ impl Ui {
                 self.menu_close();
                 return false;
             }
-            Menu::List => match order(where_now()).get(i).copied() {
+            Menu::List | Menu::Group(_) => match self.items().get(i).copied() {
+                Some(UP) => {
+                    self.menu = Menu::List;
+                    self.m_sel = self.m_top;
+                    self.m_up = 0;
+                }
+                Some(g) if is_group(g) => {
+                    self.m_top = self.m_sel;
+                    self.m_up = g;
+                    self.menu = Menu::Group(g);
+                    self.m_sel = 1;
+                }
+                // Not until the radio has said what it has.
+                Some(item) if is_adjust(item) || is_rig_sheet(item) => {
+                    let known = rig::with(|r| match item {
+                        RFPOW => r.rfpower.is_some(),
+                        TUNEPOW => r.tunepower.is_some(),
+                        _ => r.now().is_some(),
+                    });
+                    if known {
+                        self.m_keep = self.m_sel;
+                        self.menu = if is_adjust(item) { Menu::Adjust(item) } else { Menu::Sheet(item) };
+                    }
+                }
                 Some(RECV) => self.receivers_open(false),
                 Some(BAND) => {
                     self.m_keep = self.m_sel;
@@ -981,7 +1301,10 @@ impl Ui {
                     }
                     self.menu = Menu::Sheet(FIRMWARE);
                 }
-                Some(item) => self.menu = Menu::Sheet(item),
+                Some(item) => {
+                    self.m_keep = self.m_sel;
+                    self.menu = Menu::Sheet(item);
+                }
             },
             _ => {}
         }
@@ -1016,6 +1339,14 @@ impl Ui {
                 self.m_dirty = true;
             }
         }
+        // The Radio values follow the radio.
+        if matches!(self.menu, Menu::Group(GRP_RADIO) | Menu::Adjust(_)) || matches!(self.menu, Menu::Sheet(i) if is_rig_sheet(i)) {
+            let v = rig::version();
+            if v != self.m_seen {
+                self.m_seen = v;
+                self.m_dirty = true;
+            }
+        }
         // The receiver list fills in as it arrives.
         if self.menu == Menu::Receivers {
             let v = crate::radio::instances::version();
@@ -1034,9 +1365,16 @@ impl Ui {
         let s = self.cfg();
         match self.menu {
             Menu::Off => return (0, 0),
-            Menu::List => {
+            Menu::List | Menu::Group(_) => {
                 let at = where_now();
-                let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX, TITLE_OWRX][at as usize];
+                let title = match self.menu {
+                    Menu::Group(g) => group_title(g),
+                    _ => [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX, TITLE_OWRX][at as usize],
+                };
+                let items = self.items();
+                let rigv: heapless::Vec<(usize, heapless::String<24>), 12> = rig::with(|r| {
+                    items.iter().filter(|&&i| i == GRP_RADIO || is_adjust(i) || is_rig_sheet(i)).map(|&i| (i, rig_value(i, r))).collect()
+                });
                 let name = recv_name();
                 let wifi = wifi_label();
                 let mut band = owrx::band_now();
@@ -1045,9 +1383,12 @@ impl Ui {
                 }
                 let slr = shared::with_settings(|s| s.sl_radio.clone());
                 let fw = crate::ota::label();
-                let r = rows(&s, at, &name, &wifi, &band, &slr, &fw);
-                let action = match order(at).get(sel).copied() {
+                let r = rows(&items, &s, at, &name, &wifi, &band, &slr, &fw, &rigv);
+                let action = match items.get(sel).copied() {
+                    Some(UP) => "BACK",
                     Some(BACK | SWITCH | SWITCH2 | SWITCH3) => "SWITCH",
+                    Some(i) if is_adjust(i) && tx_item(i) && on_air() => "ON AIR",
+                    Some(i) if is_adjust(i) => "ADJUST",
                     Some(CLOSE) => "CLOSE",
                     Some(DISCONNECT) => "FREE",
                     _ => "OPEN",
@@ -1143,6 +1484,43 @@ impl Ui {
                 let r: heapless::Vec<Row, { 2 + crate::settings::NETS }> =
                     w.iter().enumerate().map(|(k, (icon, t, v))| Row { icon, title: t, value: (k > 0).then_some(v.as_str()) }).collect();
                 m::roller(fb, "W I - F I", ACCENT, &r, 0, sel, r.len(), if sel == 0 { "BACK" } else { "JOIN" })
+            }
+            Menu::Sheet(i) if is_rig_sheet(i) => {
+                let c = rig_choices(i);
+                let names: heapless::Vec<&str, 8> = c.iter().map(|s| s.as_str()).collect();
+                m::sheet(fb, ITEMS[i].1, ACCENT2, &names, rig_current(i));
+            }
+            Menu::Adjust(i) => {
+                use core::fmt::Write as _;
+                let (r, value) = rig::with(|r| (r.now(), rig_value(i, r)));
+                let (rf, tune, max) = rig::with(|r| (r.rfpower, r.tunepower, r.max_power));
+                let mut sub: heapless::String<40> = heapless::String::new();
+                let frac = match i {
+                    RFPOW | TUNEPOW => {
+                        let _ = write!(sub, "0 to {max} W");
+                        (if i == RFPOW { rf } else { tune }).unwrap_or(0) as f32 / max as f32
+                    }
+                    FILTER => {
+                        let s = r.unwrap_or_default();
+                        let _ = write!(sub, "{} to {} Hz", s.lo, s.hi);
+                        (s.hi as f32 - s.lo as f32) / 6000.0
+                    }
+                    _ => {
+                        let d = r.map(|s| s.dsp[i - NR]).unwrap_or_default();
+                        let _ = sub.push_str(if d.on { "down past 0: Off" } else { "turn up: On" });
+                        if d.on { d.level as f32 / 100.0 } else { 0.0 }
+                    }
+                };
+                // A red line when the change can't happen, or needs care.
+                let mt = meters::snapshot();
+                let note = if tx_item(i) && on_air() {
+                    Some("on the air")
+                } else if matches!(i, RFPOW | TUNEPOW) && meters::spe_live(&mt) && mt.oper {
+                    Some("SPE in OPERATE")
+                } else {
+                    None
+                };
+                m::adjust(fb, ITEMS[i].1, &value, &sub, frac, note);
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
             Menu::Sheet(FIRMWARE) => m::sheet(fb, &crate::ota::title(), ACCENT2, choices(FIRMWARE), None),

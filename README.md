@@ -82,8 +82,8 @@ Embassy, `no_std`).
   red at 1.5 and 2.0). The dial only listens to both servers on
   the Node-RED Pi (LP-700-Server `:8089/ws`, spe-remote `:8888/ws`; other
   addresses can be set on the settings page under "TX screen meters";
-  each feed can be switched off in the dial menu, "LP-700 meter" and
-  "SPE amp") and never sends them a command.
+  each feed can be switched off in the dial menu, **TX meters** →
+  "LP-700 meter" and "SPE amp") and never sends them a command.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.
@@ -267,12 +267,12 @@ Flex and the dashboard) as a peer of its own.
   and the server's public key from the peer's config file (UniFi: VPN →
   VPN Server → Radio → add a client), the preshared key if there is one.
   The private and preshared keys are never shown back.
-- **Dial menu (Flex screens) → VPN tunnel:** Off / Auto / Always.
+- **Dial menu (Flex screens) → Network → VPN tunnel:** Off / Auto / Always.
 - Through the tunnel the top line reads `Flex VPN <flex-ip>`, and the
   dial asks the radio for packets that fit the tunnel (MTU 1380).
 - The dial gets the time from an NTP server first: WireGuard needs it.
 - Tried on 2026-11-27: the dial on the phone hotspot (via **Dial menu →
-  Wi-Fi**), Flex TRX through the tunnel, ~200 audio packets a second.
+  Network → Wi-Fi**), Flex TRX through the tunnel, ~200 audio packets a second.
   Only the Flex and the dashboard are reachable that way, so the LP-700
   and SPE meter feeds (<meters-host>) stay off away from home.
 
@@ -287,7 +287,7 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   token (the refresh token from `rx-hub smartlink-login`, in
   `~/projects/rx-hub/smartlink.token`; never shown back, type `none` to
   remove it).
-- **Dial menu (Flex screens) → SmartLink:** Off / Auto / Always.
+- **Dial menu (Flex screens) → Network → SmartLink:** Off / Auto / Always.
   **→ SmartLink radio:** the account's radios; tap one to switch.
 - Auto uses the LAN (or the VPN) for the radio at home, and SmartLink for
   any other radio on the account.
@@ -323,26 +323,54 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   where you are in the list. Turn the knob or swipe to move the band; tap
   the band or the pill to open the row (its choices: the knob steps
   through them too, a choice applies at once); tap another row to move the
-  band there. Close, or a tap on the title, goes back. Rows:
-  - **The first four rows switch the dial** to the modes it is not in:
-    Flex Controller, Flex TRX, Uber Controller, Uber Receiver, OWRX
-    Receiver. The switch is immediate, no restart. In the two receiver
-    modes **Choose receiver** comes second, and in OWRX Receiver **Band**
-    third.
-  - **Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
+  band there. Close, or a tap on the title, goes back.
+- **The knob goes round (since 2026-12-02):** past the last row it comes
+  back to the first, and the other way. A list longer than the screen shows
+  the rows from its other end past its ends.
+- **Groups (since 2026-12-02):** like rows sit together in a list of their
+  own, so the top list is short: **Radio** (the Flex modes), **Switch
+  mode**, **Disconnect**, **Display**, **Saver and sleep**, **Network**,
+  **TX meters**, **Mic test**, **Firmware**, **Restart**, **Close** (in
+  the receiver modes **Choose receiver** and, in OWRX, **Band** come
+  first; there Network is just the **Wi-Fi** row). A group's first row,
+  Back, or a tap on its title, goes up to the top list; a sheet's ✕ goes
+  back to its group. Rows:
+  - **Radio** (Flex Controller and Flex TRX): the slice's and the
+    transmitter's settings, read from the radio and changed on it at once
+    (`src/radio/rig.rs`); the row shows the filter, RX antenna and RF power.
+    The values follow the slice in use. Tested on the 6600 on 2026-12-02
+    (AGC, NR, NB, RF and tune power; the filter and the antenna sheets
+    built and drawn, not yet tried on the radio).
+    - **Filter width:** the knob widens or narrows it (50 Hz steps under
+      1 kHz, 100 Hz to 4 kHz, then 500 Hz). On the sidebands the edge by
+      the carrier stays; a filter across the carrier (CW, AM, FM) keeps its
+      centre. Sent as `filt <slice> <lo> <hi>`.
+    - **RX antenna, TX antenna:** a sheet of the radio's own antenna lists
+      (`ant_list`, `tx_ant_list`). **AGC:** Off, Slow, Med, Fast.
+    - **NR, NB, ANF, WNB:** the knob sets the level in steps of 5; turning
+      down past 0 switches it off, the first step up switches it on at the
+      level it had.
+    - **RF power, Tune power:** 1 W steps to 10 W, then 5 W, up to the
+      radio's maximum. A red line says when the SPE is in Operate.
+    - The TX antenna and the two powers stay as they are while the radio
+      is on the air, on every radio; nothing is greyed out.
+  - **Switch mode:** switches the dial to the modes it is not in: Flex
+    Controller, Flex TRX, Uber Controller, Uber Receiver, OWRX Receiver.
+    The switch is immediate, no restart. The row shows the mode now.
+  - **Display → Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
     Battery 5/s or Smooth 10/s (over Bluetooth capped at 5/s: next to the
     Wi-Fi audio, 10/s made the page's writes fail).
   - **Centre readout:** Off, SNR, dBFS, S-meter (S9 = -73 dBFS).
   - **Brightness** 20-100 %, **Haptics** on/off.
-  - **Screen saver:** Dim, Screen off, Dim then off, Spectrum off, Never;
+  - **Saver and sleep → Screen saver:** Dim, Screen off, Dim then off, Spectrum off, Never;
     **Saver after** 30 s - 10 min; **Off after** (Dim then off) Auto (3x)
     or 5 min - 1 h. The first touch or turn only wakes the screen;
     transmitting counts as use.
   - **Sleep after** 15 min - 2 h or Never: deep sleep when idle and no
     UberSDR page is connected (Receiver mode sleeps too); the knob wakes
     it. Before sleeping the dial gives its UberSDR slot or Flex slice back.
-  - **Disconnect** (both receiver modes and Flex TRX, after the switch
-    rows): gives the UberSDR / OpenWebRX slot or the Flex slice back at once,
+  - **Disconnect** (both receiver modes and Flex TRX, after Switch
+    mode): gives the UberSDR / OpenWebRX slot or the Flex slice back at once,
     when you are done. The screen says "Disconnected"; the next knob turn
     or touch connects again (and does nothing else). The dial does not
     disconnect by itself while it is on: you may be listening without
@@ -350,7 +378,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   - **Mic test:** the board's microphone level, and **Record 3 s**, which
     plays the recording back on the speaker (UberSDR audio pauses
     meanwhile). The first step towards a Flex client with transmit.
-  - **Wi-Fi:** Auto (the strongest saved network heard) or one of the
+  - **TX meters → LP-700 meter, SPE amp:** each feed On / Off.
+  - **Network → Wi-Fi:** Auto (the strongest saved network heard) or one of the
     saved networks, with its signal; a tap joins it at once and is kept.
     Networks are added on the setup page.
   - **Restart** (back to the start-up choice), or **Wi-Fi setup**
@@ -426,7 +455,7 @@ slot that isn't running, so the running firmware stays intact. Three ways:
   the page sends only its app part) and shows the progress.
 - **From the Mac:** `python3 install/install.py --ota <dial IP>`
   (add `--image <file>` for another image than the site build).
-- **On the dial:** menu, **Firmware** (after Wi-Fi). Opening it checks
+- **On the dial:** menu, **Firmware** (after Mic test). Opening it checks
   `https://vu2cpl.com/esp-dial/<site|shack>.json` at once ("Checking...");
   when it names a later version the sheet shows **Install 0.2.2?**, and
   after Install the same sheet shows the download progress (since 0.2.2).
@@ -492,8 +521,9 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `src/st77916_init.rs` | Vendor panel init table (generated, don't edit) |
 | `src/hw.rs` | Knob, CST816 touch, DRV2605 haptic, LED ring |
 | `src/ui.rs` | Screen layout, animation, pages, knob behaviour (runs on the second core) |
-| `src/ui/menu.rs` | The menu, start-up chooser, screen saver and sleep |
-| `view/src/uber_menu.rs` | Drawing of the menu lists (rollers, as madpsy's receiver picker), their choice sheets and the start-up chooser (madpsy's sizes) |
+| `src/ui/menu.rs` | The menu (its groups and the Radio rows), start-up chooser, screen saver and sleep |
+| `src/radio/rig.rs` | The Flex settings the menu's Radio group shows and changes (filter, antennas, AGC, DSP, power), kept in PSRAM |
+| `view/src/uber_menu.rs` | Drawing of the menu lists (rollers, as madpsy's receiver picker), their choice sheets, the Radio group's knob screen and the start-up chooser (madpsy's sizes) |
 | `view/` | `dial-view` crate: HA model, colours/fonts, icons, HA screens and knob/tap rules, shared with the renderer |
 | `tools/render/` | Draws the screens into PNGs on the Mac for review before flashing (see its README) |
 | `src/radio/flex.rs` | Flex SmartSDR API link (Controller: AetherSDR's slice; TRX: its own GUI client, PTT) |

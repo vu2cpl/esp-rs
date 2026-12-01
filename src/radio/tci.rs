@@ -191,8 +191,8 @@ async fn session(sock: &mut TcpSocket<'_>, ip: Ipv4Address, port: u16) -> Result
                         let _ = write!(text, "volume:{};", PCT_TO_DB[v.min(100) as usize]);
                         vol_sent_at = Some(Instant::now());
                     }
-                    // Push-to-talk is Flex TRX only.
-                    Cmd::Ptt => continue,
+                    // Push-to-talk and the Radio list are Flex only.
+                    Cmd::Ptt | Cmd::Rig(_) => continue,
                 }
                 frame(&mut w, 0x1, text.as_bytes()).await?;
             }

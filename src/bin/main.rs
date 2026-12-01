@@ -345,6 +345,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The Radio menu's Flex settings (~300 B), after the download's: in DRAM
+    // they came off core 0's stack (2026-12-02).
+    {
+        use radio::rig::Rig;
+        let at = (ota_mem as *mut esp_dial::ota::OtaMem as usize + core::mem::size_of::<esp_dial::ota::OtaMem>())
+            .next_multiple_of(core::mem::align_of::<Rig>());
+        assert!(at + core::mem::size_of::<Rig>() <= ptr as usize + len);
+        radio::rig::init(unsafe {
+            // SAFETY: PSRAM nobody else uses.
+            let p = at as *mut Rig;
+            p.write(Rig::new());
+            &mut *p
+        });
+    }
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(

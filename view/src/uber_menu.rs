@@ -130,8 +130,13 @@ pub fn roller<S: Surface + ?Sized>(
     {
         let mut c = RollClip(fb);
         rbox(&mut c, ROLL_X, CY - BAND_H / 2, ROLL_W, BAND_H, 12, ACCENT, 51, None, 0);
+        let looped = looped(first, rows.len(), total);
         for (k, r) in rows.iter().enumerate() {
-            let d = (first + k) as i32 - sel as i32;
+            let mut d = (first + k) as i32 - sel as i32;
+            // A list that loops: the rows past its end show before its start.
+            if looped && d.unsigned_abs() as usize > SIDE {
+                d -= d.signum() * total as i32;
+            }
             if d.unsigned_abs() as usize > SIDE {
                 continue;
             }
@@ -185,8 +190,16 @@ pub enum Hit {
     Outside,
 }
 
-/// The tap at (x, y) on a roller of `total` rows with `sel` chosen.
-pub fn roller_hit(sel: usize, total: usize, x: i32, y: i32) -> Hit {
+/// A roller loops (the knob goes from the last row to the first) when it
+/// has every row of the list and more rows than fit on the screen; a
+/// shorter list loops too, but shows no rows past its ends.
+pub fn looped(first: usize, rows: usize, total: usize) -> bool {
+    first == 0 && rows == total && total > 2 * SIDE
+}
+
+/// The tap at (x, y) on a roller of `total` rows with `sel` chosen
+/// (`looped`: see [`looped`]).
+pub fn roller_hit(sel: usize, total: usize, x: i32, y: i32, looped: bool) -> Hit {
     let (px, py, pw, ph) = PILL;
     if (px - pw / 2 - 8..px + pw / 2 + 8).contains(&x) && (py - 6..py + ph + 10).contains(&y) {
         return Hit::Action;
@@ -195,7 +208,10 @@ pub fn roller_hit(sel: usize, total: usize, x: i32, y: i32) -> Hit {
         for d in -(SIDE as i32)..=SIDE as i32 {
             let h = if d == 0 { BAND_H } else { PITCH };
             if (row_cy(d) - h / 2..row_cy(d) + h / 2 + 1).contains(&y) {
-                let i = sel as i32 + d;
+                let mut i = sel as i32 + d;
+                if looped {
+                    i = i.rem_euclid(total as i32);
+                }
                 return if (0..total as i32).contains(&i) { Hit::Row(i as usize) } else { Hit::Nothing };
             }
         }
@@ -278,6 +294,29 @@ pub fn sheet<S: Surface + ?Sized>(fb: &mut S, title: &str, title_col: u32, choic
         let on = cur == Some(i);
         rbox(fb, cx - size / 2, cy - size / 2, size, size, size / 2, ACCENT, if on { 255 } else { 25 }, Some(ACCENT), 2);
         lines(fb, &M14, choices[i], cx, cy, if on { BG } else { TEXT });
+    }
+    let (bx, by, br) = BACK;
+    rbox(fb, bx - br, by - br, 2 * br, 2 * br, br, PANEL, 255, Some(EDGE), 2);
+    centre(fb, &M16, "\u{f00d}", bx, by - M16.line_height / 2, DIM);
+}
+
+/// A value the knob changes (the RADIO menu's filter, DSP levels and
+/// power): the title, the value big, a line under it, a bar for where it
+/// is in its range, and a red note when it can't change now. A tap closes.
+pub fn adjust<S: Surface + ?Sized>(fb: &mut S, title: &str, value: &str, sub: &str, frac: f32, note: Option<&str>) {
+    fill(fb);
+    centre(fb, &M16, title, 180, 46, ACCENT2);
+    centre(fb, &M40, value, 180, 92, TEXT);
+    centre(fb, &M14, sub, 180, 146, DIM);
+    let (x0, w, y, h) = (70, 220, 184, 14);
+    rbox(fb, x0, y, w, h, h / 2, PANEL, 255, Some(EDGE), 1);
+    let lw = (frac.clamp(0.0, 1.0) * w as f32) as i32;
+    if lw > h {
+        rbox(fb, x0, y, lw, h, h / 2, ACCENT, 255, None, 0);
+    }
+    centre(fb, &M12, "turn the knob   tap to close", 180, 212, DIM);
+    if let Some(n) = note {
+        centre(fb, &M14, n, 180, 244, BAD);
     }
     let (bx, by, br) = BACK;
     rbox(fb, bx - br, by - br, 2 * br, 2 * br, br, PANEL, 255, Some(EDGE), 2);
