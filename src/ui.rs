@@ -456,6 +456,11 @@ impl Ui {
                 panel.brightness(lit);
             }
             if self.sleeping {
+                // Give the UberSDR slot / the Flex slice back first, so the
+                // server and the radio free them now and not at their own
+                // time-out (deep sleep just stops the Wi-Fi).
+                radio::release(true);
+                Timer::after(Duration::from_secs(3)).await;
                 // Let the ring go dark, then the knob task sleeps the chip.
                 Timer::after(Duration::from_millis(200)).await;
                 panel.sleep_in();
@@ -590,6 +595,14 @@ impl Ui {
             log::info!("input only woke the screen: {ev:?}");
             // The first touch or turn only wakes the screen.
             hw::HAPTIC.signal(Buzz::Click);
+            return;
+        }
+        // Disconnected (the menu's Disconnect): any turn or touch connects
+        // again, and does nothing else.
+        if radio::released() && !self.sleeping && matches!(ev, Event::Knob { .. } | Event::Tap { .. } | Event::LongPress { .. } | Event::Swipe { .. }) {
+            hw::HAPTIC.signal(Buzz::Click);
+            radio::release(false);
+            self.u_full = true;
             return;
         }
         match ev {
@@ -914,6 +927,11 @@ impl Ui {
         if self.menu != Menu::Off {
             // Over the Flex and UberSDR screens alike.
             return Some(self.draw_menu(fb));
+        }
+        if radio::released() {
+            self.u_full = true;
+            uber_view::released(fb, radio::mode_now() == 3);
+            return Some((0, 360));
         }
         if let Some(at) = self.ptt {
             // The dial's own push-to-talk: the mic screen, no meter data.

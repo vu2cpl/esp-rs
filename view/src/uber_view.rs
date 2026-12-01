@@ -825,6 +825,20 @@ fn padlock<S: Surface + ?Sized>(fb: &mut S, x: i32, y: i32, locked: bool) {
     rbox(fb, x + 12, y + 18, 16, 11, 2, icon, 255, None, 0);
 }
 
+/// Disconnected from the menu (Receiver mode and Flex TRX): the UberSDR
+/// slot or the Flex slice is given back until the knob is turned.
+pub fn released<S: Surface + ?Sized>(fb: &mut S, flex: bool) {
+    for y in 0..360 {
+        fb.put_row(y, &[hex565(BG); W]);
+    }
+    label(fb, &M40, "\u{f1eb}", 180, 96, DIM);
+    label(fb, &M16, "Disconnected", 180, 152, TEXT);
+    let what = if flex { "The Flex slice is free" } else { "The UberSDR slot is free" };
+    label(fb, &M12, what, 180, 182, DIM);
+    label(fb, &M12, "Turn the knob or touch", 180, 210, ACCENT);
+    label(fb, &M12, "the screen to connect again", 180, 225, ACCENT);
+}
+
 /// Rows holding the frequency, the lit digit and the info line: what a
 /// knob turn changes. [`draw`] into a [`crate::lvfont::Clip`] of these rows
 /// redraws just them.

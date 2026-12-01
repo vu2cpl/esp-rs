@@ -255,7 +255,14 @@ Flex and the dashboard) as a peer of its own.
     or 5 min - 1 h. The first touch or turn only wakes the screen;
     transmitting counts as use.
   - **Sleep after** 15 min - 2 h or Never: deep sleep when idle and no
-    UberSDR page is connected; the knob wakes it.
+    UberSDR page is connected (Receiver mode sleeps too); the knob wakes
+    it. Before sleeping the dial gives its UberSDR slot or Flex slice back.
+  - **Disconnect** (Receiver and Flex TRX, after the switch rows): gives
+    the UberSDR slot (audio and spectrum) or the Flex slice back at once,
+    when you are done. The screen says "Disconnected"; the next knob turn
+    or touch connects again (and does nothing else). The dial does not
+    disconnect by itself while it is on: you may be listening without
+    touching it.
   - **Mic test:** the board's microphone level, and **Record 3 s**, which
     plays the recording back on the speaker (UberSDR audio pauses
     meanwhile). The first step towards a Flex client with transmit.

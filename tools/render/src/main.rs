@@ -629,6 +629,30 @@ fn main() {
                 ];
                 m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 3, r.len(), "OPEN")
             })),
+            ("m23-receiver-disconnect.png", "Menu in Receiver mode: Disconnect", Box::new(|f: &mut Canvas| {
+                let r = [
+                    rows[0],
+                    Row { icon: "\u{f028}", title: "Choose receiver", value: Some("vu2cpl") },
+                    rows[1],
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    Row { icon: "\u{f1eb}", title: "Disconnect", value: Some("free the slot") },
+                    rows[3],
+                ];
+                m::roller(f, "R E C E I V E R", ACCENT2, &r, 0, 4, r.len(), "FREE")
+            })),
+            ("m24-flex-disconnect.png", "Menu on Flex TRX: Disconnect (after the VPN row)", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f095}", title: "Flex Controller", value: Some("with AetherSDR") },
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    rows[2],
+                    Row { icon: "\u{f1eb}", title: "VPN tunnel", value: Some("Auto") },
+                    Row { icon: "\u{f1eb}", title: "Disconnect", value: Some("free the slice") },
+                    rows[3],
+                ];
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 4, r.len(), "FREE")
+            })),
+            ("m25-released-receiver.png", "Disconnected (Receiver mode)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, false))),
+            ("m26-released-flex.png", "Disconnected (Flex TRX)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, true))),
             ("m18-vpn-sheet.png", "VPN tunnel sheet", Box::new(|f: &mut Canvas| m::sheet(f, "VPN tunnel", ACCENT2, &["Off", "Auto", "Always"], Some(1)))),
             ("m19-menu-wifi.png", "Menu: the Wi-Fi row (before Restart)", Box::new(|f: &mut Canvas| {
                 let r = [

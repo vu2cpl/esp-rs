@@ -123,6 +123,20 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
                 Timer::after(Duration::from_millis(500)).await;
             }
         }
+        // Disconnected from the menu: stay off the radio until a knob
+        // turn or a touch (`radio::release`).
+        if crate::radio::released() {
+            crate::wg::want(false);
+            update(|s| {
+                s.link = Link::Connecting;
+                s.label.clear();
+                let _ = s.label.push_str("Flex: disconnected");
+            });
+            while crate::radio::released() {
+                Timer::after(Duration::from_millis(300)).await;
+            }
+            continue;
+        }
         update(|s| {
             s.link = Link::Connecting;
             s.label.clear();
@@ -386,8 +400,52 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             log::info!("flex: VPN set to always, reconnecting through it");
             return Err(End::Closed);
         }
-        // Switched to an UberSDR mode: leave the radio alone.
-        if crate::radio::uber_active() {
+        // Switched to an UberSDR mode, or disconnected from the menu: leave
+        // the radio alone. Our slice and streams go with the session (the
+        // radio removes a GUI client's panadapter and slice when it leaves).
+        if crate::radio::uber_active() || crate::radio::released() {
+            if c.keyed.is_some() {
+                send(&mut w, &mut c.seq, "xmit 0").await?;
+            }
+            if trx && crate::radio::released() {
+                // The radio keeps a GUI client's panafall and slice under its
+                // client id after it leaves (see the orphan sweep): give them
+                // back, so the slice is gone from SmartSDR / AetherSDR now.
+                // The next session makes new ones (the first-session path).
+                let mut cmd: String<48> = String::new();
+                for id in [RX_STREAM.swap(0, Ordering::Relaxed), TX_STREAM.swap(0, Ordering::Relaxed)] {
+                    if id != 0 {
+                        cmd.clear();
+                        let _ = write!(cmd, "stream remove 0x{id:08X}");
+                        send(&mut w, &mut c.seq, &cmd).await?;
+                    }
+                }
+                for i in 0..MAX_SLICES {
+                    if c.slices[i].in_use && c.slices[i].mine {
+                        cmd.clear();
+                        let _ = write!(cmd, "slice remove {i}");
+                        send(&mut w, &mut c.seq, &cmd).await?;
+                    }
+                }
+                for k in 0..c.wfs.len() {
+                    let (wid, h) = c.wfs[k];
+                    if wid != 0 && h == c.handle {
+                        cmd.clear();
+                        let _ = write!(cmd, "display panafall remove 0x{wid:08X}");
+                        send(&mut w, &mut c.seq, &cmd).await?;
+                    }
+                }
+                // A panafall the radio kept for us may report without our
+                // handle: remove the panadapter itself too.
+                if c.pan_id != 0 {
+                    cmd.clear();
+                    let _ = write!(cmd, "display pan remove 0x{:08X}", c.pan_id);
+                    send(&mut w, &mut c.seq, &cmd).await?;
+                }
+                log::info!("flex: released our slice, panafall and streams");
+                // Let the radio act on them before the link closes.
+                Timer::after(Duration::from_millis(400)).await;
+            }
             return Err(End::Mode);
         }
         if TRX.load(Ordering::Relaxed) != trx {

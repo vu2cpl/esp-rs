@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1063,6 +1063,37 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     Same day: an orphan 40 m slice (slice 3, 7.1475, gone client) removed
     with `tools/flex/cleanup.py`. A TALK tap 20 s after a boot keyed the
     radio (Manoj's, testing).
+    **Disconnect and the Sleep fix (2026-12-01, flashed; Flex TRX tested,
+    Manoj: "slice gone and audio came back"):** it began with UberSDR
+    showing a listener on 3518.830 kHz that Manoj took for the dial: it was
+    rx-hub on the Mac (now has its own idle time-out, rx-hub `771daa3`).
+    A knob-idle time-out for the dial was turned down (Manoj: "what if i
+    dont touch the dial, but i am listening?"). Instead:
+    - Menu row **Disconnect** (Receiver and Flex TRX, after the switch
+      rows; value "free the slot" / "free the slice", pill FREE) calls
+      `radio::release(true)`. `audio::wanted()` then returns None, so the
+      audio WebSocket closes with a close frame and Receiver mode's
+      spectrum link (same session) ends with it. The Flex session returns
+      `End::Mode` and, in TRX, first sends `stream remove` (RX and TX),
+      `slice remove` for our slices, `display panafall remove` for ours and
+      `display pan remove` for `pan_id`, waits 400 ms, then leaves; the run
+      loop stays off the radio while released. The radio keeps a GUI
+      client's slice and panafall under its client id after a plain
+      disconnect, hence the explicit removals. The next session makes new
+      ones (first-session path): tested, no orphan or extra-panafall lines.
+    - While released the screen is `uber_view::released` ("Disconnected,
+      turn the knob or touch"). The first turn, tap, long press or swipe
+      only clears it (`on_event`); `radio::start` (a menu mode switch)
+      clears it too.
+    - **Sleep bug:** `saver_tick` skipped sleep while
+      `uber::state().connected`, which Receiver mode always sets, so the
+      dial never slept there. Now only the Controller page counts
+      (`connected && !receiver_on()`). Before deep sleep the dial now
+      releases and waits 3 s, so the server / radio free the slot at once.
+      Not yet tested on the board: Receiver-mode Disconnect, sleep.
+    - Renders `m23`-`m26`. Flash note: `flash.sh` picked
+      `/dev/cu.usbmodem13101` (AetherSDR's device) when the dial was
+      unplugged; nothing was written (connect failed). Check the MAC first.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

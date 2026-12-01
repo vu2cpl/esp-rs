@@ -408,7 +408,7 @@ type Tune = (u32, &'static str, i32, i32);
 
 fn wanted() -> Option<Tune> {
     // Only while the dial shows UberSDR: switched to the Flex, it's silent.
-    if !crate::radio::USE_UBER.load(Ordering::Relaxed) || crate::mic::TESTING.load(Ordering::Relaxed) {
+    if !crate::radio::USE_UBER.load(Ordering::Relaxed) || crate::mic::TESTING.load(Ordering::Relaxed) || crate::radio::released() {
         return None;
     }
     // The receiver list is being fetched, or another receiver was chosen.

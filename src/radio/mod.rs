@@ -236,6 +236,24 @@ pub fn uber_active() -> bool {
     USE_UBER.load(Ordering::Relaxed)
 }
 
+/// Disconnected by hand (the menu's Disconnect) or for deep sleep: the
+/// UberSDR session closes (Receiver mode's audio and spectrum) and the Flex
+/// link leaves the radio (Flex TRX's slice and streams go with it), so the
+/// server and the radio free the slot at once. Any knob turn or touch
+/// clears it and the dial connects again.
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
+pub fn released() -> bool {
+    RELEASED.load(Ordering::Relaxed)
+}
+
+pub fn release(on: bool) {
+    if RELEASED.swap(on, Ordering::Relaxed) != on {
+        log::info!("radio: {}", if on { "disconnected (released)" } else { "connecting again" });
+        CHANGED.signal(());
+    }
+}
+
 /// Switch between UberSDR and the radio link (only while the page is up).
 pub fn toggle_uber() {
     if !UBER_UP.load(Ordering::Relaxed) || receiver_on() {
@@ -255,6 +273,7 @@ pub static LAST_UBER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU
 /// slice), 1 UberSDR Controller, 2 UberSDR Receiver, 3 Flex TRX (the dial
 /// is a Flex client of its own).
 pub fn start(mode: u8) {
+    release(false);
     let uber = mode == 1 || mode == 2;
     if uber {
         LAST_UBER.store(mode, Ordering::Relaxed);

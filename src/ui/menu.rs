@@ -70,7 +70,10 @@ const WIFI: usize = 17;
 /// Every mode: the TX screen's two meter feeds (after Haptics).
 const LP: usize = 18;
 const SPE: usize = 19;
-const N_ITEMS: usize = 20;
+/// Receiver and Flex TRX: give the UberSDR slot / the Flex slice back
+/// (after the switch rows). The knob connects again.
+const DISCONNECT: usize = 20;
+const N_ITEMS: usize = 21;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -93,6 +96,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f1eb}", "Wi-Fi"),
     ("\u{f0e7}", "LP-700 meter"),
     ("\u{f0e7}", "SPE amp"),
+    ("\u{f1eb}", "Disconnect"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -201,6 +205,9 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
         if i == SWITCH2 && (at == 0 || at == 3) {
             let _ = v.push(VPN);
         }
+        if i == SWITCH2 && (at == 2 || at == 3) {
+            let _ = v.push(DISCONNECT);
+        }
         if i == HAPTICS {
             let _ = v.push(LP);
             let _ = v.push(SPE);
@@ -226,6 +233,8 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str) -> heapless::Vec<Ro
                     CLOSE => None,
                     RESTART => Some("choose the mode"),
                     MIC => Some("level and playback"),
+                    DISCONNECT if at == 3 => Some("free the slice"),
+                    DISCONNECT => Some("free the slot"),
                     RECV => Some(recv),
                     WIFI => Some(wifi),
                     _ => current(i, s).map(|c| choices(i)[c]),
@@ -746,6 +755,12 @@ impl Ui {
                     self.menu_close();
                     return false;
                 }
+                Some(DISCONNECT) => {
+                    log::info!("menu: disconnect");
+                    self.menu_close();
+                    radio::release(true);
+                    return false;
+                }
                 Some(MIC) => {
                     crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
                     self.menu = Menu::Mic;
@@ -796,6 +811,7 @@ impl Ui {
                 let action = match order(at).get(sel).copied() {
                     Some(BACK | SWITCH | SWITCH2) => "SWITCH",
                     Some(CLOSE) => "CLOSE",
+                    Some(DISCONNECT) => "FREE",
                     _ => "OPEN",
                 };
                 m::roller(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &r, 0, sel, r.len(), action)
@@ -912,7 +928,10 @@ impl Ui {
             self.saver = want;
             self.u_full = true;
         }
-        if self.sv.3 > 0 && idle >= sleep && !uber::state().connected && !self.sleeping {
+        // "A page connected" is the UberSDR page (Controller): Receiver
+        // mode sets `connected` itself, and kept the dial awake for ever.
+        let page = uber::state().connected && !radio::receiver_on();
+        if self.sv.3 > 0 && idle >= sleep && !page && !self.sleeping {
             log::info!("sleep: idle {} min", self.sv.3);
             self.sleeping = true;
         }
