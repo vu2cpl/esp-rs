@@ -1221,9 +1221,18 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       Now `flex::client_id()` keeps the old first 24 digits and puts the
       chip's MAC (`efuse::base_mac_address`) in the last 12, so the id is
       fixed per dial and different between dials. Each dial starts from
-      the radio's defaults once under its new id. Built clean; **not
-      flashed, not yet tried with both dials on the radio.** The station
-      name is still the same on both (`name::station()`).
+      the radio's defaults once under its new id. **Flashed over USB the
+      same night:** main dial (…40:1c) shack build, spare (…40:74) site
+      build (version still 0.2.4, so the site's OTA file is unchanged).
+      `tools/flex/state.py` then showed both GUI clients connected at
+      once, ids ending `44bd8d6e401c` and `44bd8d6e4074`, slice 0 and
+      slice 1, one each; the main dial kept the same handle from its boot,
+      so it was not dropped. Both slices showed `tx=1`; what that means
+      for PTT with two dials is not tried. The station name is still the
+      same on both (`name::station()`). After resetting from a stuck
+      `espflash reset` the main dial sat in download mode ("waiting for
+      download"); a second `espflash reset` with nothing else holding the
+      port started it.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2225,8 +2234,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    doesn't have; see the 0.2.4 entry. Still to try: Filter width (SSB
    edge kept, CW / AM centred) and choosing an RX / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
    meters in **Flex Controller** (needs its own UDP port just for meters).
-12. **Two dials on one radio:** per-dial client id built (2026-12-02),
-   not flashed. Flash both, connect both in Flex TRX, check neither drops.
+12. **Two dials on one radio:** per-dial client id, both dials flashed
+   and both connected at once (2026-12-02). Still to try: PTT from either
+   dial with both on (both slices showed `tx=1`), and a longer run. The
+   spare's site build is not published, so other users get it with the
+   next version.
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 
