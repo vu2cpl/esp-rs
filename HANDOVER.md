@@ -41,7 +41,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 - espflash's `monitor` hung at "Connecting..." on this board; reading the
   port directly after `espflash reset` worked (see session notes).
 - **Network:** the dial must join the **Trusted** Wi-Fi (one VLAN, same as the
-  Mac), not `<iot-wifi>`. `<iot-wifi>` is an IoT VLAN, firewalled from the radio, so from there the dial reached neither the Flex (on another VLAN)
+  Mac), not `<iot-wifi>`. `<iot-wifi>` is an IoT VLAN, firewalled from the radio,
+  so from there the dial reached neither the Flex (on another VLAN)
   nor the Mac (TCI, settings page). First try on `<iot-wifi>` (2026-11-24) sat at
   "Flex: finding radio". Discovery is a broadcast and never crosses VLANs:
   always enter the radio IP <flex-ip>.
@@ -998,6 +999,44 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     internal RAM: PSRAM must not be used while the flash cache is off), the
     slot is erased and written with `write_nor`, read back with `read_nor`;
     aligned buffers need no sector copy. Same format on flash.
+  - **2026-12-01 night, v0.2.3 (not flashed, not published): repo made
+    ready to go public; callsign and locator settings (Manoj: "clear this
+    off also and then recreate the repo", "add a locator setting", "ask
+    for name/callsign also and name the dial as per that"):**
+    - **No shack addresses in the source.** `build.rs` reads the gitignored
+      `shack.env` (`shack.env.example` shows the keys: UBERSDR, OWRX,
+      METERS, DRY_SINK, LOCATOR, CALLSIGN) and writes `OUT_DIR/shack.rs`;
+      `src/shack.rs` includes it. `net::HOME` / `OWRX_HOME`,
+      `meters::LP700` / `SPE` and flexaudio's dry-transmit sink use it.
+      Missing file: blanks and a cargo warning. Setup-page hints say "the
+      shack's" instead of addresses. Flex tools read `FLEX_IP`,
+      spectest.py `UBERSDR`.
+    - **Docs and history redacted:** LAN addresses became `<ubersdr-host>`,
+      `<flex-ip>`, `<meters-host>`, `<ha-host>`, `<dial-ip>`, `<mac-ip>`;
+      Wi-Fi names `<home-wifi>`, `<iot-wifi>`, `<phone-hotspot>`; AP MACs
+      `<ap-1>`, `<ap-2>`; the firewall rule and VLAN numbers are gone.
+      Earlier the same day the 6600's serial and both remote radios'
+      public IPs were taken out. `git filter-repo` rewrote every commit
+      and dropped the old `install/knob-dial-site.bin` copies (they held
+      192.168.1.x defaults); a fresh one is committed.
+    - **Locator setting** (`locator`, Maidenhead 4 or 6 characters; setup
+      page "This dial", installer): the OpenWebRX list's distances come
+      from it (`settings::locator_pos`, the square's middle) instead of a
+      fixed home position in the code. Blank = no distances, list as it
+      comes. Shack default from `shack.env` (JO62qm).
+    - **Callsign setting** (`callsign`, up to 12 characters; installer asks
+      it first): `src/name.rs` names the dial: "VU2CPL Knob Dial"
+      (Bluetooth, UberSDR page, start-up chooser), "VU2CPL  home" (the home
+      receiver row), Flex station `VU2CPL-Dial` (was `KnobDial`; **not yet
+      tested on the radio**: if the radio refuses the '-', drop it), DHCP
+      `vu2cpl-dial` (was `esp-dial`), hotspot `vu2cpl-knob-dial-setup`.
+      Blank: "Knob Dial", `knob-dial`, `knob-dial-setup` (the spare has no
+      callsign yet, so its hotspot name changes after 0.2.3).
+    - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
+    - **Still public elsewhere:** the published images on vu2cpl.com
+      (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack
+      0.2.2 image holds all the shack addresses) and in the
+      vu2cpl.github.io history.
   - **2026-12-01 evening, v0.2.2: Firmware sheet goes straight to the
     answer; installer fixes; spare dial tested (Manoj: "firmware check ui
     is not intuitive"):** tapping menu **Firmware** now runs the check

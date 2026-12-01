@@ -4,7 +4,7 @@ Receiver mode will speak (handshake, config, FFT lines, audio, S-meter).
 Never sends `selectprofile`: that retunes the SDR for every listener.
 
 Usage (needs the `websockets` package, e.g. in a scratch venv):
-    python probe.py http://<ubersdr-host>:8874/ [seconds] [dial_hz] [mode]
+    python probe.py http://<owrx-host>:8874/ [seconds] [dial_hz] [mode]
 """
 
 import asyncio, json, struct, sys, time, urllib.parse

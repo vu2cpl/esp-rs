@@ -1,6 +1,6 @@
 # GUI client with its OWN id (never the dial's): measure pan / waterfall stream sizes. No transmit.
 import socket, struct, time, select, re, sys
-RADIO='<flex-ip>'; CID='70616e70-726f-6265-2d76-753263706c02'
+RADIO=__import__('os').environ['FLEX_IP']; CID='70616e70-726f-6265-2d76-753263706c02'
 t=socket.create_connection((RADIO,4992),timeout=5); t.setblocking(False)
 u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); u.bind(('',0)); uport=u.getsockname()[1]; u.setblocking(False)
 buf=b''; lines=[]; seq=0; pk={}; sample={}

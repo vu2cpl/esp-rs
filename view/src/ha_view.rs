@@ -688,7 +688,7 @@ pub fn bottom_with<D: Target>(fb: &mut D, page: usize, zoom_ok: bool, ha_ok: boo
     }
     // The address only while there is no signal reading: both do not fit
     // inside the round glass on this row (172 px). (So the dial's IP is not
-    // on screen while Wi-Fi is up: <dial-ip> by DHCP, or the router.)
+    // on screen while Wi-Fi is up: the DHCP address, or the router.)
     if !ip.is_empty() && rssi.is_none() {
         let _ = write!(line, "{}{}", if line.is_empty() { "" } else { "   " }, ip);
     }

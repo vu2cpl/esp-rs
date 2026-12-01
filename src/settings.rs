@@ -70,6 +70,13 @@ pub struct Settings {
     /// OWRX Receiver mode's OpenWebRX receiver (`net::Server::parse_owrx`);
     /// blank = the shack's OpenWebRX+.
     pub owrx_server: String<72>,
+    /// Where the dial is, as a Maidenhead locator (`MK83` or `JO62qm`):
+    /// the OpenWebRX list is ordered by distance from it. Blank = no
+    /// distances (the list as it comes).
+    pub locator: String<8>,
+    /// The owner's callsign or name (up to 12 characters): the dial's
+    /// names come from it (`name.rs`). Blank = "Knob Dial".
+    pub callsign: String<12>,
     /// OWRX Receiver mode's last tuning (0 = the receiver's start frequency).
     pub owrx_hz: u32,
     pub owrx_mode: u8,
@@ -159,6 +166,8 @@ impl Default for Settings {
             ha_host: String::new(),
             uber_server: String::new(),
             owrx_server: String::new(),
+            locator: if crate::SITE { String::new() } else { s(crate::shack::LOCATOR) },
+            callsign: if crate::SITE { String::new() } else { s(crate::shack::CALLSIGN) },
             owrx_hz: 0,
             owrx_mode: 4,
             lp700_host: String::new(),
@@ -274,6 +283,8 @@ impl Settings {
                 "ha_host" => st.ha_host = s(v),
                 "uber_server" => st.uber_server = s(v),
                 "owrx_server" => st.owrx_server = s(v),
+                "locator" => st.locator = s(v),
+                "callsign" => st.callsign = s(v),
                 "owrx_hz" => st.owrx_hz = v.parse().unwrap_or(0),
                 "owrx_mode" => st.owrx_mode = v.parse().unwrap_or(4).min(7),
                 "lp700_host" => st.lp700_host = s(v),
@@ -374,6 +385,7 @@ impl Settings {
             write!(out, "ssid{}={}\npass{}={}\n", i + 1, a, i + 1, b)?;
         }
         write!(out, "sl_mode={}\nsl_token={}\nsl_radio={}\n", self.sl_mode, self.sl_token, self.sl_radio)?;
+        write!(out, "locator={}\ncallsign={}\n", self.locator, self.callsign)?;
         write!(out, "wifi_pick={}\n", self.wifi_pick)
     }
 
@@ -612,6 +624,20 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "ha_host" => st.ha_host = url_decode(v),
             "uber_server" => st.uber_server = url_decode(v),
             "owrx_server" => st.owrx_server = url_decode(v),
+            "callsign" => {
+                let l: String<16> = url_decode(v);
+                st.callsign = String::new();
+                for c in l.trim().chars() {
+                    let _ = st.callsign.push(c);
+                }
+            }
+            "locator" => {
+                let l: String<8> = url_decode(v);
+                st.locator = String::new();
+                for c in l.trim().chars() {
+                    let _ = st.locator.push(c);
+                }
+            }
             "lp700_host" => st.lp700_host = url_decode(v),
             "spe_host" => st.spe_host = url_decode(v),
             // Not on the page: for setting the start-up mode from a script
@@ -670,4 +696,33 @@ fn net_key(k: &str) -> Option<(usize, bool)> {
 
 fn kv_form(body: &str, key: &str) -> bool {
     body.split('&').any(|p| p.split_once('=').map(|(k, _)| k == key).unwrap_or(false))
+}
+
+/// The middle of a Maidenhead locator square (4 or 6 characters, any case),
+/// as (lat, lon) in degrees; `None` if it isn't one.
+pub fn locator_pos(loc: &str) -> Option<(f32, f32)> {
+    let b = loc.trim().as_bytes();
+    if b.len() != 4 && b.len() != 6 {
+        return None;
+    }
+    let up = |c: u8| c.to_ascii_uppercase();
+    let (f0, f1) = (up(b[0]).wrapping_sub(b'A'), up(b[1]).wrapping_sub(b'A'));
+    let (s0, s1) = (b[2].wrapping_sub(b'0'), b[3].wrapping_sub(b'0'));
+    if f0 > 17 || f1 > 17 || s0 > 9 || s1 > 9 {
+        return None;
+    }
+    let mut lon = f0 as f32 * 20.0 + s0 as f32 * 2.0 - 180.0;
+    let mut lat = f1 as f32 * 10.0 + s1 as f32 - 90.0;
+    if b.len() == 6 {
+        let (t0, t1) = (up(b[4]).wrapping_sub(b'A'), up(b[5]).wrapping_sub(b'A'));
+        if t0 > 23 || t1 > 23 {
+            return None;
+        }
+        lon += t0 as f32 * (2.0 / 24.0) + 1.0 / 24.0;
+        lat += t1 as f32 * (1.0 / 24.0) + 0.5 / 24.0;
+    } else {
+        lon += 1.0;
+        lat += 0.5;
+    }
+    Some((lat, lon))
 }

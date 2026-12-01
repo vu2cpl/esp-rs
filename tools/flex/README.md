@@ -1,7 +1,7 @@
 # Flex probe scripts (Mac)
 
 Small Python scripts used while building Flex TRX (2026-11-25). They talk to
-the 6600 at <flex-ip>:4992 from the Mac (`smartlink_probe.py`: over SmartLink). None of them transmits.
+the Flex at $FLEX_IP:4992 from the Mac (set `FLEX_IP`) (`smartlink_probe.py`: over SmartLink). None of them transmits.
 
 | Script | What it does |
 | --- | --- |

@@ -1,4 +1,5 @@
 fn main() {
+    shack();
     opus();
     linker_be_nice();
     check_xtensa_linker_available();
@@ -187,4 +188,39 @@ fn opus() {
         b.file(dir.join(f));
     }
     b.compile("opus");
+}
+
+/// The shack build's home addresses come from `shack.env` (not in git; see
+/// `shack.env.example`), so the public source carries none. Missing file or
+/// key: blank, and the shack build then behaves like a blank setting.
+fn shack() {
+    println!("cargo:rerun-if-changed=shack.env");
+    let text = std::fs::read_to_string("shack.env").unwrap_or_default();
+    let get = |k: &str| {
+        text.lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(a, _)| a.trim() == k)
+            .map(|(_, v)| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let ip = |v: &str| -> [u8; 4] {
+        let o: Vec<u8> = v.split('.').filter_map(|x| x.parse().ok()).collect();
+        if o.len() == 4 { [o[0], o[1], o[2], o[3]] } else { [0; 4] }
+    };
+    if text.is_empty() && std::env::var("CARGO_FEATURE_SITE").is_err() {
+        println!("cargo:warning=shack.env missing: the shack build has no home addresses (copy shack.env.example)");
+    }
+    let (sink, sink_port) = get("DRY_SINK").split_once(':').map(|(a, b)| (a.to_string(), b.parse::<u16>().unwrap_or(9999))).unwrap_or_default();
+    let out = format!(
+        "pub const UBERSDR: &str = {:?};\npub const OWRX: &str = {:?};\npub const METERS: [u8; 4] = {:?};\npub const DRY_SINK: ([u8; 4], u16) = ({:?}, {});\npub const LOCATOR: &str = {:?};\npub const CALLSIGN: &str = {:?};\n",
+        get("UBERSDR"),
+        get("OWRX"),
+        ip(&get("METERS")),
+        ip(&sink),
+        sink_port,
+        get("LOCATOR"),
+        get("CALLSIGN"),
+    );
+    let dir = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{dir}/shack.rs"), out).unwrap();
 }

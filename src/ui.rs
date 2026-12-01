@@ -1399,7 +1399,7 @@ pub async fn setup_screen(mut panel: Panel, mut fb: Frame) -> ! {
     let _ = fb.clear(BG);
     text(&mut fb, &F_PAGE, "Setup", 180, 80, ACCENT);
     text(&mut fb, &F_MID, "Join Wi-Fi", 180, 128, DIM);
-    text(&mut fb, &F_MID, portal::AP_SSID, 180, 156, FG);
+    text(&mut fb, &F_MID, &crate::name::ap_ssid(), 180, 156, FG);
     text(&mut fb, &F_MID, "password", 180, 196, DIM);
     text(&mut fb, &F_MID, portal::AP_PASS, 180, 224, FG);
     text(&mut fb, &F_MID, "then open", 180, 264, DIM);

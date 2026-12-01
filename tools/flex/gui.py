@@ -1,6 +1,6 @@
 # Prototype of the dial as a stand-alone GUI client. No xmit, no transmit set.
 import socket, struct, time, select, re, sys, wave
-RADIO='<flex-ip>'
+RADIO=__import__('os').environ['FLEX_IP']
 CID='6b6e6f62-6469-616c-2d76-753263706c01'   # fixed id: the radio keeps this client's slice/profile
 t=socket.create_connection((RADIO,4992),timeout=5); t.setblocking(False)
 u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); u.bind(('',0)); uport=u.getsockname()[1]; u.setblocking(False)

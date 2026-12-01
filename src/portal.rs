@@ -25,7 +25,6 @@ use crate::{
     shared,
 };
 
-pub const AP_SSID: &str = "vu2cpl-knob-dial-setup";
 pub const AP_PASS: &str = "vu2cpl1234";
 /// Not the ESP default 192.168.4.1: the shack's Radio WireGuard VPN is
 /// 192.168.4.0/24, so a phone with that VPN up sent the page to the gateway.
@@ -295,7 +294,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     );
     let _ = p.push_str("<label>Radio IP <small>(blank = find it by its broadcast; same subnet only)</small><input name=flex_host value=\"");
     esc(p, &st.flex_host);
-    let _ = p.push_str("\" placeholder=\"<flex-ip>\"></label>");
+    let _ = p.push_str("\" placeholder=\"192.168.1.x\"></label>");
     let _ = write!(
         p,
         "<label class=r><input type=checkbox name=flex_bind{}> Bind to the GUI client <small>(leave off unless tuning doesn't follow)</small></label>",
@@ -319,18 +318,23 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str(if crate::SITE {
         "<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(e.g. http://192.168.1.50:8080 or https://name.tunnel.ubersdr.org; or choose a public one on the dial: Choose receiver)</small><input name=uber_server maxlength=72 value=\""
     } else {
-        "<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = http://<ubersdr-host>:8080 at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=72 value=\""
+        "<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = the shack's at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=72 value=\""
     });
     esc(p, &st.uber_server);
-    let _ = p.push_str(if crate::SITE { "\" placeholder=\"http://192.168.1.50:8080\"></label></fieldset>" } else { "\" placeholder=\"http://<ubersdr-host>:8080\"></label></fieldset>" });
+    let _ = p.push_str(if crate::SITE { "\" placeholder=\"http://192.168.1.50:8080\"></label></fieldset>" } else { "\" placeholder=\"http://192.168.1.x:8080\"></label></fieldset>" });
     // OpenWebRX: the receiver OWRX Receiver mode listens to.
     let _ = p.push_str(if crate::SITE {
         "<fieldset><legend>OpenWebRX <small>(OWRX Receiver mode)</small></legend><label>OpenWebRX receiver <small>(any OpenWebRX or OpenWebRX+, e.g. https://rf.siritech.net; the dial's list (Choose receiver) fills this in)</small><input name=owrx_server maxlength=72 value=\""
     } else {
-        "<fieldset><legend>OpenWebRX <small>(OWRX Receiver mode)</small></legend><label>OpenWebRX receiver <small>(blank = http://<ubersdr-host>:8874 at home; or any public one, e.g. https://rf.siritech.net; the dial's list fills this in)</small><input name=owrx_server maxlength=72 value=\""
+        "<fieldset><legend>OpenWebRX <small>(OWRX Receiver mode)</small></legend><label>OpenWebRX receiver <small>(blank = the shack's at home; or any public one, e.g. https://rf.siritech.net; the dial's list fills this in)</small><input name=owrx_server maxlength=72 value=\""
     });
     esc(p, &st.owrx_server);
-    let _ = p.push_str(if crate::SITE { "\" placeholder=\"https://rf.siritech.net\"></label></fieldset>" } else { "\" placeholder=\"http://<ubersdr-host>:8874\"></label></fieldset>" });
+    let _ = p.push_str(if crate::SITE { "\" placeholder=\"https://rf.siritech.net\"></label>" } else { "\" placeholder=\"http://192.168.1.x:8874\"></label>" });
+    let _ = p.push_str("</fieldset><fieldset><legend>This dial</legend><label>Your callsign or name <small>(names the dial: Bluetooth, the Flex station, the setup hotspot)</small><input name=callsign maxlength=12 value=\"");
+    esc(p, &st.callsign);
+    let _ = p.push_str("\" placeholder=\"VU2CPL\"></label><label>Your locator <small>(Maidenhead, e.g. MK83 or JO62qm: the receiver list shows distances from it, closest first)</small><input name=locator maxlength=6 value=\"");
+    esc(p, &st.locator);
+    let _ = p.push_str("\" placeholder=\"MK83\"></label></fieldset>");
     // The TX screen's meters (`meters.rs`): LP-700-Server (LP-500 / LP-700)
     // and spe-remote. The site build has no shack default behind a blank.
     if crate::SITE {
@@ -348,11 +352,11 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
         esc(p, &st.spe_host);
         let _ = p.push_str("\" placeholder=\"192.168.1.20:8888\"></label></fieldset>");
     } else {
-        let _ = p.push_str("<fieldset><legend>TX screen meters <small>(IP or IP:port)</small></legend><label>LP-700-Server <small>(blank = <meters-host>:8089)</small><input name=lp700_host maxlength=40 value=\"");
+        let _ = p.push_str("<fieldset><legend>TX screen meters <small>(IP or IP:port)</small></legend><label>LP-700-Server <small>(blank = the shack's, port 8089)</small><input name=lp700_host maxlength=40 value=\"");
         esc(p, &st.lp700_host);
-        let _ = p.push_str("\" placeholder=\"<meters-host>:8089\"></label><label>SPE server (spe-remote) <small>(blank = <meters-host>:8888)</small><input name=spe_host maxlength=40 value=\"");
+        let _ = p.push_str("\" placeholder=\"192.168.1.x:8089\"></label><label>SPE server (spe-remote) <small>(blank = the shack's, port 8888)</small><input name=spe_host maxlength=40 value=\"");
         esc(p, &st.spe_host);
-        let _ = p.push_str("\" placeholder=\"<meters-host>:8888\"></label></fieldset>");
+        let _ = p.push_str("\" placeholder=\"192.168.1.x:8888\"></label></fieldset>");
     }
     // WireGuard: the Flex link away from home (`src/wg`). The keys come
     // from the dial's peer on the shack's Radio VPN (UniFi: VPN, VPN
@@ -403,7 +407,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
         // Home Assistant: the HA page on the dial.
         let _ = p.push_str("<fieldset><legend>Home Assistant <small>(the HA page)</small></legend><label>HA address <small>(blank = HA page off)</small><input name=ha_host value=\"");
         esc(p, &st.ha_host);
-        let _ = write!(p, "\" placeholder=\"<ha-host>\"></label><label>HA port<input name=ha_port inputmode=numeric value=\"{}\"></label>", st.ha_port);
+        let _ = write!(p, "\" placeholder=\"192.168.1.x\"></label><label>HA port<input name=ha_port inputmode=numeric value=\"{}\"></label>", st.ha_port);
         let _ = p.push_str("<label>Long-lived access token <small>(HA: your profile, Security tab, Long-lived access tokens, Create token)</small><input name=ha_token type=password autocomplete=off placeholder=\"");
         let _ = p.push_str(if st.ha_token.is_empty() { "" } else { "(unchanged)" });
         let _ = p.push_str("\"></label><p><small>Pages and entities come from HA labels: create a label named <code>Dial: Shack</code> (any name after <code>Dial:</code>) and add it to entities. Each label is one page. The token's user must be an HA admin.</small></p></fieldset>");

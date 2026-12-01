@@ -1,7 +1,7 @@
 """Open an UberSDR session + /ws/user-spectrum (binary8 v2) and report frames."""
 import asyncio, json, struct, time, uuid, urllib.request, gzip
 import websockets
-HOST = "<ubersdr-host>:8080"
+HOST = __import__("os").environ.get("UBERSDR", "192.168.1.10:8080")
 async def main():
     sid = str(uuid.uuid4())
     req = urllib.request.Request(f"http://{HOST}/connection", data=json.dumps({"user_session_id": sid}).encode(),

@@ -20,14 +20,15 @@ switch them on here or on the dial's setup page.
 
 On Windows use `py install.py`. Every answer can be changed later on the
 dial's setup page: hold the screen for 5 seconds while the dial runs (or
-menu, Restart, Wi-Fi setup), join vu2cpl-knob-dial-setup (password
-vu2cpl1234) and open http://192.168.71.1.
+menu, Restart, Wi-Fi setup), join <callsign>-knob-dial-setup (password
+vu2cpl1234; knob-dial-setup without a callsign) and open http://192.168.71.1.
 
 Passwords and keys are typed with the echo off and only go into the dial's
 flash. The SmartLink password goes to FlexRadio's sign-in server (Auth0)
 and nowhere else; the dial keeps only the token it gets back.
 """
 import argparse
+import re
 import http.client
 import getpass
 import glob
@@ -67,7 +68,7 @@ START_MODES = [
 
 # Longest value each setting holds (src/settings.rs).
 LIMITS = {
-    "ssid": 32, "pass": 64, "flex_host": 40, "uber_server": 72, "owrx_server": 72,
+    "ssid": 32, "pass": 64, "flex_host": 40, "uber_server": 72, "owrx_server": 72, "locator": 6, "callsign": 12,
     "lp700_host": 40, "spe_host": 40, "wg_addr": 24, "wg_key": 48, "wg_peer": 48,
     "wg_psk": 48, "wg_endpoint": 64, "sl_token": 96, "sl_radio": 24,
 }
@@ -440,10 +441,14 @@ def smartlink_login():
 
 def questions(settings_only):
     cfg = {}
+    say("\n--- This dial ---------------------------------------------------")
+    cfg["callsign"] = ask_fit("callsign", "Your callsign or name (names the dial, e.g. VU2CPL; blank = none)")
+    call = re.sub(r"[^a-z0-9]", "-", cfg["callsign"].strip().lower())
+    hotspot = f"{call}-knob-dial-setup" if call else "knob-dial-setup"
     say("\n--- Wi-Fi -------------------------------------------------------")
     say("Up to 4 networks; the dial joins the strongest it can see.")
     say("Leave the name blank to skip: the dial then opens its setup network")
-    say("vu2cpl-knob-dial-setup (password vu2cpl1234, page http://192.168.71.1).")
+    say(f"{hotspot} (password vu2cpl1234, page http://192.168.71.1).")
     n = 0
     while n < NETS:
         ssid = ask_fit("ssid", f"Wi-Fi network {n + 1} name" + (" (blank = no more)" if n else ""))
@@ -468,6 +473,12 @@ def questions(settings_only):
     say("Blank is fine: the dial's menu (Choose receiver) lists public ones.")
     cfg["uber_server"] = ask_fit("uber_server", "UberSDR server (e.g. http://192.168.1.50:8080)")
     cfg["owrx_server"] = ask_fit("owrx_server", "OpenWebRX server (e.g. https://rf.siritech.net)")
+    while True:
+        loc = ask_fit("locator", "Your Maidenhead locator, for receiver distances (e.g. MK83 or JO62qm; blank = none)")
+        if not loc or re.fullmatch(r"[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?", loc):
+            cfg["locator"] = loc
+            break
+        print("  That isn't a locator: two letters, two digits, and optionally two more letters.")
 
     say("\n--- Optional extras -------------------------------------------------")
     if ask_yes("LP-500 / LP-700 wattmeter on the TX screen (needs LP-700-Server)?", False):
@@ -685,7 +696,8 @@ def main():
     if any(k == "ssid" for k in cfg):
         say("It joins your Wi-Fi; its address shows on the screen's bottom line.")
     else:
-        say("No Wi-Fi given: join vu2cpl-knob-dial-setup (password vu2cpl1234)")
+        call = re.sub(r"[^a-z0-9]", "-", cfg.get("callsign", "").strip().lower())
+        say(f"No Wi-Fi given: join {call + '-' if call else ''}knob-dial-setup (password vu2cpl1234)")
         say("and open http://192.168.71.1 to finish the setup.")
     say("To change settings later: hold the screen 5 s, join the setup network,")
     say("open http://192.168.71.1.")

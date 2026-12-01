@@ -49,8 +49,6 @@ const PATH: &str = "/api/instances?online_only=true&minimal=true";
 /// The OpenWebRX list (vu2cpl.github.io `owrx/refresh.py`).
 const OWRX_HOST: &str = "vu2cpl.com";
 const OWRX_PATH: &str = "/owrx/list.json";
-/// Where OpenWebRX distances are measured from: the shack (lat, lon).
-const HOME: (f32, f32) = (13.187, 77.622);
 /// Receivers kept, closest first (74 UberSDR, 428 OpenWebRX on 2026-12-01).
 pub const MAX: usize = 200;
 /// Below this much free heap the receiver's own links make way for the fetch.
@@ -272,6 +270,8 @@ async fn get_list(
     );
     sock.write_all(req.as_bytes()).await?;
     let mut p = Parser::new();
+    // OpenWebRX distances: from the dial's locator setting (none if blank).
+    let home = crate::shared::with_settings(|s| crate::settings::locator_pos(&s.locator));
     let r = loop {
         match sock.read(chunk).await {
             // The end: fine if the body was complete (or was not chunked).
@@ -279,7 +279,7 @@ async fn get_list(
             Ok(n) => {
                 for &b in &chunk[..n] {
                     if let Some(len) = p.byte(b, obj) {
-                        add(&obj[..len], owrx);
+                        add(&obj[..len], owrx, home);
                     }
                 }
                 if p.bad {
@@ -296,8 +296,8 @@ async fn get_list(
 }
 
 /// Put a receiver in the list, closest first (a full list drops its farthest).
-fn add(obj: &[u8], owrx: bool) {
-    let Some(inst) = (if owrx { parse_owrx(obj) } else { parse(obj) }) else { return };
+fn add(obj: &[u8], owrx: bool, home: Option<(f32, f32)>) {
+    let Some(inst) = (if owrx { parse_owrx(obj, home) } else { parse(obj) }) else { return };
     LIST.lock(|l| {
         if let Some(l) = l.borrow_mut().as_mut() {
             let at = l.iter().position(|x| x.km > inst.km).unwrap_or(l.len());
@@ -592,11 +592,11 @@ fn float(obj: &[u8], key: &str) -> Option<f32> {
     core::str::from_utf8(&v[..n]).ok()?.parse().ok()
 }
 
-/// Great-circle distance from [`HOME`], km.
-fn km_from_home(lat: f32, lon: f32) -> u16 {
+/// Great-circle distance from `home` (lat, lon), km.
+fn km_from_home(home: (f32, f32), lat: f32, lon: f32) -> u16 {
     let r = |d: f32| d * core::f32::consts::PI / 180.0;
-    let (la1, la2) = (r(HOME.0), r(lat));
-    let (dla, dlo) = (la2 - la1, r(lon - HOME.1));
+    let (la1, la2) = (r(home.0), r(lat));
+    let (dla, dlo) = (la2 - la1, r(lon - home.1));
     let (s1, s2) = (libm::sinf(dla / 2.0), libm::sinf(dlo / 2.0));
     let a = s1 * s1 + libm::cosf(la1) * libm::cosf(la2) * s2 * s2;
     let km = 2.0 * 6371.0 * libm::asinf(libm::sqrtf(a.clamp(0.0, 1.0)));
@@ -604,7 +604,7 @@ fn km_from_home(lat: f32, lon: f32) -> u16 {
 }
 
 /// One of the OpenWebRX list's objects.
-fn parse_owrx(obj: &[u8]) -> Option<Inst> {
+fn parse_owrx(obj: &[u8], home: Option<(f32, f32)>) -> Option<Inst> {
     let url: String<80> = text(obj, "public_url")?;
     let url = url.trim_end_matches('/');
     if url.is_empty() || url.len() + crate::net::OWRX.len() > 72 {
@@ -617,8 +617,8 @@ fn parse_owrx(obj: &[u8]) -> Option<Inst> {
     if call.is_empty() {
         return None;
     }
-    let km = match (float(obj, "lat"), float(obj, "lon")) {
-        (Some(la), Some(lo)) => km_from_home(la, lo),
+    let km = match (home, float(obj, "lat"), float(obj, "lon")) {
+        (Some(h), Some(la), Some(lo)) => km_from_home(h, la, lo),
         _ => u16::MAX,
     };
     // No place given (most of India's): the receiver's host tells them apart.

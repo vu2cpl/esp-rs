@@ -13,6 +13,7 @@
 //! ([`uber::BLE_OUT`]) while a page is connected over Bluetooth. A
 //! connection counts as the page's HELLO, a disconnect as its BYE.
 
+extern crate alloc;
 use core::sync::atomic::Ordering;
 
 use bt_hci::controller::ExternalController;
@@ -29,8 +30,10 @@ const SERVICE_LE: [u8; 16] = [
     0x73, 0xc8, 0x50, 0x4b, 0x53, 0xe7, 0x11, 0x94, 0x5f, 0x4d, 0x77, 0x8c, 0x01, 0x00, 0x54, 0x89,
 ];
 
-/// The name Chrome's picker shows.
-const NAME: &str = "VU2CPL Knob Dial";
+/// The name Chrome's picker shows ("VU2CPL Knob Dial", `name.rs`).
+fn ble_name() -> &'static str {
+    alloc::boxed::Box::leak(alloc::boxed::Box::new(crate::name::label())).as_str()
+}
 
 #[gatt_server(connections_max = 1)]
 struct Server {
@@ -113,8 +116,9 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
     let stack = trouble_host::new(controller, &mut resources).set_random_address(addr).build();
     let mut runner = stack.runner();
     let mut peripheral = stack.peripheral();
+    let name = ble_name();
     let server = match Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
-        name: NAME,
+        name,
         appearance: &appearance::UNKNOWN,
     })) {
         Ok(s) => s,
@@ -125,7 +129,7 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
             }
         }
     };
-    log::info!("ble: up as {NAME}, {addr:?}, heap free {} B", esp_alloc::HEAP.free());
+    log::info!("ble: up as {name}, {addr:?}, heap free {} B", esp_alloc::HEAP.free());
 
     // Advertising runs in every mode, not only UberSDR's. Three builds with
     // Bluetooth idle (not started, or started and not advertising) joined
@@ -144,7 +148,7 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
             )
             .unwrap_or(0);
             let mut scan = [0u8; 31];
-            let scan_n = AdStructure::encode_slice(&[AdStructure::CompleteLocalName(NAME.as_bytes())], &mut scan).unwrap_or(0);
+            let scan_n = AdStructure::encode_slice(&[AdStructure::CompleteLocalName(name.as_bytes())], &mut scan).unwrap_or(0);
             let params = AdvertisementParameters {
                 interval_min: Duration::from_millis(100),
                 interval_max: Duration::from_millis(200),

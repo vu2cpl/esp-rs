@@ -1016,7 +1016,9 @@ async fn handle_line(
                     let mut cmd: String<64> = String::new();
                     let _ = write!(cmd, "client gui {CLIENT_ID}");
                     send(w, &mut c.seq, &cmd).await?;
-                    send(w, &mut c.seq, "client station KnobDial").await?;
+                    let mut cmd: String<64> = String::new();
+                    let _ = write!(cmd, "client station {}", crate::name::station());
+                    send(w, &mut c.seq, &cmd).await?;
                     // Over SmartLink the radio sends to wherever our
                     // `client udp_register` packets come from (flexaudio.rs),
                     // not to a port we name.
@@ -1363,7 +1365,7 @@ mod tests {
 
     #[test]
     fn discovery_ip() {
-        let p = b"\x38\x52 discovery_protocol_version=3.0.0.2 model=FLEX-6600 public_ip=1.2.3.4 ip=<flex-ip> port=4992";
+        let p = b"\x38\x52 discovery_protocol_version=3.0.0.2 model=FLEX-6600 public_ip=1.2.3.4 ip=192.168.0.10 port=4992";
         assert_eq!(find_ip(p), Some(Ipv4Address::new(192, 168, 0, 10)));
     }
 }

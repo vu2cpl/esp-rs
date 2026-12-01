@@ -55,7 +55,7 @@ pub struct FlexMem {
 }
 
 /// DEBUG: the dry transmit test below (off in normal use). On, the dial
-/// sends synthetic transmit packets to the Mac (<mac-ip>:9999) from
+/// sends synthetic transmit packets to the Mac (`DRY_SINK` in shack.env) from
 /// 15 s after boot, never keying the radio, and logs how the sends go: the
 /// tool for the open uplink problem (HANDOVER, Flex TRX).
 const UPLINK_TEST: bool = false;
@@ -330,7 +330,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                     SENT_PCT.store(255, Ordering::Relaxed);
                 }
                 let to = if dry {
-                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::new(0, 0, 0, 0)), 9999)
+                    IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(crate::shack::DRY_SINK.0)), crate::shack::DRY_SINK.1)
                 } else {
                     IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), radio_udp())
                 };

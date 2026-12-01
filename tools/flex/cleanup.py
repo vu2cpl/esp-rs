@@ -1,7 +1,7 @@
 # Remove slices whose owning client is no longer connected (orphans left by
 # a GUI client that removed its panafall). Non-GUI, touches nothing else.
 import socket, time, select, re
-t=socket.create_connection(('<flex-ip>',4992),timeout=8); t.setblocking(False)
+t=socket.create_connection((__import__('os').environ['FLEX_IP'],4992),timeout=8); t.setblocking(False)
 buf=b''; lines=[]; seq=0
 def pump(s):
     global buf

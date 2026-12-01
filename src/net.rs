@@ -1,6 +1,6 @@
 //! A connection that is plain TCP or TLS 1.3, for the UberSDR links.
 //!
-//! At home the UberSDR server is `http://<ubersdr-host>:8080`. Away from
+//! At home the UberSDR server is the shack one (`shack.env`). Away from
 //! home it is reached through UberSDR's tunnel, e.g.
 //! `https://vu2cpl.tunnel.ubersdr.org`: HTTPS only (plain HTTP answers 308),
 //! TLS 1.3, `TLS_AES_128_GCM_SHA256`, HTTP/1.1 (checked 2026-11-26). The
@@ -37,7 +37,7 @@ pub struct TlsMem {
 }
 
 /// The home server, used while the setting is blank.
-pub const HOME: &str = "http://<ubersdr-host>:8080";
+pub const HOME: &str = crate::shack::UBERSDR;
 /// The shack's own UberSDR tunnel: on a network where [`HOME`] answers,
 /// the dial uses [`HOME`] instead (the trip out to ubersdr.org and back
 /// in dropped out where the LAN was clean, 2026-12-01).
@@ -75,7 +75,7 @@ pub async fn check_home(stack: Stack<'static>) {
 }
 
 /// The shack's OpenWebRX+ (OWRX Receiver mode's setting left blank).
-pub const OWRX_HOME: &str = "http://<ubersdr-host>:8874";
+pub const OWRX_HOME: &str = crate::shack::OWRX;
 
 /// Where the receiver is: an UberSDR server, or an OpenWebRX one.
 #[derive(Clone, Debug, PartialEq, Eq)]

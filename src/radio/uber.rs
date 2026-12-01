@@ -71,8 +71,6 @@ pub enum UberCmd {
 
 pub static CMDS: Channel<CriticalSectionRawMutex, UberCmd, 16> = Channel::new();
 
-/// The name the page shows for us.
-const NAME: &str = "VU2CPL Knob Dial";
 
 /// The page says HELLO every second; after this long without a frame it is gone.
 const SILENT: Duration = Duration::from_secs(3);
@@ -281,7 +279,7 @@ fn on_frame(t: u8, p: &[u8], up: &mut bool, last: &mut Instant, line: &mut Line)
         HELLO => {
             let mut a: Vec<u8, 40> = Vec::new();
             let _ = a.push(1);
-            let _ = a.extend_from_slice(NAME.as_bytes());
+            let _ = a.extend_from_slice(crate::name::label().as_bytes());
             send(HELLO, &a);
             if !*up {
                 *up = true;

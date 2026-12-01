@@ -447,9 +447,10 @@ async fn main(spawner: Spawner) -> ! {
     let resources = mk_static!(StackResources<18>, StackResources::new());
 
     if setup {
-        info!("setup mode: AP {}", portal::AP_SSID);
+        let ssid = knob_dial::name::ap_ssid();
+        info!("setup mode: AP {}", ssid);
         let ap = AccessPointConfig::default()
-            .with_ssid(portal::AP_SSID.try_into().unwrap())
+            .with_ssid(ssid.as_str().try_into().unwrap())
             .with_authentication(AuthenticationMethodConfig::Wpa2Personal(portal::AP_PASS.try_into().unwrap()));
         // Access point plus an idle station, so setup mode can scan for
         // the list on its page; plain access point if the radio refuses.
@@ -492,7 +493,7 @@ async fn main(spawner: Spawner) -> ! {
     // guessed "Apple laptop" for it, 2026-12-01).
     let mut dhcp = embassy_net::DhcpConfig::default();
     let mut host = heapless::String::new();
-    let _ = host.push_str("esp-dial");
+    let _ = host.push_str(&knob_dial::name::host());
     dhcp.hostname = Some(host);
     let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(dhcp), resources, seed);
 

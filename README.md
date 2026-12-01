@@ -352,7 +352,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 ## Setup
 
 1. **First power-on**, or **hold the screen for 5 seconds while the dial is
-   running**: it restarts into a hotspot **`vu2cpl-knob-dial-setup`**,
+   running**: it restarts into a hotspot **`<callsign>-knob-dial-setup`**
+   (`vu2cpl-knob-dial-setup` here; `knob-dial-setup` with no callsign set),
    password **`vu2cpl1234`**, and its screen says so. Your saved settings
    stay until you save new ones. (Holding the screen *while switching on*
    doesn't work: the touch chip calibrates a finger that is already down.)
@@ -366,7 +367,7 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    list). Up to **four networks** can be saved, for example home and the
    phone hotspot: the dial joins the strongest one it hears, at the
    strongest access point with that name (it shows on the router as
-   `esp-dial`). Clear a name to
+   `<callsign>-dial`, e.g. `vu2cpl-dial`). Clear a name to
    forget a network; a blank password keeps the saved one, `none` means an
    open network. The same page opens on the dial's own address while it is
    on Wi-Fi, so a hotspot can be added at home. Then choose the link, fill
@@ -383,15 +384,22 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    entities, in the order written). The
    dial shows each entity's HA name exactly as HA has it (cut with ".." if
    it doesn't fit); it never shortens or rewords names.
-5. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
+5. **This dial:** your **callsign or name** names the dial: "VU2CPL Knob
+   Dial" on Bluetooth, on the UberSDR page and on the start-up chooser,
+   `VU2CPL-Dial` as the station on the Flex, `vu2cpl-dial` on the router
+   and the setup hotspot above. Your **locator** (Maidenhead, `MK83` or
+   `JO62qm`) orders the OpenWebRX receiver list by distance; blank = no
+   distances.
+6. Afterwards the same page is at **http://&lt;dial IP&gt;/** on the shack
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
 
 ## Install at a new site (macOS, Windows, Linux)
 
 [`install/`](install/README.md) programs a dial from scratch with no Rust
-toolchain: `python3 install.py` (Windows: `py install.py`) asks for Wi-Fi,
-the start mode, the Flex radio, UberSDR / OpenWebRX servers and the optional
+toolchain: `python3 install.py` (Windows: `py install.py`) asks for your
+callsign or name, Wi-Fi,
+the start mode, the Flex radio, UberSDR / OpenWebRX servers, your locator and the optional
 extras (LP-500 / LP-700 and SPE meters, WireGuard, SmartLink), then flashes
 the prebuilt **site build** and the settings in one pass with esptool. The
 site build (`--features site`) has no Home Assistant page and no shack
@@ -435,6 +443,13 @@ cargo install espup espflash --locked
 ```bash
 espup install --targets esp32s3
 ```
+
+**The shack build's home addresses** (UberSDR, OpenWebRX, the meters'
+Pi, the callsign and locator defaults) are not in the source: `build.rs`
+reads them from `shack.env` (not in git). Copy
+[`shack.env.example`](shack.env.example) to `shack.env` and fill it in;
+without it the shack build behaves as if those settings were blank. The
+site build (`--features site`) doesn't use it.
 
 Build and flash (picks the port from a menu, never pinned):
 

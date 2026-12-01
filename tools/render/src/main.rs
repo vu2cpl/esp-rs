@@ -98,7 +98,7 @@ struct Shot {
 fn screen(h: &HaState, ui: &HaUi) -> Canvas {
     let mut c = Canvas::new(D, D, BG);
     ha_view::draw(&mut c, h, ui);
-    ha_view::bottom(&mut c, 5, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+    ha_view::bottom(&mut c, 5, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "192.168.1.50", Some(-63));
     ha_view::menu_cog(&mut c);
     c
 }
@@ -261,7 +261,7 @@ fn main() {
         for (i, (file, cap, t)) in txs.iter().enumerate() {
             let mut cv = Canvas::new(D, D, BG);
             tx_view::draw(&mut cv, t);
-            ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "192.168.1.50", Some(-63));
             save(&cv, &out.join(file), true);
             let ox = i * tw + 12;
             for y in 0..D {
@@ -284,7 +284,7 @@ fn main() {
         for (i, (file, cap, t)) in mics.iter().enumerate() {
             let mut cv = Canvas::new(D, D, BG);
             tx_view::draw_mic(&mut cv, t);
-            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(if i == 0 { -63 } else { -85 }));
+            ha_view::bottom(&mut cv, 0, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "192.168.1.50", Some(if i == 0 { -63 } else { -85 }));
             save(&cv, &out.join(file), true);
             let ox = i * (D + 24) + 12;
             for y in 0..D {
@@ -363,7 +363,7 @@ fn main() {
                 theme::rbox(&mut cv, 90, 222, 76, 12, 6, ACCENT);
                 theme::text(&mut cv, &theme::F_SMALL, "volume 42%", 180, 254, MUTED);
             }
-            ha_view::bottom(&mut cv, *page, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+            ha_view::bottom(&mut cv, *page, ACCENT, "Flex TRX slice A", Some(Bat { percent: 82, charging: false }), "192.168.1.50", Some(-63));
             ha_view::menu_cog(&mut cv);
             save(&cv, &out.join(file), true);
             let ox = i * (D + 24) + 12;
@@ -383,7 +383,7 @@ fn main() {
         flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
         theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
         flex_view::lock_button(&mut cv, false);
-        ha_view::bottom_with(&mut cv, 0, false, true, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+        ha_view::bottom_with(&mut cv, 0, false, true, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "192.168.1.50", Some(-63));
         ha_view::menu_cog(&mut cv);
         save(&cv, &out.join("flex-controller.png"), true);
     }
@@ -601,7 +601,7 @@ fn main() {
             ("m13-receivers.png", "Receivers: closest first (home, then the public list by distance)", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
-                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("192.168.1.10") },
                     Row { icon: "\u{f028}", title: "VU2CPL\tin use", value: Some("23 km  Bangalore, India") },
                     Row { icon: "\u{f028}", title: "VU24DX\t44/50", value: Some("271 km  Kozhikode ,Kerala,India") },
                     Row { icon: "\u{f028}", title: "SV1BTL\t49/50", value: Some("5972 km  Athens, GR") },
@@ -612,7 +612,7 @@ fn main() {
             ("m27-receivers-owrx.png", "OWRX Receiver: its own list, OpenWebRX only, by distance from the shack", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
-                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("192.168.1.10") },
                     Row { icon: "\u{f028}", title: "VU2CPL", value: Some("0 km  vu2cpl.ddns.net:8873") },
                     Row { icon: "\u{f028}", title: "VU3ZNG\tin use", value: Some("29 km  rf.siritech.net") },
                     Row { icon: "\u{f028}", title: "VU3ZNG", value: Some("259 km  rx.siritech.net") },
@@ -667,7 +667,7 @@ fn main() {
             ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
-                    Row { icon: "\u{f1eb}", title: "VU2CPL  home\tin use", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home\tin use", value: Some("192.168.1.10") },
                     Row { icon: "\u{f021}", title: "Public list", value: Some("fetching... 0") },
                 ];
                 m::roller(f, "R E C E I V E R S", ACCENT2, &r, 0, 1, r.len(), "LISTEN")

@@ -413,7 +413,7 @@ fn recv_name() -> heapless::String<64> {
     let srv = shared::with_settings(|s| if owrx { s.owrx_server.clone() } else { s.uber_server.clone() });
     let mut s = heapless::String::new();
     if srv.trim().is_empty() {
-        let _ = s.push_str(HOME_NAME);
+        let _ = s.push_str(&crate::name::home());
     } else if owrx {
         let _ = s.push_str(&crate::net::Server::parse_owrx(&srv).host);
     } else {
@@ -434,8 +434,6 @@ fn wifi_sel() -> i32 {
     w.iter().position(|r| r.1.split('\t').next() == Some(pick.as_str())).unwrap_or(1) as i32
 }
 
-/// The home receiver (the setting left blank) in the receiver list.
-const HOME_NAME: &str = "VU2CPL  home";
 /// Rows of the receiver list before the public ones: Back, home.
 const RECV_HEAD: usize = 2;
 /// The most rows of it on the screen at once (the band and three each side).
@@ -455,7 +453,7 @@ fn recv_row(i: usize, cur: &crate::net::Server) -> (&'static str, heapless::Stri
             "\u{f053}"
         }
         1 => {
-            let _ = title.push_str(HOME_NAME);
+            let _ = title.push_str(&crate::name::home());
             let home = if crate::radio::receiver::OWRX.load(core::sync::atomic::Ordering::Relaxed) {
                 crate::net::Server::parse_owrx("")
             } else {
@@ -1270,7 +1268,7 @@ impl Ui {
         let mut drawn = usize::MAX;
         loop {
             if drawn != sel {
-                m::chooser(fb, "VU2CPL Knob Dial", &list, sel);
+                m::chooser(fb, &crate::name::label(), &list, sel);
                 panel.flush(fb);
                 drawn = sel;
             }

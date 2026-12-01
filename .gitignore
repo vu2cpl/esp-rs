@@ -44,3 +44,6 @@ view/Cargo.lock
 
 # The site image build when HUB_NVME is not mounted
 target-site/
+
+# The shack build's home addresses (see shack.env.example)
+shack.env

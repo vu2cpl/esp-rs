@@ -3,10 +3,10 @@
 //! shack's rewrite of OH2GEK's SPE server). Listen
 //! only: the dial never sends either of them a command.
 //!
-//! - LP-700-Server `ws://<meters-host>:8089/ws`: `{"type":"telemetry",
+//! - LP-700-Server `ws://<host>:8089/ws`: `{"type":"telemetry",
 //!   "data":{"power_avg_w":..,"power_peak_w":..,"swr":..,"alarm_tripped":..,
 //!   "status_message":".."}}`, sent on change, heartbeats between.
-//! - spe-remote `ws://<meters-host>:8888/ws`: JSON state (`op_status`,
+//! - spe-remote `ws://<host>:8888/ws`: JSON state (`op_status`,
 //!   `tx_status`, `band`, `p_out_avg`, `pa_temp`, `p_level`, `warnings`,
 //!   `error`; several are strings with spaces), plus binary frames (the
 //!   amp's screen), which are skipped.
@@ -24,10 +24,10 @@ use heapless::{String, Vec};
 
 use crate::radio;
 
-/// Where the two servers are by default (the Node-RED Pi). The settings page
+/// Where the two servers are by default (the shack, `shack.env`). The settings page
 /// can name others (`lp700_host`, `spe_host`: `a.b.c.d` or `a.b.c.d:port`).
-pub const LP700: ([u8; 4], u16) = ([0, 0, 0, 0], 8089);
-pub const SPE: ([u8; 4], u16) = ([0, 0, 0, 0], 8888);
+pub const LP700: ([u8; 4], u16) = (crate::shack::METERS, 8089);
+pub const SPE: ([u8; 4], u16) = (crate::shack::METERS, 8888);
 
 /// `a.b.c.d[:port]`; blank or unreadable gives `default`.
 pub fn parse_addr(s: &str, default: ([u8; 4], u16)) -> ([u8; 4], u16) {

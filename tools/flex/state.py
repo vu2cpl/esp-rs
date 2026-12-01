@@ -1,5 +1,5 @@
 import socket, time, select, re
-t=socket.create_connection(('<flex-ip>',4992),timeout=5); t.setblocking(False)
+t=socket.create_connection((__import__('os').environ['FLEX_IP'],4992),timeout=5); t.setblocking(False)
 buf=b''; lines=[]
 def pump(s):
     global buf

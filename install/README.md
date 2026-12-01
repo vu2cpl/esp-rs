@@ -43,14 +43,17 @@ py install.py
 
 It asks, in order:
 
-1. The platform it detected, to confirm (`[Y/n]`).
+1. The platform it detected, to confirm (`[Y/n]`), then your callsign or
+   name: it names the dial (Bluetooth, the Flex station, the router, the
+   setup hotspot `<callsign>-knob-dial-setup`).
 2. Wi-Fi: up to 4 networks and their passwords (typed with the echo off).
    The dial joins the strongest. Leave it blank to set Wi-Fi on the dial's
    own setup network instead.
 3. The start mode: Flex Controller, Flex TRX (the default), UberSDR
    Controller, UberSDR Receiver or OWRX Receiver.
 4. The Flex radio's IP (blank = discovery on the same subnet).
-5. UberSDR and OpenWebRX servers (both may be blank).
+5. UberSDR and OpenWebRX servers (both may be blank), and your Maidenhead
+   locator (`MK83` or `JO62qm`): the OpenWebRX list's distances.
 6. Optional extras, each `[y/N]`: the LP-500 / LP-700 wattmeter
    (LP-700-Server address), the SPE amplifier (spe-remote address),
    WireGuard (reads the dial's `.conf` file, or type the values) and
@@ -101,7 +104,7 @@ and hold it, switch on, let go. Then run the installer again.
 ## Later changes
 
 Hold the screen for 5 seconds while the dial runs (or menu, Restart, Wi-Fi
-setup). It restarts into the hotspot **vu2cpl-knob-dial-setup** (password
+setup). It restarts into the hotspot **&lt;callsign&gt;-knob-dial-setup** (password
 **vu2cpl1234**); open **http://192.168.71.1**. Once the dial is on Wi-Fi the
 same page is at http://&lt;dial IP&gt;/ (the IP is on the screen's bottom line).
 

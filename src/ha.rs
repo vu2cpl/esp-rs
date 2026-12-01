@@ -12,7 +12,7 @@
 //!
 //! Polls every 3 s while an HA page is on screen, every 30 s otherwise, and
 //! straight after an action. Plain HTTP, `Connection: close`, one request per
-//! connection: HA is on the LAN (<ha-host>:8123).
+//! connection: HA is on the LAN (port 8123).
 //!
 //! Like [`crate::radio`], the UI never talks to the link: it reads
 //! [`read_into`], sends [`Cmd`]s into [`CMDS`] (brightness through [`DIM`],

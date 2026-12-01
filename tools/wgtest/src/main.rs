@@ -15,7 +15,7 @@ fn key() -> [u8; 32] {
     k
 }
 
-/// A small IPv4/UDP packet from 192.168.4.20 to <flex-ip>.
+/// A small IPv4/UDP packet from 192.168.4.20 to 192.168.1.10.
 fn ip_packet(payload: &[u8]) -> Vec<u8> {
     let total = 20 + 8 + payload.len();
     let mut p = vec![0u8; total];
@@ -24,7 +24,7 @@ fn ip_packet(payload: &[u8]) -> Vec<u8> {
     p[8] = 64;
     p[9] = 17;
     p[12..16].copy_from_slice(&[192, 168, 4, 20]);
-    p[16..20].copy_from_slice(&[192, 168, 0, 10]);
+    p[16..20].copy_from_slice(&[192, 168, 1, 10]);
     let mut sum = 0u32;
     for i in (0..20).step_by(2) {
         sum += u16::from_be_bytes([p[i], p[i + 1]]) as u32;

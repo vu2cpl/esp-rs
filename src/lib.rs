@@ -14,6 +14,8 @@ pub mod meters;
 pub mod mic;
 pub mod net;
 pub mod ota;
+pub mod shack;
+pub mod name;
 pub mod portal;
 pub mod radio;
 pub mod settings;
