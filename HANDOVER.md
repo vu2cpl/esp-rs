@@ -1158,9 +1158,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       radio whose name isn't the one learned on the LAN
       (`smartlink::current_is_lan`). So no "SPE in OPERATE" line and no
       LP-700 / SPE power on another account radio; on the LAN or the VPN
-      they count as before. Also: the menu ignores the radio's rfpower /
-      tunepower reports for 1 s after a knob step (`rig::HOLD`), so a late
-      reply doesn't make the number jump back.
+      they count as before. Power steps: the next knob step starts from the
+      value the dial last set for 1 s (`rig::HOLD`, `rf_base`), so a late
+      reply doesn't make the steps jump back; the screen always shows the
+      power the radio reports. A first version ignored the radio's reports
+      for that second, and then showed 100 W after the amp's side had
+      driven the Flex back down (Manoj: "spe - if flex sets more power,
+      will drive it down, you need to just read the power value after
+      setting"). The dial itself never caps the power.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,

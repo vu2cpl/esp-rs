@@ -53,17 +53,18 @@ pub struct Rig {
     pub rfpower: Option<u8>,
     pub tunepower: Option<u8>,
     pub max_power: u8,
-    /// When the menu last changed each power: the radio's reports of it
-    /// are ignored for [`HOLD`] after, or a reply to an older step made
-    /// the number jump back while the knob turned.
-    rf_at: Option<embassy_time::Instant>,
-    tune_at: Option<embassy_time::Instant>,
+    /// The power the menu last set, and when: the next knob step starts
+    /// from it for [`HOLD`] (a reply to an older step made the steps jump
+    /// back). The screen always shows what the radio reports, so a power
+    /// the amp's side drives back down shows as it is (Manoj 2026-12-02).
+    rf_set: Option<(u8, embassy_time::Instant)>,
+    tune_set: Option<(u8, embassy_time::Instant)>,
 }
 
 const HOLD: embassy_time::Duration = embassy_time::Duration::from_millis(1000);
 
-fn held(at: Option<embassy_time::Instant>) -> bool {
-    at.is_some_and(|t| t.elapsed() < HOLD)
+fn recent(set: Option<(u8, embassy_time::Instant)>) -> Option<u8> {
+    set.filter(|(_, t)| t.elapsed() < HOLD).map(|(w, _)| w)
 }
 
 impl Rig {
@@ -76,9 +77,18 @@ impl Rig {
             rfpower: None,
             tunepower: None,
             max_power: 100,
-            rf_at: None,
-            tune_at: None,
+            rf_set: None,
+            tune_set: None,
         }
+    }
+
+    /// Where the next RF / tune power knob step starts.
+    pub fn rf_base(&self) -> Option<u8> {
+        recent(self.rf_set).or(self.rfpower)
+    }
+
+    pub fn tune_base(&self) -> Option<u8> {
+        recent(self.tune_set).or(self.tunepower)
     }
 
     /// The slice in use's settings.
@@ -204,14 +214,10 @@ pub fn on_slice(idx: usize, body: &str) {
 pub fn on_transmit(body: &str) {
     update(|r| {
         let was = (r.rfpower, r.tunepower, r.max_power);
-        if let Some(v) = kv(body, "rfpower").and_then(|v| v.parse().ok())
-            && !held(r.rf_at)
-        {
+        if let Some(v) = kv(body, "rfpower").and_then(|v| v.parse().ok()) {
             r.rfpower = Some(v);
         }
-        if let Some(v) = kv(body, "tunepower").and_then(|v| v.parse().ok())
-            && !held(r.tune_at)
-        {
+        if let Some(v) = kv(body, "tunepower").and_then(|v| v.parse().ok()) {
             r.tunepower = Some(v);
         }
         if let Some(v) = kv(body, "max_power_level").and_then(|v| v.parse::<u8>().ok()) {
@@ -236,8 +242,8 @@ pub fn apply(s: Set) {
     update(|r| {
         let a = r.active.map(|i| i as usize);
         match s {
-            Set::RfPower(w) => (r.rfpower, r.rf_at) = (Some(w), Some(embassy_time::Instant::now())),
-            Set::TunePower(w) => (r.tunepower, r.tune_at) = (Some(w), Some(embassy_time::Instant::now())),
+            Set::RfPower(w) => (r.rfpower, r.rf_set) = (Some(w), Some((w, embassy_time::Instant::now()))),
+            Set::TunePower(w) => (r.tunepower, r.tune_set) = (Some(w), Some((w, embassy_time::Instant::now()))),
             _ => {
                 let Some(sl) = a.map(|i| &mut r.slices[i]) else { return false };
                 match s {

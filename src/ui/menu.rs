@@ -304,7 +304,7 @@ fn rig_step(item: usize, dir: i32) {
     if tx_item(item) && on_air() {
         return;
     }
-    let (s, rf, tune, max) = rig::with(|r| (r.now(), r.rfpower, r.tunepower, r.max_power));
+    let (s, rf, tune, max) = rig::with(|r| (r.now(), r.rf_base(), r.tune_base(), r.max_power));
     match item {
         RFPOW | TUNEPOW => {
             let Some(w) = (if item == RFPOW { rf } else { tune }) else { return };
