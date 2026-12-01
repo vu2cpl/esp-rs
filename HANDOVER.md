@@ -1490,9 +1490,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         91-103 s (~20 KB/s: an erase per 4 KB sector, interrupts off each
         time), restarted into Ota1 state New. A reset 12 s after that start
         rolled back to Ota0 (as designed); a second push stayed up and
-        logged "confirmed: true". Not yet tried: the menu's Check (no
-        manifest online yet: expect "none online"), a download, the site
-        build over the air. Core 0 `.stack`: shack 18,552 B, site
+        logged "confirmed: true". The menu's Check reached vu2cpl.com
+        and showed "0.2.0, none online" (404, nothing published; Manoj
+        confirmed on the dial). Not yet tried: a download (needs a
+        published manifest with a later version), the site build over the
+        air. Core 0 `.stack`: shack 18,552 B, site
         20,272 B. Gotcha: `kill %1` on `(stty; cat port) &` leaves `cat`
         holding the port and the next espflash hangs at Connecting; use a
         script that kills cat's own PID.
