@@ -1,7 +1,7 @@
 # ESP Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-02 · **Status:** v0.2.4: Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-02 · **Status:** v0.2.5: two dials can share one Flex (own client id each, 2026-12-02); Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1228,7 +1228,9 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       once, ids ending `44bd8d6e401c` and `44bd8d6e4074`, slice 0 and
       slice 1, one each; the main dial kept the same handle from its boot,
       so it was not dropped. Both slices showed `tx=1`; what that means
-      for PTT with two dials is not tried. The station name is still the
+      for PTT with two dials is not tried. **Released as 0.2.5** (site build on
+      vu2cpl.com, `install/esp-dial-site.bin` rebuilt); the dials
+      themselves run the same code under 0.2.4. The station name is still the
       same on both (`name::station()`). After resetting from a stuck
       `espflash reset` the main dial sat in download mode ("waiting for
       download"); a second `espflash reset` with nothing else holding the
@@ -2236,9 +2238,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    meters in **Flex Controller** (needs its own UDP port just for meters).
 12. **Two dials on one radio:** per-dial client id, both dials flashed
    and both connected at once (2026-12-02). Still to try: PTT from either
-   dial with both on (both slices showed `tx=1`), and a longer run. The
-   spare's site build is not published, so other users get it with the
-   next version.
+   dial with both on (both slices showed `tx=1`), and a longer run.
+   Published as 0.2.5.
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 
