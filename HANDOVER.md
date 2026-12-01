@@ -1067,6 +1067,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       (`switch.radio_power`, `input_number.rotator_target`, ...). The old
       `src/ha_pages.j2` and `tools/render/src/sample.txt` are removed from
       history; entity and family names rewritten everywhere else.
+    - **GitHub repo recreated again** (2026-12-02, after the HA list and
+      licence work; Manoj deleted it first): private, clean history, GitHub
+      detects GPL-3.0. A fresh clone was scanned for every redacted term
+      (addresses, Wi-Fi names, AP MACs, VLAN/firewall, remote radios, HA
+      entity and family names, keys): none left. Going public is Manoj's
+      call (Settings, Change visibility).
     - **Licence: GPL-3.0-or-later** (Manoj: "3 or later"): it has to be
       GPL because the dial reuses madpsy's GPL-3.0 UberSDR Dial (init
       table, pin map, UberSDR screen, menu, audio set-up). `LICENSE` (text
