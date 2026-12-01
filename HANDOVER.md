@@ -1250,7 +1250,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `tools/flex/smartlink_probe.py` walks the chain the dial would use, with
     rx-hub's saved SmartLink sign-in (`~/projects/rx-hub/smartlink.token`;
     a rotated refresh token is written back, it was not rotated). Results
-    against the 6600 (public <public IP>,
+    against the 6600 (public IP withheld,
     manual forward 4994 TLS / 4993 UDP; the account also lists 6600M and
     6400):
       - Auth0 `frtest.auth0.com` and `smartlink.flexradio.com:443` both
