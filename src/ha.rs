@@ -59,7 +59,18 @@ pub struct Cmd {
     pub op: Op,
 }
 
-static STATE: Mutex<CriticalSectionRawMutex, RefCell<HaState>> = Mutex::new(RefCell::new(HaState::new()));
+/// HA's state, in PSRAM (main places it, [`init`]): in DRAM its 7 KB came
+/// off core 0's stack, and the UI core's stack needed the room (2026-12-01).
+static STATE: Mutex<CriticalSectionRawMutex, RefCell<Option<&'static mut HaState>>> = Mutex::new(RefCell::new(None));
+
+/// Hand the task its state (an initialised [`HaState`] in PSRAM).
+pub fn init(m: &'static mut HaState) {
+    STATE.lock(|s| *s.borrow_mut() = Some(m));
+}
+
+fn with_state<R>(f: impl FnOnce(&mut HaState) -> R) -> Option<R> {
+    STATE.lock(|s| s.borrow_mut().as_deref_mut().map(f))
+}
 /// Actions from the UI, by entity id (not index: the list may change).
 pub static CMDS: Channel<CriticalSectionRawMutex, Cmd, 4> = Channel::new();
 /// Light brightness from the knob, in percent; only the latest is sent.
@@ -74,6 +85,9 @@ pub static VISIBLE: AtomicBool = AtomicBool::new(false);
 pub fn read_into(out: &mut HaState) {
     STATE.lock(|s| {
         let s = s.borrow();
+        let Some(s) = s.as_deref() else {
+            return;
+        };
         out.link = s.link;
         out.pages.clear();
         let _ = out.pages.extend_from_slice(&s.pages);
@@ -83,7 +97,7 @@ pub fn read_into(out: &mut HaState) {
 }
 
 fn update(f: impl FnOnce(&mut HaState)) {
-    STATE.lock(|s| f(&mut s.borrow_mut()));
+    with_state(f);
     radio::CHANGED.signal(());
 }
 
@@ -139,6 +153,10 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, buf: &'static mut
 
     loop {
         stack.wait_config_up().await;
+        // Not while SmartLink signs in (short of heap, 2026-12-01).
+        while crate::smartlink::busy() {
+            Timer::after(Duration::from_millis(250)).await;
+        }
         if !st.ha_token.is_empty() {
             ha.poll(buf).await;
         }
@@ -185,7 +203,7 @@ impl Ha<'_> {
     async fn poll(&self, buf: &mut [u8]) {
         let link = match self.request("POST", "/api/template", self.body, buf).await {
             Ok(body) => {
-                STATE.lock(|s| parse(body, &mut s.borrow_mut()));
+                with_state(|s| parse(body, s));
                 HaLink::Up
             }
             Err(Fail::Status(401 | 403)) => {
@@ -223,7 +241,7 @@ impl Ha<'_> {
     async fn act(&self, cmd: &Cmd) {
         let id = cmd.id.as_str();
         let domain = id.split('.').next().unwrap_or("");
-        let found = STATE.lock(|s| s.borrow().entities.iter().find(|e| e.id == cmd.id).cloned());
+        let found = with_state(|s| s.entities.iter().find(|e| e.id == cmd.id).cloned()).flatten();
         let kind = found.as_ref().map(|e| e.kind).unwrap_or(kind_of(domain).0);
         let mut body: String<160> = String::new();
         match cmd.op {

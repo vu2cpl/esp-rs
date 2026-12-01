@@ -914,9 +914,13 @@ impl Ui {
                 Some(SL_RADIO) => {
                     self.m_keep = self.m_sel;
                     self.menu = Menu::SlRadios;
-                    // The list as the server gives it now (the session's
-                    // own sign-in fills it too).
-                    crate::smartlink::fetch();
+                    // The session's own sign-in fills the list: ask the
+                    // server only when none is known. A second sign-in
+                    // while connected left too little heap for the switch
+                    // (a panic, 2026-12-01). The "none" row asks again.
+                    if crate::smartlink::radios().is_empty() {
+                        crate::smartlink::fetch();
+                    }
                     self.m_sel = sl_sel();
                 }
                 Some(item @ (BACK | SWITCH | SWITCH2 | SWITCH3)) => {

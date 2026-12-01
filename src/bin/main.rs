@@ -138,11 +138,21 @@ async fn main(spawner: Spawner) -> ! {
         &mut *p
     };
 
+    // HA's own state after it (in DRAM its 7 KB came off core 0's stack).
+    let ha2_at = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(core::mem::align_of::<ha::HaState>());
+    assert!(ha2_at + core::mem::size_of::<ha::HaState>() <= ptr as usize + len);
+    ha::init(unsafe {
+        const EMPTY: ha::HaState = ha::HaState::new();
+        let p = ha2_at as *mut ha::HaState;
+        p.write(EMPTY);
+        &mut *p
+    });
+
     // The UberSDR screen's spectrum, waterfall and scale (~260 KB), after it, and the rim table.
     let wf = {
         use dial_view::uber_view::{PIC_ROWS, W};
         let n = W * PIC_ROWS;
-        let at = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4);
+        let at = (ha2_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4);
         assert!(at + n * 2 <= ptr as usize + len);
         let all: &'static mut [u16] = unsafe { core::slice::from_raw_parts_mut(at as *mut u16, n) };
         // The rim's pixel table (~110 KB) after those.
@@ -155,7 +165,7 @@ async fn main(spawner: Spawner) -> ! {
     // in DRAM it took core 0's stack, which Bluetooth needed (2026-11-25).
     let mut http_mem = {
         use dial_view::uber_view::{PIC_ROWS, RIM_WORDS, W};
-        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
+        let wf_end = (ha2_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
         let sz = core::mem::size_of::<portal::HttpMem>();
         let at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
         assert!(at + HTTP_WORKERS * sz <= ptr as usize + len);
@@ -170,7 +180,7 @@ async fn main(spawner: Spawner) -> ! {
     // The audio ring and network buffers (~46 KB), after the settings workers.
     let audio_mem: &'static mut knob_dial::audio::AudioMem = {
         use dial_view::uber_view::{PIC_ROWS, RIM_WORDS, W};
-        let wf_end = (ha_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
+        let wf_end = (ha2_at + core::mem::size_of::<ha::HaState>()).next_multiple_of(4) + W * PIC_ROWS * 2;
         let http_at = (wf_end.next_multiple_of(4) + RIM_WORDS * 4).next_multiple_of(core::mem::align_of::<portal::HttpMem>());
         let at = (http_at + HTTP_WORKERS * core::mem::size_of::<portal::HttpMem>())
             .next_multiple_of(core::mem::align_of::<knob_dial::audio::AudioMem>());
@@ -558,7 +568,10 @@ async fn main(spawner: Spawner) -> ! {
     // KB here comes off core 0's stack (what .bss leaves over): at 24 KB with
     // the bigger HA state, core 0 had 8 KB left and hung at boot. 16 KB
     // overflowed drawing the UberSDR screen once the menu was in (2026-11-25).
-    let app_stack = mk_static!(CoreStack<20480>, CoreStack::new());
+    // 20 KB overflowed (and silently froze the dial) as the Flex panadapter
+    // started over SmartLink; 24 KB since HA's state went to PSRAM
+    // (2026-12-01).
+    let app_stack = mk_static!(CoreStack<24576>, CoreStack::new());
     esp_rtos::start_second_core(peripherals.CPU_CTRL, peripherals.FROM_CPU_INTR1, app_stack, move || {
         let exec = mk_static!(esp_rtos::embassy::Executor, esp_rtos::embassy::Executor::new());
         exec.run(|sp| sp.spawn(ui_task(panel, fb, led_ring, ha_copy, wf).unwrap()));

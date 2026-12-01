@@ -240,7 +240,13 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
             crate::wg::want(false);
             // On the heap while it runs: inline, its state sat in the task's
             // static memory and came off core 0's stack (600 B, 2026-12-01).
-            let r = Box::pin(smart(stack, st, sl, rx, trd, twr, tscr, line)).await;
+            // Room for this future (~3.3 KB) and the TLS link's start, with
+            // some left for Wi-Fi; else fail and try again later.
+            let r = if crate::smartlink::heap_room(10 * 1024, Duration::from_secs(5)).await {
+                Box::pin(smart(stack, st, sl, rx, trd, twr, tscr, line)).await
+            } else {
+                Err("SmartLink: low memory")
+            };
             if let Err(why) = r {
                 log::warn!("flex: SmartLink: {why}");
                 update(|s| {

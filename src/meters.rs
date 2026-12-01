@@ -111,7 +111,9 @@ fn spe_on() -> bool {
 }
 
 fn paused() -> bool {
-    PAUSE.load(core::sync::atomic::Ordering::Relaxed)
+    // Also while SmartLink signs in: the feeds' Wi-Fi traffic and that
+    // sign-in's TLS links didn't fit in the heap together (2026-12-01).
+    PAUSE.load(core::sync::atomic::Ordering::Relaxed) || crate::smartlink::busy()
 }
 
 /// Pause or resume the feeds; pausing forgets the last readings, so the

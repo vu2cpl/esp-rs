@@ -108,6 +108,29 @@ pub fn version() -> u32 {
     VERSION.load(Ordering::Relaxed)
 }
 
+/// Wait up to `within` for `need` bytes free on the heap. A SmartLink link
+/// opened short of heap panicked the dial on a radio switch (2026-12-01:
+/// the list's own sign-in and a settings save held it), or froze it when
+/// the Wi-Fi driver ran out instead.
+pub async fn heap_room(need: usize, within: embassy_time::Duration) -> bool {
+    let t0 = embassy_time::Instant::now();
+    loop {
+        let free = esp_alloc::HEAP.free();
+        if free >= need {
+            return true;
+        }
+        if t0.elapsed() >= within {
+            log::warn!("smartlink: heap {free} B free, {need} B wanted");
+            return false;
+        }
+        embassy_time::Timer::after(embassy_time::Duration::from_millis(200)).await;
+    }
+}
+
+/// Heap the radio list's sign-in wants free first (two TLS 1.3 links one
+/// after the other, about 18 KB at most, and room left for Wi-Fi).
+const LIST_NEED: usize = 26 * 1024;
+
 /// Ask for the account's radios (the menu's picker opened).
 pub fn fetch() {
     set_list(1, "");
@@ -215,6 +238,9 @@ async fn id_token(stack: Stack<'static>, m: &mut SlMem) -> Result<usize, &'stati
     while BUSY.swap(true, Ordering::Acquire) {
         embassy_time::Timer::after(embassy_time::Duration::from_millis(200)).await;
     }
+    // BUSY also pauses Home Assistant and the meter feeds: give their links
+    // a moment to close and hand their memory back.
+    let _ = heap_room(SIGN_IN_NEED, embassy_time::Duration::from_secs(3)).await;
     let r = id_token_inner(stack, m).await;
     if r.is_err() {
         BUSY.store(false, Ordering::Release);
@@ -227,6 +253,16 @@ async fn id_token(stack: Stack<'static>, m: &mut SlMem) -> Result<usize, &'stati
 pub fn done() {
     BUSY.store(false, Ordering::Release);
 }
+
+/// A sign-in is running (Auth0 or the SmartLink server): other links hold
+/// off until it ends.
+pub fn busy() -> bool {
+    BUSY.load(Ordering::Relaxed)
+}
+
+/// Heap a sign-in wants free: two TLS 1.3 links one after the other and
+/// room for Wi-Fi.
+const SIGN_IN_NEED: usize = 26 * 1024;
 
 async fn id_token_inner(stack: Stack<'static>, m: &mut SlMem) -> Result<usize, &'static str> {
     let token: String<96> = crate::shared::with_settings(|s| s.sl_token.clone());
@@ -319,6 +355,10 @@ pub async fn list_task(stack: Stack<'static>, m: &'static mut SlMem) -> ! {
         FETCH.wait().await;
         if crate::shared::with_settings(|s| s.sl_token.is_empty()) {
             set_list(3, "no token: settings page");
+            continue;
+        }
+        if !heap_room(LIST_NEED, embassy_time::Duration::from_secs(5)).await {
+            set_list(3, "SmartLink: low memory, try again");
             continue;
         }
         let r = embassy_time::with_timeout(embassy_time::Duration::from_secs(40), alloc::boxed::Box::pin(list_once(stack, m))).await;
