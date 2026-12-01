@@ -1165,14 +1165,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       for that second, and then showed 100 W after the amp's side had
       driven the Flex back down (Manoj: "spe - if flex sets more power,
       will drive it down, you need to just read the power value after
-      setting"). The dial itself never caps the power. A read-only
-      watcher (`sub tx all`, a non-GUI client) then saw the 6600 report
-      rfpower 7 / tunepower 10 throughout while the dial (Flex TRX) set
-      RF 8-10 and tune 9-40 with no refused command: **transmit power is
-      per client**; the dial's settings are its own, AetherSDR's stay as
-      they are. Manoj: "exactly, thats the behaviour expected". The dial
-      now logs "rig: radio says rfpower .. tunepower .." when its view
-      changes. Not checked: what the powers change in Flex Controller.
+      setting"). The dial itself never caps the power. **Open (not yet
+      understood):** on the dial RF power falls back to the radio's value
+      but tune power stays at what was set (Manoj: it should go back to
+      10 W). A read-only watcher (`sub tx all`, a non-GUI client) saw the
+      6600 report rfpower 7 / tunepower 10 throughout while the dial (Flex
+      TRX) sent RF 8-10 and tune 9-40, with no refused command. Why is not
+      known: I guessed "transmit power is per client" and Manoj said that
+      is wrong, so don't assume it. The dial now logs "rig: radio says
+      rfpower .. tunepower .." when its view changes: flash that build and
+      read what the radio actually tells the dial.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,

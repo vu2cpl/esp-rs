@@ -355,10 +355,7 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
       level it had.
     - **RF power, Tune power:** 1 W steps to 10 W, then 5 W, up to the
       radio's maximum; the screen shows the power the radio reports. A red
-      line says when the SPE is in Operate (on the radio on the LAN). In
-      Flex TRX these are the dial's own: the radio keeps transmit power per
-      client, so AetherSDR's power stays as it is (seen on the 6600,
-      2026-12-02; Manoj: the behaviour expected).
+      line says when the SPE is in Operate (on the radio on the LAN).
     - The TX antenna and the two powers stay as they are while the radio
       is on the air, on every radio; nothing is greyed out.
   - **Switch mode:** switches the dial to the modes it is not in: Flex
