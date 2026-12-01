@@ -829,6 +829,7 @@ impl Ui {
             }),
             spe: m.spe_up.then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone(), err: m.spe_err }),
             band,
+            lp_off: !meters::LP_ON.load(core::sync::atomic::Ordering::Relaxed),
         }
     }
 

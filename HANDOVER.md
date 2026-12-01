@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1022,6 +1022,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     `a.b.c.d:port`, blank = <meters-host>:8089 / :8888), on the settings
     page under "TX screen meters", read at each connect. Core 0's
     `.stack` 19.3 -> 19.0 KB.
+    **Dial menu: LP-700 meter / SPE amp On / Off** (rows after Haptics,
+    every mode; settings `lp700_on`, `spe_on`, default on; `meters::LP_ON`
+    / `SPE_ON` set by `Ui::apply`). Off closes that feed, it doesn't
+    reconnect, and its part of the TX screen goes (`Tx::lp_off` hides "no
+    LP-700 link"). Render `m21`, `m22`. Flashed; Manoj: "all looks good"
+    (the switches themselves not yet tried). That boot's log showed the
+    LAN unreachable (meters reset, HA and DNS failed, VPN slow) and the
+    Mac could not ping the dial, yet the dial held its Flex session and
+    showed "Flex TRX slice C": cause not found; its `wifi_pick` is still
+    the hotspot `<phone-hotspot>`.
     Same day: an orphan 40 m slice (slice 3, 7.1475, gone client) removed
     with `tools/flex/cleanup.py`. A TALK tap 20 s after a boot keyed the
     radio (Manoj's, testing).

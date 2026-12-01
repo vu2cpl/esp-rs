@@ -70,8 +70,9 @@ Embassy, `no_std`).
   LP-700 app and MacExpert (avg cyan, peak orange, SWR green / yellow /
   red at 1.5 and 2.0). The dial only listens to both servers on
   the Node-RED Pi (LP-700-Server `:8089/ws`, spe-remote `:8888/ws`; other
-  addresses can be set on the settings page under "TX screen meters")
-  and never sends them a command.
+  addresses can be set on the settings page under "TX screen meters";
+  each feed can be switched off in the dial menu, "LP-700 meter" and
+  "SPE amp") and never sends them a command.
 - **Screen:** a VFO scale round the rim that slides as you tune, band and
   mode pills, the frequency, the page's control, link status with a dot,
   battery level and the dial's IP. Navy and teal.

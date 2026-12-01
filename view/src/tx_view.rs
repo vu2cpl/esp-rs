@@ -42,6 +42,8 @@ pub struct Tx {
     pub spe: Option<Spe>,
     /// Band, e.g. "20m" (from the radio or the amp).
     pub band: String<8>,
+    /// The LP-700 feed is switched off in the menu: no "no link" note.
+    pub lp_off: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -185,6 +187,7 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
             text_at(fb, &F_SMALL, "SWR", bx - 8, by + 10, G_LABEL, H::Right);
             text_at(fb, &F_MIDB, &s, bx + bw as i32 + 8, by + 12, c, H::Left);
         }
+        None if t.lp_off => {}
         None => {
             text(fb, &F_MID, "no LP-700 link", 180, 120, G_LABEL);
         }

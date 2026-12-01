@@ -250,12 +250,12 @@ fn main() {
         let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: false });
         let spe_err = |out: f32, temp: i32, warn: &str| Some(Spe { oper: true, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: true });
         let txs: Vec<(&str, &str, Tx)> = vec![
-            ("t1-barefoot.png", "95 W, amp in standby", Tx { lp: lp(95.0, 131.0, 1.06, ""), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap() }),
-            ("t2-amp.png", "980 W through the SPE", Tx { lp: lp(980.0, 1240.0, 1.32, ""), spe: spe(true, 965.0, 48, ""), band: "40m".try_into().unwrap() }),
-            ("t3-swr.png", "SWR 1.7, amp hot", Tx { lp: lp(610.0, 720.0, 1.7, ""), spe: spe(true, 600.0, 62, ""), band: "15m".try_into().unwrap() }),
-            ("t4-alarm.png", "High SWR alarm", Tx { lp: lp(410.0, 520.0, 2.6, "HIGH SWR"), spe: spe(true, 400.0, 55, ""), band: "10m".try_into().unwrap() }),
-            ("t5-spe-warn.png", "SPE warning (grey)", Tx { lp: lp(560.0, 700.0, 1.2, ""), spe: spe(true, 550.0, 44, "SPE: tune, no power"), band: "17m".try_into().unwrap() }),
-            ("t6-spe-error.png", "SPE error (red)", Tx { lp: lp(300.0, 410.0, 1.4, ""), spe: spe_err(290.0, 51, "SPE: SWR too high"), band: "12m".try_into().unwrap() }),
+            ("t1-barefoot.png", "95 W, amp in standby", Tx { lp: lp(95.0, 131.0, 1.06, ""), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap(), lp_off: false }),
+            ("t2-amp.png", "980 W through the SPE", Tx { lp: lp(980.0, 1240.0, 1.32, ""), spe: spe(true, 965.0, 48, ""), band: "40m".try_into().unwrap(), lp_off: false }),
+            ("t3-swr.png", "SWR 1.7, amp hot", Tx { lp: lp(610.0, 720.0, 1.7, ""), spe: spe(true, 600.0, 62, ""), band: "15m".try_into().unwrap(), lp_off: false }),
+            ("t4-alarm.png", "High SWR alarm", Tx { lp: lp(410.0, 520.0, 2.6, "HIGH SWR"), spe: spe(true, 400.0, 55, ""), band: "10m".try_into().unwrap(), lp_off: false }),
+            ("t5-spe-warn.png", "SPE warning (grey)", Tx { lp: lp(560.0, 700.0, 1.2, ""), spe: spe(true, 550.0, 44, "SPE: tune, no power"), band: "17m".try_into().unwrap(), lp_off: false }),
+            ("t6-spe-error.png", "SPE error (red)", Tx { lp: lp(300.0, 410.0, 1.4, ""), spe: spe_err(290.0, 51, "SPE: SWR too high"), band: "12m".try_into().unwrap(), lp_off: false }),
         ];
         let mut sheet = Canvas::new(txs.len() * tw, th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, t)) in txs.iter().enumerate() {
@@ -534,6 +534,8 @@ fn main() {
             Row { icon: "\u{f06e}", title: "Centre readout", value: Some("SNR") },
             Row { icon: "\u{f06e}", title: "Brightness", value: Some("80%") },
             Row { icon: "\u{f0f3}", title: "Haptics", value: Some("On") },
+            Row { icon: "\u{f0e7}", title: "LP-700 meter", value: Some("On") },
+            Row { icon: "\u{f0e7}", title: "SPE amp", value: Some("Off") },
             Row { icon: "\u{f070}", title: "Screen saver", value: Some("Dim") },
             Row { icon: "\u{f079}", title: "Saver after", value: Some("2 min") },
             Row { icon: "\u{f079}", title: "Off after", value: Some("Auto") },
@@ -545,6 +547,8 @@ fn main() {
         let shots: Vec<(&str, &str, Draw)> = vec![
             ("m1-menu.png", "Menu (cog)", Box::new(|f: &mut Canvas| m::roller(f, "C O N T R O L L E R", ACCENT2, &rows, 0, 3, rows.len(), "OPEN"))),
             ("m2-menu-scrolled.png", "Menu, knob turned to the end (Close)", Box::new(|f: &mut Canvas| m::roller(f, "C O N T R O L L E R", ACCENT2, &rows, 0, rows.len() - 1, rows.len(), "CLOSE"))),
+            ("m21-lp700.png", "Menu: LP-700 meter row", Box::new(|f: &mut Canvas| m::roller(f, "F L E X   T R X", ACCENT2, &rows, 0, 8, rows.len(), "OPEN"))),
+            ("m22-spe.png", "SPE amp sheet", Box::new(|f: &mut Canvas| m::sheet(f, "SPE amp", ACCENT2, &["On", "Off"], Some(1)))),
             ("m3-background.png", "Background sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background", ACCENT2, &["Off", "Waterfall", "Spectrum", "Both"], Some(3)))),
             ("m4-saver.png", "Screen saver sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Screen saver", ACCENT2, &["Dim", "Screen off", "Dim, then\noff", "Spectrum\noff", "Never"], Some(0)))),
             ("m5-speed.png", "Background speed sheet", Box::new(|f: &mut Canvas| m::sheet(f, "Background speed", ACCENT2, &["Battery\n5/s", "Smooth\n10/s"], Some(0)))),

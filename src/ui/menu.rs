@@ -14,6 +14,7 @@ use super::Ui;
 use crate::{
     display::{Frame, Panel},
     hw::{self, EVENTS, Event},
+    meters,
     radio::{self, uber},
     settings::Settings,
     shared,
@@ -66,7 +67,10 @@ const RECV: usize = 15;
 const VPN: usize = 16;
 /// Every mode: the Wi-Fi network (before Restart).
 const WIFI: usize = 17;
-const N_ITEMS: usize = 18;
+/// Every mode: the TX screen's two meter feeds (after Haptics).
+const LP: usize = 18;
+const SPE: usize = 19;
+const N_ITEMS: usize = 20;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -87,6 +91,8 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f028}", "Choose receiver"),
     ("\u{f1eb}", "VPN tunnel"),
     ("\u{f1eb}", "Wi-Fi"),
+    ("\u{f0e7}", "LP-700 meter"),
+    ("\u{f0e7}", "SPE amp"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -112,6 +118,7 @@ fn choices(item: usize) -> &'static [&'static str] {
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
         RESTART => &["Cancel", "Restart", "Wi-Fi\nsetup"],
         VPN => &["Off", "Auto", "Always"],
+        LP | SPE => &["On", "Off"],
         _ => &[],
     }
 }
@@ -134,6 +141,8 @@ fn current(item: usize, s: &Prefs) -> Option<usize> {
         OFF_AFTER => OFF_SECS.iter().position(|v| *v == s.saver_off_secs).unwrap_or_else(|| nearest(&OFF_SECS, s.saver_off_secs)),
         SLEEP => SLEEP_MINS.iter().position(|v| *v == s.sleep_mins).unwrap_or_else(|| nearest(&SLEEP_MINS, s.sleep_mins)),
         VPN => s.wg_mode.min(2) as usize,
+        LP => !s.lp700_on as usize,
+        SPE => !s.spe_on as usize,
         _ => return None,
     })
 }
@@ -150,6 +159,8 @@ fn set(item: usize, i: usize, s: &mut Prefs) {
         OFF_AFTER => s.saver_off_secs = OFF_SECS[i],
         SLEEP => s.sleep_mins = SLEEP_MINS[i],
         VPN => s.wg_mode = i as u8,
+        LP => s.lp700_on = i == 0,
+        SPE => s.spe_on = i == 0,
         _ => {}
     }
 }
@@ -189,6 +200,10 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
         }
         if i == SWITCH2 && (at == 0 || at == 3) {
             let _ = v.push(VPN);
+        }
+        if i == HAPTICS {
+            let _ = v.push(LP);
+            let _ = v.push(SPE);
         }
     }
     v
@@ -384,6 +399,8 @@ pub(super) struct Prefs {
     saver_off_secs: u16,
     sleep_mins: u16,
     wg_mode: u8,
+    lp700_on: bool,
+    spe_on: bool,
 }
 
 impl Prefs {
@@ -399,6 +416,8 @@ impl Prefs {
             saver_off_secs: s.saver_off_secs,
             sleep_mins: s.sleep_mins,
             wg_mode: s.wg_mode,
+            lp700_on: s.lp700_on,
+            spe_on: s.spe_on,
         }
     }
 
@@ -413,6 +432,8 @@ impl Prefs {
         s.saver_off_secs = self.saver_off_secs;
         s.sleep_mins = self.sleep_mins;
         s.wg_mode = self.wg_mode;
+        s.lp700_on = self.lp700_on;
+        s.spe_on = self.spe_on;
     }
 }
 
@@ -455,6 +476,8 @@ impl Ui {
         }
         self.bright = s.brightness.clamp(10, 100);
         hw::HAPTIC_ON.store(s.haptic, core::sync::atomic::Ordering::Relaxed);
+        meters::LP_ON.store(s.lp700_on, core::sync::atomic::Ordering::Relaxed);
+        meters::SPE_ON.store(s.spe_on, core::sync::atomic::Ordering::Relaxed);
         self.sv = (s.saver_mode, s.saver_secs.max(10), s.saver_off_secs, s.sleep_mins);
     }
 

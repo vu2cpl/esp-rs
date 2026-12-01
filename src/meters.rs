@@ -97,6 +97,19 @@ static STATE: Mutex<CriticalSectionRawMutex, RefCell<Meters>> = Mutex::new(RefCe
 /// The sockets are closed and opened again after.
 pub static PAUSE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// Each feed on or off (the dial menu's LP-700 / SPE amp rows). Off: the
+/// feed closes and doesn't reconnect, and its part of the TX screen goes.
+pub static LP_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+pub static SPE_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
+fn lp_on() -> bool {
+    LP_ON.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+fn spe_on() -> bool {
+    SPE_ON.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 fn paused() -> bool {
     PAUSE.load(core::sync::atomic::Ordering::Relaxed)
 }
@@ -273,9 +286,16 @@ impl From<embedded_io_async::ReadExactError<embassy_net::tcp::Error>> for End {
 
 /// Keep one server's feed going: connect, read text frames into `on_text`,
 /// reconnect with a growing pause. `set_up` marks the link up / down.
-async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), on_text: fn(&str), set_up: fn(bool)) -> ! {
+async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), on: fn() -> bool, on_text: fn(&str), set_up: fn(bool)) -> ! {
     let mut pause = 1u64;
     loop {
+        if !on() {
+            set_up(false);
+            while !on() {
+                Timer::after(Duration::from_millis(500)).await;
+            }
+            pause = 1;
+        }
         // Read each time: a new address on the settings page applies at the
         // next connect.
         let at = addr();
@@ -296,7 +316,7 @@ async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), o
         match sock.connect(IpEndpoint::new(IpAddress::Ipv4(ip), at.1)).await {
             Ok(()) => {
                 log::info!("{name}: connected");
-                let r = session(&mut sock, ip, at.1, on_text, set_up).await;
+                let r = session(&mut sock, ip, at.1, on, on_text, set_up).await;
                 log::warn!("{name}: feed ended: {r:?}");
                 pause = 1;
             }
@@ -304,7 +324,7 @@ async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), o
         }
         sock.abort();
         set_up(false);
-        if paused() {
+        if paused() || !on() {
             pause = 1;
             continue;
         }
@@ -313,7 +333,7 @@ async fn feed(stack: Stack<'static>, name: &str, addr: fn() -> ([u8; 4], u16), o
     }
 }
 
-async fn session(sock: &mut TcpSocket<'_>, ip: Ipv4Address, port: u16, on_text: fn(&str), set_up: fn(bool)) -> Result<(), End> {
+async fn session(sock: &mut TcpSocket<'_>, ip: Ipv4Address, port: u16, on: fn() -> bool, on_text: fn(&str), set_up: fn(bool)) -> Result<(), End> {
     // No Origin header: both servers refuse only a mismatched Origin.
     let mut req: String<200> = String::new();
     let _ = write!(
@@ -338,7 +358,7 @@ async fn session(sock: &mut TcpSocket<'_>, ip: Ipv4Address, port: u16, on_text: 
     loop {
         let mut h = [0u8; 2];
         let wait_pause = async {
-            while !paused() {
+            while !paused() && on() {
                 Timer::after(Duration::from_millis(50)).await;
             }
         };
@@ -398,10 +418,10 @@ async fn pong(sock: &mut TcpSocket<'_>, data: &[u8]) -> Result<(), End> {
 
 pub async fn run_lp700(stack: Stack<'static>) -> ! {
     let addr = || crate::shared::with_settings(|s| parse_addr(&s.lp700_host, LP700));
-    feed(stack, "lp700", addr, on_lp700, |up| update(|m| m.lp_up = up)).await
+    feed(stack, "lp700", addr, lp_on, on_lp700, |up| update(|m| m.lp_up = up)).await
 }
 
 pub async fn run_spe(stack: Stack<'static>) -> ! {
     let addr = || crate::shared::with_settings(|s| parse_addr(&s.spe_host, SPE));
-    feed(stack, "spe", addr, on_spe, |up| update(|m| m.spe_up = up)).await
+    feed(stack, "spe", addr, spe_on, on_spe, |up| update(|m| m.spe_up = up)).await
 }
