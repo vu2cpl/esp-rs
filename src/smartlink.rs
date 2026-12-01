@@ -197,6 +197,16 @@ pub fn set_lan(name: &str) {
     });
 }
 
+/// The SmartLink session is on the radio on the LAN (by name; false while
+/// that isn't known).
+pub fn current_is_lan() -> bool {
+    let cur = current();
+    LAN.lock(|l| {
+        let l = l.borrow();
+        !l.is_empty() && cur.trim().eq_ignore_ascii_case(l.trim())
+    })
+}
+
 /// How the Flex link uses SmartLink now: 0 off, 1 auto, 2 always; off
 /// while no token is set. On Auto, a chosen radio that is not the one on
 /// the LAN counts as Always: it can only be reached over SmartLink (Manoj

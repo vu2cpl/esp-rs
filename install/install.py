@@ -501,7 +501,7 @@ def questions(settings_only):
             except OSError as e:
                 say(f"  Can't read it: {e}")
         if not wg.get("wg_addr"):
-            wg["wg_addr"] = ask_fit("wg_addr", "Dial's tunnel address (Address, e.g. 192.168.4.20/32)")
+            wg["wg_addr"] = ask_fit("wg_addr", "Dial's tunnel address (Address, e.g. 10.8.0.2/32)")
         if not wg.get("wg_key"):
             wg["wg_key"] = ask_secret_fit("wg_key", "Dial's private key (PrivateKey)")
         if not wg.get("wg_peer"):

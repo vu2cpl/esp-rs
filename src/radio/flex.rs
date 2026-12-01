@@ -210,6 +210,12 @@ pub static HANDLE: AtomicU32 = AtomicU32::new(0);
 /// audio socket follows it (`flexaudio.rs`).
 pub static VIA_TUN: AtomicBool = AtomicBool::new(false);
 
+/// The dial is on a Flex other than the one on the LAN (another radio of
+/// the SmartLink account): the shack's LP-700 and SPE aren't on it.
+pub fn other_radio() -> bool {
+    matches!(super::mode_now(), 0 | 3) && VIA_WAN.load(Ordering::Relaxed) && !crate::smartlink::current_is_lan()
+}
+
 pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut LinkMem) -> ! {
     let LinkMem { rx, line, sl, trd, twr, tscr } = mem;
     // The path to try next (Auto: the next one after a failure).

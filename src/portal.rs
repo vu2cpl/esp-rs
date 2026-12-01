@@ -26,8 +26,8 @@ use crate::{
 };
 
 pub const AP_PASS: &str = "vu2cpl1234";
-/// Not the ESP default 192.168.4.1: the shack's Radio WireGuard VPN is
-/// 192.168.4.0/24, so a phone with that VPN up sent the page to the gateway.
+/// Not the ESP default 192.168.4.1: a phone with a VPN on 192.168.4.0/24 up
+/// sent the page to that VPN's gateway instead.
 /// 192.168.71.0/24 is unused in the shack (vlan-setup address plan).
 pub const AP_IP: Ipv4Address = Ipv4Address::new(192, 168, 71, 1);
 pub const AP_IP_STR: &str = "192.168.71.1";
@@ -371,7 +371,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     }
     let _ = p.push_str("<label>Dial's tunnel address <small>(Address in its config)</small><input name=wg_addr maxlength=24 value=\"");
     esc(p, &st.wg_addr);
-    let _ = p.push_str("\" placeholder=\"192.168.4.20/32\"></label><label>Dial's private key <small>(PrivateKey)</small><input name=wg_key type=password autocomplete=off maxlength=48 placeholder=\"");
+    let _ = p.push_str("\" placeholder=\"10.8.0.2/32\"></label><label>Dial's private key <small>(PrivateKey)</small><input name=wg_key type=password autocomplete=off maxlength=48 placeholder=\"");
     let _ = p.push_str(if st.wg_key.is_empty() { "" } else { "(unchanged)" });
     let _ = p.push_str("\"></label><label>Server's public key <small>(PublicKey under [Peer])</small><input name=wg_peer maxlength=48 value=\"");
     esc(p, &st.wg_peer);
@@ -379,7 +379,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     let _ = p.push_str(if st.wg_psk.is_empty() { "" } else { "(unchanged)" });
     let _ = p.push_str("\"></label><label>Server <small>(Endpoint)</small><input name=wg_endpoint maxlength=64 value=\"");
     esc(p, &st.wg_endpoint);
-    let _ = p.push_str(if crate::SITE { "\" placeholder=\"vpn.example.net:51820\"></label></fieldset>" } else { "\" placeholder=\"vu2cpl.ddns.net:51821\"></label></fieldset>" });
+    let _ = p.push_str("\" placeholder=\"vpn.example.net:51820\"></label></fieldset>");
     // SmartLink: the Flex link away from home without the VPN
     // (`crate::smartlink`). The token is a refresh token from a sign-in on
     // the Mac; the account password never comes to the dial.
@@ -393,7 +393,7 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
     }
     let _ = p.push_str("<label>Radio <small>(its SmartLink name, serial or callsign; blank = the account's first radio)</small><input name=sl_radio maxlength=24 value=\"");
     esc(p, &st.sl_radio);
-    let _ = p.push_str("\" placeholder=\"6600\"></label>");
+    let _ = p.push_str("\" placeholder=\"radio name\"></label>");
     let _ = p.push_str(if crate::SITE {
         "<label>Account token <small>(from <code>python3 install.py --smartlink</code>, which asks for the FlexRadio account and prints it; type none to remove)</small>"
     } else {

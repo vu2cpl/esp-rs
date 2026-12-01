@@ -666,7 +666,7 @@ fn main() {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
                     Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("192.168.1.10") },
-                    Row { icon: "\u{f028}", title: "VU2CPL", value: Some("0 km  vu2cpl.ddns.net:8873") },
+                    Row { icon: "\u{f028}", title: "VU2CPL", value: Some("0 km  rx.example.net:8873") },
                     Row { icon: "\u{f028}", title: "VU3ZNG\tin use", value: Some("29 km  rf.siritech.net") },
                     Row { icon: "\u{f028}", title: "VU3ZNG", value: Some("259 km  rx.siritech.net") },
                     Row { icon: "\u{f028}", title: "VU2OHM", value: Some("281 km  136.185.17.232:8073") },

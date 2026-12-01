@@ -215,7 +215,7 @@ fn shack() {
     }
     let (sink, sink_port) = get("DRY_SINK").split_once(':').map(|(a, b)| (a.to_string(), b.parse::<u16>().unwrap_or(9999))).unwrap_or_default();
     let out = format!(
-        "pub const UBERSDR: &str = {:?};\npub const OWRX: &str = {:?};\npub const METERS: [u8; 4] = {:?};\npub const DRY_SINK: ([u8; 4], u16) = ({:?}, {});\npub const LOCATOR: &str = {:?};\npub const CALLSIGN: &str = {:?};\n",
+        "pub const UBERSDR: &str = {:?};\npub const OWRX: &str = {:?};\npub const METERS: [u8; 4] = {:?};\npub const DRY_SINK: ([u8; 4], u16) = ({:?}, {});\npub const LOCATOR: &str = {:?};\npub const CALLSIGN: &str = {:?};\npub const WG_ENDPOINT: &str = {:?};\npub const SL_RADIO: &str = {:?};\n",
         get("UBERSDR"),
         get("OWRX"),
         ip(&get("METERS")),
@@ -223,6 +223,8 @@ fn shack() {
         sink_port,
         get("LOCATOR"),
         get("CALLSIGN"),
+        get("WG_ENDPOINT"),
+        get("SL_RADIO"),
     );
     let dir = std::env::var("OUT_DIR").unwrap();
     std::fs::write(format!("{dir}/shack.rs"), out).unwrap();

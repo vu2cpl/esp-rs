@@ -199,12 +199,12 @@ impl Default for Settings {
             wg_key: String::new(),
             wg_peer: String::new(),
             wg_psk: String::new(),
-            // The shack's tunnel; a site sets its own.
-            wg_endpoint: if crate::SITE { String::new() } else { s("vu2cpl.ddns.net:51821") },
+            // shack.env's tunnel (empty in a site build: the site sets its own).
+            wg_endpoint: s(crate::shack::WG_ENDPOINT),
             sl_mode: 1,
             sl_token: String::new(),
-            // Blank: the account's first radio.
-            sl_radio: if crate::SITE { String::new() } else { s("6600") },
+            // shack.env's radio; blank: the account's first radio.
+            sl_radio: s(crate::shack::SL_RADIO),
         }
     }
 }

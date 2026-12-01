@@ -258,7 +258,7 @@ time is saved). Logged as "spectrum slowed" / "fps=2" and back.
 
 The dial has its own WireGuard client, so Flex TRX (and Controller) work
 over any internet connection, the phone's hotspot included. It connects to
-the shack's **Radio VPN** (`vu2cpl.ddns.net:51821`, which reaches only the
+the shack's **Radio VPN** (`<ddns-host>:<port>`, which reaches only the
 Flex and the dashboard) as a peer of its own.
 
 - **Setup page → VPN tunnel:** Off, **Auto** (the dial tries the radio
@@ -283,7 +283,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 6400).
 
 - **Setup page → SmartLink:** Off, **Auto** (default) or Always; the radio
-  (its SmartLink name, serial or callsign, default `6600`); the account
+  (its SmartLink name, serial or callsign; the shack build's default is
+  `SL_RADIO` in `shack.env`); the account
   token (the refresh token from `rx-hub smartlink-login`, in
   `~/projects/rx-hub/smartlink.token`; never shown back, type `none` to
   remove it).
@@ -487,11 +488,14 @@ espup install --targets esp32s3
 ```
 
 **The shack build's home addresses** (UberSDR, OpenWebRX, the meters'
-Pi, the callsign and locator defaults) are not in the source: `build.rs`
+Pi, the callsign and locator defaults, the VPN endpoint and the
+SmartLink radio) are not in the source: `build.rs`
 reads them from `shack.env` (not in git). Copy
 [`shack.env.example`](shack.env.example) to `shack.env` and fill it in;
 without it the shack build behaves as if those settings were blank. The
-site build (`--features site`) doesn't use it.
+site build (`--features site`) doesn't use it. Nothing of one shack is
+written into the code: names, addresses, radios and the like come from
+`shack.env` or the setup page.
 
 Build and flash (picks the port from a menu, never pinned):
 

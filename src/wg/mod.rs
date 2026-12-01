@@ -2,8 +2,8 @@
 //! from home: the dial's own WireGuard client (2026-11-26).
 //!
 //! The server is the shack's **Radio VPN** on the UniFi gateway,
-//! `vu2cpl.ddns.net:51821` (192.168.4.0/24; reaches the Flex .148 and the
-//! dashboard only). The dial is one of its peers: its private key, its
+//! `<ddns-host>:<port>` (shack.env `WG_ENDPOINT`; reaches only the Flex
+//! and the dashboard). The dial is one of its peers: its private key, its
 //! tunnel address and the server's public key are set on the setup page.
 //!
 //! How it fits together:
@@ -297,8 +297,8 @@ pub fn refresh() {
     MODE.store(if Config::of(&st).is_some() { st.wg_mode.min(2) } else { 0 }, Ordering::Relaxed);
 }
 
-/// The tunnel stack's own address, from the setting (`192.168.4.20` or
-/// `192.168.4.20/32` as UniFi writes it).
+/// The tunnel stack's own address, from the setting (`10.8.0.2` or
+/// `10.8.0.2/32` as UniFi writes it).
 pub fn address(st: &crate::settings::Settings) -> Option<Ipv4Address> {
     st.wg_addr.split('/').next()?.trim().parse().ok()
 }

@@ -57,8 +57,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   `hw::i2c_task` now polls the chip every 100 ms while a finger is down.
   Not yet confirmed on the board.
 - **Setup hotspot is 192.168.71.1**, not the ESP default 192.168.4.1:
-  the shack's Radio WireGuard VPN is 192.168.4.0/24, and with it up the
-  phone sent 192.168.4.1 to an nginx in the shack instead of the dial.
+  a phone with a VPN on 192.168.4.0/24 up sent 192.168.4.1 to that
+  VPN's side instead of the dial.
 - 2026-11-24: second flash (5 s hold), settings cleared, setup screen shown
   again. After a reset the USB port sometimes vanishes for a while; check
   the screen rather than assuming a crash.
@@ -1140,6 +1140,27 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       **To do on the 6600:** RF and tune power, Filter width, RX / TX
       antenna. Idea: ignore the radio's echo for ~1 s after a knob step so
       the number doesn't jump while the radio catches up.
+    - **No shack values in the code** (2026-12-02; Manoj: "dont make it
+      hardcoded", "never hardcode anything on the public repo"): the shack
+      build's default VPN endpoint and SmartLink radio were literals in
+      `settings.rs` (and the DDNS host in OWRX's "own box" check, the setup
+      page's placeholders, comments, README / HANDOVER and a render
+      sample). They now come from `shack.env` (`WG_ENDPOINT`, `SL_RADIO`,
+      in `shack.env.example`); OWRX's own-box check uses `WG_ENDPOINT`'s
+      host; docs say `<ddns-host>:<port>`, the VPN subnet and the Flex's
+      address are gone. The site image was checked to carry no DDNS name.
+      The old values are still in the git history (rewriting it is
+      Manoj's call).
+    - **Shack meters only on the LAN radio** (2026-12-02; Manoj: the SPE
+      in Operate "stopped me from changing power at 6400 ... thats not
+      correct", "make it spe on lan"): `meters::lp_live` / `spe_live` are
+      false while `flex::other_radio()`: a Flex mode over SmartLink on a
+      radio whose name isn't the one learned on the LAN
+      (`smartlink::current_is_lan`). So no "SPE in OPERATE" line and no
+      LP-700 / SPE power on another account radio; on the LAN or the VPN
+      they count as before. Also: the menu ignores the radio's rfpower /
+      tunepower reports for 1 s after a knob step (`rig::HOLD`), so a late
+      reply doesn't make the number jump back.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -1202,7 +1223,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     then Manoj chose "Publish shack too": shack.json + esp-dial-shack-0.2.2.bin
     (vu2cpl.github.io 7e3fc8e, SHA-256 identical online). The shack image
     holds no secrets (keys and tokens are only in the dial's settings) but
-    does hold shack LAN addresses and vu2cpl.ddns.net:51821. Core 0
+    does hold shack LAN addresses and <ddns-host>:<port>. Core 0
     `.stack`: shack 18,544 B, site 20,264 B.
   - **2026-12-01, TX screen: back to RX at once, LED ring, SPE words,
     meter addresses (flashed; Manoj: "works" for the TX/RX switch):**
@@ -1338,7 +1359,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     - **Band row** (OWRX only): the `profiles` message (`sdr|profile` ids,
       names), current = `sdr_id|profile_id` from config. Picking one sends
       `selectprofile`, allowed only on the shack box (host <ubersdr-host>
-      or vu2cpl.ddns.net) or when `clients` <= 1, else LOCKED. Shack box
+      or <ddns-host>) or when `clients` <= 1, else LOCKED. Shack box
       has 8 bands. Switching not yet tried from the dial.
     - **FM stutter:** at 24 kHz HD audio FM came to 30.4 kB/s (waterfall
       18.4 of it); on <home-wifi> at -85 dBm the dial fell behind and
@@ -1379,7 +1400,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         whole frame = 96 / 252 KB in 8 s. `ws_send` now builds the frame
         in place in `frame` (PSRAM) and writes it once. Tested:
         "siritech plays too".
-      - `vu2cpl.ddns.net:8873` is listed as http:// and answers 308 to
+      - `<ddns-host>:8873` is listed as http:// and answers 308 to
         https://: `upgrade()` follows a 3xx to https:// once.
       - The Band list was opened while not connected (only Back showed):
         it now shows "No bands yet" (render `m32`). Band switching tested
@@ -1726,7 +1747,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     in-flight packets), down after 35 s silent or 180 s unrekeyed; the
     `tunnel` future boxed on the heap. Settings `wg_mode` (0 off, 1 auto
     default, 2 always; off while keys are missing), `wg_addr`, `wg_key`,
-    `wg_peer`, `wg_psk`, `wg_endpoint` (default vu2cpl.ddns.net:51821);
+    `wg_peer`, `wg_psk`, `wg_endpoint` (default: shack.env `WG_ENDPOINT`);
     setup page fieldset "VPN tunnel" (keys never echoed; PSK "none"
     clears); dial menu row "VPN tunnel" on the Flex screens (`VPN` item,
     sheet Off/Auto/Always). `flex.rs`: Auto tries direct (6 s) then the
@@ -1749,7 +1770,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     every 2 min). Flex TRX receive is ~200 kB/s: ~10% of core 0. The test
     task cost 1.8 KB of core 0 stack (18.5 -> 16.7 KB): the real client
     must keep its buffers in PSRAM. Manoj chose the **Radio VPN,
-    vu2cpl.ddns.net:51821** (192.168.4.0/24, Flex .148 + dashboard only;
+    <ddns-host>:<port>** (the VPN subnet, the Flex + dashboard only;
     :51820 is Admin, full access). Not built yet; needs a peer for the
     dial created in UniFi, its key entered on the setup page.
   - **2026-11-26 late, the 5 s hold never reached setup mode (fixed,

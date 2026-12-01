@@ -202,19 +202,24 @@ pub struct Power {
 /// The radio's meters count as present this long after their last packet.
 const RADIO_FRESH: Duration = Duration::from_secs(3);
 
+/// Both: not while the dial is on another radio of the SmartLink account
+/// (the shack's LP-700 and SPE are on the radio on the LAN only; Manoj
+/// 2026-12-02, the SPE's Operate showed against the 6400).
+///
 /// The LP-700 itself answers, not only its server (which stays connected
 /// with the meter switched off; Manoj's test 2026-12-02): a reading in the
 /// last 3 s, or its last reading has power in it (the server holds back
 /// readings within 0.5 W of the last, so a steady carrier sends nothing).
 pub fn lp_live(m: &Meters) -> bool {
-    m.lp_up
+    !crate::radio::flex::other_radio()
+        && m.lp_up
         && (m.lp_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
             || ((m.avg > RF_W || m.peak > RF_W) && m.lp_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60))))
 }
 
 /// The amp answers its server (and the server is connected).
 pub fn spe_live(m: &Meters) -> bool {
-    m.spe_up && m.spe_alive
+    !crate::radio::flex::other_radio() && m.spe_up && m.spe_alive
 }
 
 /// The power reading to show: the LP-700 when the meter answers, else the

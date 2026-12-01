@@ -100,7 +100,9 @@ pub fn band_now() -> String<28> {
 /// nobody else listening.
 pub fn may_switch() -> bool {
     let srv = Server::current();
-    let own = srv.host == Server::parse_owrx("").host || srv.host.ends_with("vu2cpl.ddns.net");
+    // shack.env's public name (the VPN endpoint's host) reaches the box too.
+    let public = crate::shack::WG_ENDPOINT.rsplit_once(':').map_or(crate::shack::WG_ENDPOINT, |(h, _)| h);
+    let own = srv.host == Server::parse_owrx("").host || (!public.is_empty() && srv.host.ends_with(public));
     own || CLIENTS.load(Ordering::Relaxed) <= 1
 }
 
