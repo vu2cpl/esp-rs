@@ -1162,7 +1162,27 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       failing, while HA, LP-700, SPE, the VPN and Flex start together;
       it recovered on its own. A 12 KB OWRX config message is cut to the
       8 KB frame (works: centre and rate come in a later message).
-    - Renders `u7`, `m6` (five choices), `m27`-`m31`.
+    - Renders `u7`, `m6` (five choices), `m27`-`m32`.
+    - **Same day, after the first test** (Manoj: "unable to change rx
+      consistently. unable to see bands list"):
+      - HTTPS receivers (rf.siritech.net, rxhb.hmpepca.com, …) dropped
+        the link right after the 101. Cause: the stack fix had sent WS
+        frames in 32-byte pieces, and their proxies reset on that.
+        Reproduced from the Mac (`mimic.py` in scratch): pieces = reset,
+        whole frame = 96 / 252 KB in 8 s. `ws_send` now builds the frame
+        in place in `frame` (PSRAM) and writes it once. Tested:
+        "siritech plays too".
+      - `vu2cpl.ddns.net:8873` is listed as http:// and answers 308 to
+        https://: `upgrade()` follows a 3xx to https:// once.
+      - The Band list was opened while not connected (only Back showed):
+        it now shows "No bands yet" (render `m32`). Band switching tested
+        on the shack box: "bands switch works now".
+      - Choosing a receiver while an HTTPS link was opening panicked
+        ("memory allocation of 4096 bytes failed" in `SectorBuf::new`,
+        settings save). The save's sector buffer must be internal RAM
+        (the flash write turns the cache off), and a static 4 KB would
+        come off core 0's stack. Now: no block -> nothing written,
+        `settings::NO_MEM`, the save task retries every 2 s for a minute.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1571,9 +1591,7 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    "nothing to do". The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
-9. OWRX Receiver: try **Band** switching from the dial (shack box, FM
-   BC); try public receivers away from home (TLS ones like
-   rf.siritech.net); the 12 KB config message is cut at 8 KB; the
+9. OWRX Receiver: try public receivers away from home; the 12 KB config message is cut at 8 KB; the
    start-up memory crunch (heap 1.4 KB, Wi-Fi tx no-mem for ~1 min after
    boot on <home-wifi>); core 0 stack margin is ~3 KB at boot: HA's
    7.2 KB `ha::STATE` to PSRAM would give lasting room. Audio first is

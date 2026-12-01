@@ -74,7 +74,15 @@ pub async fn save_task() -> ! {
         while !restart && crate::radio::uber::VIA_BLE.load(core::sync::atomic::Ordering::Relaxed) {
             embassy_time::Timer::after(embassy_time::Duration::from_secs(2)).await;
         }
-        let ok = save_settings(settings());
+        let mut ok = save_settings(settings());
+        // No 4 KB free on the heap: try again for up to a minute (the
+        // setting is in use already; only the flash copy waits).
+        let mut tries = 0;
+        while !ok && crate::settings::NO_MEM.swap(false, core::sync::atomic::Ordering::Relaxed) && tries < 30 {
+            tries += 1;
+            embassy_time::Timer::after(embassy_time::Duration::from_secs(2)).await;
+            ok = save_settings(settings());
+        }
         log::info!("settings: saved {ok}");
         if RESTART.load(core::sync::atomic::Ordering::Relaxed) {
             log::info!("settings: restarting");

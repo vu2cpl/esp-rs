@@ -594,7 +594,8 @@ impl Ui {
             Menu::List => order(where_now()).len(),
             Menu::Receivers => recv_len(),
             Menu::Wifi => wifi_rows().len(),
-            Menu::Bands => 1 + owrx::bands().len(),
+            // With no bands yet, one row says so.
+            Menu::Bands => 1 + owrx::bands().len().max(1),
             _ => 0,
         }
     }
@@ -933,10 +934,15 @@ impl Ui {
                     };
                     let _ = r.push(Row { icon: "\u{f079}", title: t, value: Some(value) });
                 }
+                // Not connected yet, or a receiver that lists none.
+                if b.is_empty() {
+                    let _ = r.push(Row { icon: "\u{f071}", title: "No bands yet", value: Some("not connected to a receiver") });
+                }
                 let action = match b.get(sel.wrapping_sub(1)) {
                     _ if sel == 0 => "BACK",
                     Some((_, true)) => "IN USE",
                     Some(_) if free => "SWITCH",
+                    None => "WAIT",
                     _ => "LOCKED",
                 };
                 m::roller(fb, "B A N D S", ACCENT2, &r, 0, sel, r.len(), action)

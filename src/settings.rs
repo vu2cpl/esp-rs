@@ -6,7 +6,7 @@
 //! from the setup portal (shack rule: captive portal, never compile-time
 //! secrets).
 
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -360,7 +360,8 @@ impl Settings {
     /// The newest valid copy (see [`SLOTS`]); the defaults if there is none.
     pub fn load(flash: &mut FlashStorage<'_>) -> Self {
         let mut best: Option<(u32, usize, Settings)> = None;
-        let mut sector = SectorBuf::new();
+        // At boot the heap is nearly empty: a failure here is a real bug.
+        let Some(mut sector) = SectorBuf::new() else { panic!("settings: no 4 KB for reading") };
         for slot in 0..SLOTS {
             if let Some((seq, st)) = read_slot(flash, slot, &mut sector)
                 && best.as_ref().is_none_or(|b| seq > b.0)
@@ -395,7 +396,14 @@ impl Settings {
         // word-aligned, and the old code also kept two 2 KB copies of the
         // text there: about 8 KB, which overflowed core 0's stack once the
         // WireGuard client had taken its share (2026-11-27).
-        let mut sector = SectorBuf::new();
+        // With an HTTPS link opening, the heap can lack one free 4 KB block
+        // (a panic and restart on 2026-12-01). Then nothing is written and
+        // the save task tries again ([`NO_MEM`]).
+        let Some(mut sector) = SectorBuf::new() else {
+            NO_MEM.store(true, Ordering::Relaxed);
+            log::warn!("settings: no 4 KB free for the save, trying again");
+            return false;
+        };
         let buf = sector.bytes();
         let len = {
             let mut w = SliceWriter { buf: &mut buf[HEAD..HEAD + MAX], len: 0 };
@@ -431,12 +439,23 @@ impl Settings {
     }
 }
 
-/// One flash sector, word-aligned, on the heap.
+/// The last save found no 4 KB free on the heap (nothing was written).
+pub static NO_MEM: AtomicBool = AtomicBool::new(false);
+
+/// One flash sector, word-aligned, on the heap (internal RAM: the flash
+/// write turns the cache off, so PSRAM can't be the source).
 struct SectorBuf(Box<[u32; SLOT_BYTES as usize / 4]>);
 
 impl SectorBuf {
-    fn new() -> Self {
-        SectorBuf(Box::new([0u32; SLOT_BYTES as usize / 4]))
+    /// None when the heap has no free block that big.
+    fn new() -> Option<Self> {
+        let layout = core::alloc::Layout::new::<[u32; SLOT_BYTES as usize / 4]>();
+        // SAFETY: the layout is not zero-sized; a non-null result is a
+        // zeroed block of exactly that layout, which Box then owns.
+        unsafe {
+            let p = alloc::alloc::alloc_zeroed(layout) as *mut [u32; SLOT_BYTES as usize / 4];
+            (!p.is_null()).then(|| SectorBuf(Box::from_raw(p)))
+        }
     }
     fn bytes(&mut self) -> &mut [u8] {
         // SAFETY: u32 has no padding; the slice covers exactly the array.

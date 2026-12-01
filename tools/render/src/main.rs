@@ -656,6 +656,13 @@ fn main() {
                 ];
                 m::roller(f, "B A N D S", ACCENT2, &r, 0, 1, r.len(), "LOCKED")
             })),
+            ("m32-owrx-bands-none.png", "OWRX bands before the receiver has sent any", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f071}", title: "No bands yet", value: Some("not connected to a receiver") },
+                ];
+                m::roller(f, "B A N D S", ACCENT2, &r, 0, 1, r.len(), "WAIT")
+            })),
             ("m29-released-owrx.png", "Disconnected (OWRX Receiver)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, "The OpenWebRX slot is free"))),
             ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
                 let r = [

@@ -256,43 +256,26 @@ pub(super) async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, me
     }
     let RecvMem { rx: rbuf, tx: tbuf, frame, codes, tls, .. } = mem;
     let mut sock = Conn::open(stack, srv, &mut rbuf[..], &mut tbuf[..], tls).await?;
-    // The request and the reply's head go through `frame` (PSRAM): held
-    // across awaits on the task's own buffers, they came off core 0's
-    // stack (the task's future lives in .bss), and 1.4 KB more of it
-    // overflowed that stack at boot (2026-12-01).
-    let n = {
-        let mut w = Buf { b: &mut frame[..], n: 0 };
-        let _ = write!(
-            w,
-            "GET {}/ws/ HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Key: a25vYi1kaWFsLW93cngxMg==\r\nSec-WebSocket-Version: 13\r\n\r\n",
-            srv.path,
-            srv.host_header(),
-            audio::UA
-        );
-        w.n
-    };
-    sock.write_all(&frame[..n]).await?;
-    let mut n = 0;
-    while !frame[..n].ends_with(b"\r\n\r\n") {
-        if n == 2048 {
+    // A box behind a proxy may send plain-HTTP visitors on to HTTPS (the
+    // list has some as http://): follow it once, same host and port.
+    if upgrade(&mut sock, srv, frame).await? {
+        sock.close().await;
+        let mut s2 = srv.clone();
+        s2.tls = true;
+        log::info!("owrx: {} wants HTTPS, going there", srv.host);
+        sock = Conn::open(stack, &s2, &mut rbuf[..], &mut tbuf[..], tls).await?;
+        if upgrade(&mut sock, &s2, frame).await? {
             return Err(End::Refused);
         }
-        sock.read_exact(&mut frame[n..n + 1]).await?;
-        n += 1;
     }
-    if !frame[..n].starts_with(b"HTTP/1.1 101") {
-        log::warn!("owrx: upgrade refused: {:?}", core::str::from_utf8(&frame[..n.min(120)]).unwrap_or("?"));
-        return Err(End::Refused);
-    }
-    ws_send(&mut sock, 0x1, b"SERVER DE CLIENT client=openwebrx.js type=receiver").await?;
+    ws_text(&mut sock, frame, b"SERVER DE CLIENT client=openwebrx.js type=receiver").await?;
     let n = {
         let mut m = Buf { b: &mut frame[..], n: 0 };
         let _ = write!(m, "{{\"type\":\"connectionproperties\",\"params\":{{\"output_rate\":{RATE},\"hd_output_rate\":{HD_RATE}}}}}");
         m.n
     };
-    ws_send(&mut sock, 0x1, &frame[..n]).await?;
-    ws_send(&mut sock, 0x1, b"{\"type\":\"dspcontrol\",\"action\":\"start\"}").await?;
+    ws_send(&mut sock, frame, 0x1, n).await?;
+    ws_text(&mut sock, frame, b"{\"type\":\"dspcontrol\",\"action\":\"start\"}").await?;
     log::info!("owrx: connected to {}{}", srv.host, srv.path);
 
     BANDS.lock(|b| {
@@ -304,7 +287,7 @@ pub(super) async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, me
     PICK.reset();
     let res = run(&mut sock, rx, frame, codes).await;
     audio::feed_end();
-    let _ = embassy_time::with_timeout(Duration::from_millis(300), ws_send(&mut sock, 0x8, &[])).await;
+    let _ = embassy_time::with_timeout(Duration::from_millis(300), ws_send(&mut sock, frame, 0x8, 0)).await;
     sock.close().await;
     res
 }
@@ -351,7 +334,7 @@ async fn run(sock: &mut Conn<'_>, rx: &mut Rx, frame: &mut [u8], codes: &mut [u8
                 let mut m = Buf { b: &mut frame[..], n: 0 };
                 let _ = write!(m, "{{\"type\":\"selectprofile\",\"params\":{{\"profile\":\"{id}\"}}}}");
                 let len = m.n;
-                ws_send(sock, 0x1, &frame[..len]).await?;
+                ws_send(sock, frame, 0x1, len).await?;
                 log::info!("owrx: band {id}");
             }
         }
@@ -376,7 +359,7 @@ async fn run(sock: &mut Conn<'_>, rx: &mut Rx, frame: &mut [u8], codes: &mut [u8
                     sql
                 );
                 let len = m.n;
-                ws_send(sock, 0x1, &frame[..len]).await?;
+                ws_send(sock, frame, 0x1, len).await?;
                 // A new frequency: the old floor no longer applies.
                 if sent.is_none_or(|s| s.offset != want.offset || s.mode != want.mode) {
                     floor = None;
@@ -414,6 +397,11 @@ async fn run(sock: &mut Conn<'_>, rx: &mut Rx, frame: &mut [u8], codes: &mut [u8
                 left -= n;
             }
             let m = &frame[..keep];
+            // A ping: answered with its own data, which is at frame[0..].
+            if opcode == 0x9 {
+                ws_send(sock, frame, 0xA, keep.min(125)).await?;
+                continue;
+            }
             match opcode {
                 0x2 if !m.is_empty() => match m[0] {
                     // Audio first: while it has been dropping out, the FFT
@@ -466,7 +454,6 @@ async fn run(sock: &mut Conn<'_>, rx: &mut Rx, frame: &mut [u8], codes: &mut [u8
                     log::warn!("owrx: close frame: {:?}", core::str::from_utf8(&m[2.min(keep)..]).unwrap_or("?"));
                     return Err(End::Closed);
                 }
-                0x9 => ws_send(sock, 0xA, &m[..keep.min(125)]).await?,
                 _ => {}
             }
         }
@@ -713,30 +700,73 @@ impl core::fmt::Write for Buf<'_> {
     }
 }
 
-/// Send one masked frame (up to 400 bytes), in small pieces: a whole
-/// frame held across the write sat in the task's future (`.bss`, i.e. off
-/// core 0's stack).
-async fn ws_send(sock: &mut Conn<'_>, opcode: u8, data: &[u8]) -> Result<(), End> {
+/// Send one masked frame (up to 400 bytes) whose data is at `buf[..n]`,
+/// built in place in `buf` (PSRAM) and written in ONE piece. Sent in
+/// 32-byte pieces (to keep it off core 0's stack), proxies in front of
+/// HTTPS receivers (rf.siritech.net, rxhb.hmpepca.com) dropped the link
+/// right after the upgrade; whole frames work (tested from the Mac,
+/// 2026-12-01).
+async fn ws_send(sock: &mut Conn<'_>, buf: &mut [u8], opcode: u8, n: usize) -> Result<(), End> {
     let mask = (Instant::now().as_ticks() as u32).wrapping_mul(2_654_435_761).to_le_bytes();
-    let n = data.len().min(400);
-    let mut head = [0u8; 8];
-    head[0] = 0x80 | opcode;
-    let hl = if n < 126 {
-        head[1] = 0x80 | n as u8;
-        2
+    let n = n.min(400).min(buf.len() - 8);
+    let hl = if n < 126 { 2 } else { 4 };
+    // The data moves up to make room for the header in front of it.
+    buf.copy_within(..n, hl + 4);
+    buf[0] = 0x80 | opcode;
+    if n < 126 {
+        buf[1] = 0x80 | n as u8;
     } else {
-        head[1] = 0x80 | 126;
-        head[2..4].copy_from_slice(&(n as u16).to_be_bytes());
-        4
-    };
-    head[hl..hl + 4].copy_from_slice(&mask);
-    sock.write_all(&head[..hl + 4]).await?;
-    let mut piece = [0u8; 32];
-    for (k, chunk) in data[..n].chunks(32).enumerate() {
-        for (i, b) in chunk.iter().enumerate() {
-            piece[i] = b ^ mask[(k * 32 + i) % 4];
-        }
-        sock.write_all(&piece[..chunk.len()]).await?;
+        buf[1] = 0x80 | 126;
+        buf[2..4].copy_from_slice(&(n as u16).to_be_bytes());
     }
+    buf[hl..hl + 4].copy_from_slice(&mask);
+    for (i, b) in buf[hl + 4..hl + 4 + n].iter_mut().enumerate() {
+        *b ^= mask[i % 4];
+    }
+    sock.write_all(&buf[..hl + 4 + n]).await?;
     Ok(())
+}
+
+/// The WebSocket upgrade. Ok(true): the server sends us to https://.
+/// The request and the reply's head go through `frame` (PSRAM): held
+/// across awaits on the task's own buffers they came off core 0's stack
+/// (the task's future lives in .bss), and 1.4 KB more of it overflowed
+/// that stack at boot (2026-12-01).
+async fn upgrade(sock: &mut Conn<'_>, srv: &Server, frame: &mut [u8]) -> Result<bool, End> {
+    let n = {
+        let mut w = Buf { b: &mut frame[..], n: 0 };
+        let _ = write!(
+            w,
+            "GET {}/ws/ HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Key: a25vYi1kaWFsLW93cngxMg==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            srv.path,
+            srv.host_header(),
+            audio::UA
+        );
+        w.n
+    };
+    sock.write_all(&frame[..n]).await?;
+    let mut n = 0;
+    while !frame[..n].ends_with(b"\r\n\r\n") {
+        if n == 2048 {
+            return Err(End::Refused);
+        }
+        sock.read_exact(&mut frame[n..n + 1]).await?;
+        n += 1;
+    }
+    if frame[..n].starts_with(b"HTTP/1.1 101") {
+        return Ok(false);
+    }
+    let head = core::str::from_utf8(&frame[..n]).unwrap_or("");
+    if !srv.tls && head.get(9..10) == Some("3") && head.contains("Location: https://") {
+        return Ok(true);
+    }
+    log::warn!("owrx: upgrade refused: {:?}", head.get(..n.min(120)).unwrap_or("?"));
+    Err(End::Refused)
+}
+
+/// A fixed text message, copied into `buf` and sent.
+async fn ws_text(sock: &mut Conn<'_>, buf: &mut [u8], s: &[u8]) -> Result<(), End> {
+    buf[..s.len()].copy_from_slice(s);
+    ws_send(sock, buf, 0x1, s.len()).await
 }
