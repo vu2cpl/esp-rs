@@ -88,6 +88,8 @@ const CLIENT_ID: &str = "6b6e6f62-6469-616c-2d76-753263706c01";
 
 #[derive(Clone, Copy, Default)]
 struct Slice {
+    /// A status line for it has come in this session.
+    seen: bool,
     /// Belongs to our own GUI client (TRX mode).
     mine: bool,
     /// The client that owns it (0 = not known).
@@ -231,6 +233,10 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, mem: &'static mut
             }
             continue;
         }
+        // No path works before Wi-Fi has an address: trying then failed
+        // the LAN at once ("NoRoute") and Auto moved on to SmartLink, even
+        // for the radio at home (2026-12-01).
+        stack.wait_config_up().await;
         // Directly, through the WireGuard tunnel, or over SmartLink (settings
         // wg_mode and sl_mode: off, auto = when the others fail, always).
         let (wg, slm) = (crate::wg::mode(), crate::smartlink::mode());
@@ -533,6 +539,8 @@ struct Conn {
     seq_udp: u32,
     udp_again: bool,
     seq_slices: u32,
+    /// The reply to `slice list`: the indices in use (bit n = slice n).
+    listed: Option<u8>,
     asked_pan: bool,
     /// The radio's TX audio source: `transmit dax=` as last reported.
     dax: Option<bool>,
@@ -592,6 +600,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
         seq_udp: 0,
         udp_again: false,
         seq_slices: 0,
+        listed: None,
         asked_pan: false,
         dax: None,
         dax_changed: false,
@@ -889,7 +898,10 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
                     c.seq_udp = c.seq;
                     send(w, &mut c.seq, &cmd).await?;
                 }
-                if c.trx && c.subscribed && !c.swept {
+                // (Only once the radio has reported every slice: run before
+                // that, on a slow start, it found nothing and never ran
+                // again, 2026-12-01.)
+                if c.trx && c.subscribed && !c.swept && slices_known(&c) {
                     // Once, when the statuses have settled: slices whose
                     // owner is no longer connected are ours from a session
                     // that ended without the clean-up above (power off, a
@@ -922,7 +934,26 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
                     // A session without a slice: with a panadapter, make
                     // one on it; without, ask for a panafall (a slice comes
                     // with it).
-                    if active_slice(&c.slices, true).is_none() && !c.slice_asked {
+                    // The dial uses one slice. Extra ones its client holds
+                    // (a new session gets the old session's back, and a slow
+                    // link once made it create more: all four were taken,
+                    // 2026-12-01) are removed; the active one is kept.
+                    // Never another client's.
+                    let known = slices_known(&c);
+                    if known && let Some(keep) = active_slice(&c.slices, true) {
+                        for i in 0..MAX_SLICES {
+                            if i != keep && c.slices[i].in_use && c.slices[i].mine {
+                                log::info!("flex: removing our extra slice {i}");
+                                c.slices[i].in_use = false;
+                                let mut cmd: String<24> = String::new();
+                                let _ = write!(cmd, "slice remove {i}");
+                                send(w, &mut c.seq, &cmd).await?;
+                            }
+                        }
+                    }
+                    // A new slice only once the radio has said which slices
+                    // exist and whose they are.
+                    if known && active_slice(&c.slices, true).is_none() && !c.slice_asked {
                         c.slice_asked = true;
                         if c.pan_id != 0 {
                             let hz = match LAST_HZ.load(Ordering::Relaxed) {
@@ -1223,6 +1254,13 @@ async fn handle_line(
                 // Reply to "slice list": the indices in use. Statuses for them
                 // follow from the subscription.
                 log::info!("flex: slices in use: {list}");
+                let mut mask = 0u8;
+                for n in list.split_ascii_whitespace().filter_map(|n| n.parse::<usize>().ok()) {
+                    if n < MAX_SLICES {
+                        mask |= 1 << n;
+                    }
+                }
+                c.listed = Some(mask);
             }
         }
         _ => {}
@@ -1238,6 +1276,7 @@ fn slice_status(rest: &str, c: &mut Conn) {
     }
     let (trx, handle) = (c.trx, c.handle);
     let s = &mut c.slices[idx];
+    s.seen = true;
     if let Some(h) = kv(body, "client_handle").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
         s.mine = h == handle;
         s.owner = h;
@@ -1270,6 +1309,12 @@ fn slice_status(rest: &str, c: &mut Conn) {
 
 /// The slice the GUI has active, else the lowest one in use. In TRX mode
 /// only our own client's slices count.
+/// The radio has answered `slice list`, and a status for each slice in it
+/// has come in (so `mine` is known for all of them).
+fn slices_known(c: &Conn) -> bool {
+    c.listed.is_some_and(|m| (0..MAX_SLICES).all(|i| m & (1 << i) == 0 || c.slices[i].seen))
+}
+
 fn active_slice(sl: &[Slice; MAX_SLICES], trx: bool) -> Option<usize> {
     let ok = |s: &Slice| s.in_use && (!trx || s.mine);
     sl.iter().position(|s| ok(s) && s.active).or_else(|| sl.iter().position(ok))

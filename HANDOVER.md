@@ -117,8 +117,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   **HA**. The bar is now five 48 px buttons, pitch 52, x 52..308 (was four
   60 px buttons), the same on every page. `src/ha.rs` polls
   `GET /api/states/<id>` per entity (works with a non-admin token;
-  `/api/template` needs admin) every 3 s while the page is shown, 30 s
-  otherwise, and calls `POST /api/services/<domain>/toggle|turn_on|press`
+  `/api/template` needs admin) every 3 s while the page is shown, not at all
+  otherwise (since 2026-12-01; a read as the page opens), and calls `POST /api/services/<domain>/toggle|turn_on|press`
   on a tap in y 100..255. Toggle shows the new state at once, then reads
   it back after 400 ms. Settings: `ha_host`, `ha_port` (8123), `ha_token`
   (blank on the form keeps the stored one), `ha_entities` (comma-separated
@@ -1307,6 +1307,24 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         through the shack's public address; before the heap fix its replies
         crawled (the dial made extra slices: all four were in use once). At
         home leave SmartLink on Auto (the LAN is used for the 6600).
+      - HA is now polled only while an HA page is on screen (Manoj asked);
+        off the page, none (was every 30 s).
+      - **One slice:** the dial removes extra slices its own client holds
+        (keeps the active one), creates one only after the radio has
+        answered `slice list` and sent a status for each slice, and its
+        orphan-slice sweep (owner no longer connected) waits for the same.
+        Each connect attempt waits for Wi-Fi first (before, Auto failed the
+        LAN with NoRoute at boot and went to SmartLink for the 6600).
+        Tested: LAN to the 6600, orphan slice 3 removed, one slice left.
+      - **Audio drops on the LAN are the Wi-Fi, not the firmware:** b166b52
+        (before today) flashed for comparison dropped the same way
+        (1,025-1,347 audio packets / 10 s and 5-8 underruns, against
+        1,074-1,425 and 5-7 today; ~1,880 when all arrive). The channel 7 AP
+        (<ap-1>) also refused joins ("AuthenticationExpired").
+        Open: RSSI in the 10 s log line; check the AP in UniFi.
+      - HA's DRAM: ~10.7 KB (its task's 2 KB rx, 4.6 KB tx, 2 KB reply
+        buffers); moving those buffers to PSRAM would free ~8.5 KB for the
+        heap (offered, not done).
       - The 6400 drops audio for the first ~20 s (underruns; the dial drops
         the panadapter to 2 fps), then ~1,870 packets / 10 s with none.
       - Dial menu -> Wi-Fi was still on Manoj's phone hotspot `<phone-hotspot>` from
@@ -1706,8 +1724,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    TLS 1.2 client; RX audio and panadapter from the 6400). Still open:
    try it away from home on the phone hotspot; switching radios back and
    forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
-   the first ~20 s of audio drops on the 6400; HA polls every 30 s even
-   off its page (Manoj asked: poll only while the page shows?); quiet the
+   the first ~20 s of audio drops on the 6400 (an Opus stream would help
+   over the internet); Wi-Fi packet loss at home (see above); quiet the
    harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
    close).
    **Flex TRX transmit audio: good on the air when the signal holds

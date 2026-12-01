@@ -77,7 +77,7 @@ pub static CMDS: Channel<CriticalSectionRawMutex, Cmd, 4> = Channel::new();
 pub static DIM: Signal<CriticalSectionRawMutex, (String<64>, u8)> = Signal::new();
 /// The UI fires this when an HA page opens: poll now.
 pub static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-/// The UI sets this while an HA page is on screen (faster polling).
+/// The UI sets this while an HA page is on screen: HA is polled only then.
 pub static VISIBLE: AtomicBool = AtomicBool::new(false);
 
 /// Copy HA's state into `out` in place (no big copy on the stack: the
@@ -157,10 +157,14 @@ pub async fn run(stack: Stack<'static>, st: &'static Settings, buf: &'static mut
         while crate::smartlink::busy() {
             Timer::after(Duration::from_millis(250)).await;
         }
-        if !st.ha_token.is_empty() {
+        // Only while an HA page is on screen (Manoj, 2026-12-01): nothing
+        // else reads HA, and each poll is an HTTP request the heap and Wi-Fi
+        // pay for. Opening the page sets VISIBLE, then WAKE: a read at once.
+        let visible = VISIBLE.load(Ordering::Relaxed);
+        if visible && !st.ha_token.is_empty() {
             ha.poll(buf).await;
         }
-        let wait = if VISIBLE.load(Ordering::Relaxed) { 3 } else { 30 };
+        let wait = if visible { 3 } else { 3600 };
         let idle = select(WAKE.wait(), Timer::after(Duration::from_secs(wait)));
         match select3(CMDS.receive(), DIM.wait(), idle).await {
             Either3::First(cmd) => {
