@@ -1492,9 +1492,15 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         rolled back to Ota0 (as designed); a second push stayed up and
         logged "confirmed: true". The menu's Check reached vu2cpl.com
         and showed "0.2.0, none online" (404, nothing published; Manoj
-        confirmed on the dial). Not yet tried: a download (needs a
-        published manifest with a later version), the site build over the
-        air. Core 0 `.stack`: shack 18,552 B, site
+        confirmed on the dial). **Published 2026-12-01 (Manoj: "publish
+        0.2.1"):** site build 0.2.1 at vu2cpl.com/knob-dial/site.json and
+        knob-dial-site-0.2.1.bin (vu2cpl.github.io 31b1091; served with
+        Content-Length, SHA-256 identical). Only the site build is
+        published; shack.json is 404 (the shack build carries shack
+        addresses), so the main dial still says "none online".
+        `install/knob-dial-site.bin` stays 0.2.0 on purpose: a spare dial
+        installed from it should offer 0.2.1 under Firmware, Check, which
+        tests the download. Not yet tried: that download. Core 0 `.stack`: shack 18,552 B, site
         20,272 B. Gotcha: `kill %1` on `(stty; cat port) &` leaves `cat`
         holding the port and the next espflash hangs at Connecting; use a
         script that kills cat's own PID.
