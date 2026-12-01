@@ -1063,8 +1063,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     Same day: an orphan 40 m slice (slice 3, 7.1475, gone client) removed
     with `tools/flex/cleanup.py`. A TALK tap 20 s after a boot keyed the
     radio (Manoj's, testing).
-    **Disconnect and the Sleep fix (2026-12-01, flashed; Flex TRX tested,
-    Manoj: "slice gone and audio came back"):** it began with UberSDR
+    **Disconnect and the Sleep fix (2026-12-01, flashed; Flex TRX and
+    Receiver tested, Manoj: "slice gone and audio came back"):** it began with UberSDR
     showing a listener on 3518.830 kHz that Manoj took for the dial: it was
     rx-hub on the Mac (now has its own idle time-out, rx-hub `771daa3`).
     A knob-idle time-out for the dial was turned down (Manoj: "what if i
@@ -1090,7 +1090,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       dial never slept there. Now only the Controller page counts
       (`connected && !receiver_on()`). Before deep sleep the dial now
       releases and waits 3 s, so the server / radio free the slot at once.
-      Not yet tested on the board: Receiver-mode Disconnect, sleep.
+      Receiver-mode Disconnect tested by Manoj the same day; UberSDR's log
+      shows a session's audio and spectrum WebSockets closed together
+      (08:13:22 UTC, "Session destroyed" for both) and a new one on the
+      same 7.134 MHz LSB 16 s later. Sleep not yet tested on the board.
     - Renders `m23`-`m26`. Flash note: `flash.sh` picked
       `/dev/cu.usbmodem13101` (AetherSDR's device) when the dial was
       unplugged; nothing was written (connect failed). Check the MAC first.
