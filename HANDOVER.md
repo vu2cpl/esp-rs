@@ -1052,7 +1052,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       blank) dialled 0.0.0.0, and a blank UberSDR server was looked up
       as "". Fixed after that flash: a meter with no address waits
       quietly; `net::resolve` returns `NetErr::NoServer` for a blank
-      name, and the receiver then offers "Choose receiver" at once.
+      name, and the receiver then offers "Choose receiver" at once. Flashed
+      to the spare (Manoj: "Yes, flash it"): log shows `spectrum ended:
+      Err(Net(NoServer))` then "receiver not reached, offering the list",
+      200 receivers fetched, an OpenWebRX one chosen; the meters stay
+      quiet. Manoj set callsign VU2CPL and his locator on its page.
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
     - **Still public elsewhere:** the published images on vu2cpl.com
       (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack
