@@ -243,7 +243,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
   HA call failing with `Connect`, and both meter feeds resetting. Cause:
   the default fast scan joined the first `<home-wifi>` AP it heard, at
   -89 dBm. `StationConfig` now uses `ScanMethod::AllChannels` (esp-radio
-  then sorts by signal); after the flash it joined another AP (ch 7) and
+  then sorts by signal; since 2026-12-01 the join also names the strongest
+  AP's BSSID and channel, see that day); after the flash it joined another AP (ch 7) and
   a minute of log had no errors. Connect logs the AP's BSSID and channel;
   a drop logs the reason and RSSI. It does not roam while connected: if a
   far AP is kept after a move, a reboot picks again. The dial does not
@@ -1338,6 +1339,23 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         the panadapter to 2 fps), then ~1,870 packets / 10 s with none.
       - Dial menu -> Wi-Fi was still on Manoj's phone hotspot `<phone-hotspot>` from
         the 2026-11-27 test: set back to Auto (each boot tried it first).
+      - **Join names the strongest AP (BSSID + channel):** with the name
+        only, the driver joined the -90 dBm channel 3 AP (<ap-2>)
+        while the channel 7 AP (<ap-1>) was heard at -55..-66,
+        several times. `scan_nets` keeps the strongest AP per name
+        (`BEST_AP`); `wifi_task` scans before every join, even with one
+        network saved; `pick_net` pins that AP's BSSID and channel in even
+        rounds through the saved networks and leaves the choice to the
+        driver in odd rounds, because the channel 7 AP refused the dial
+        ("AuthenticationExpired") for minutes after the no-Bluetooth test
+        build. Log: "wifi: joining <home-wifi> at [<ap-1>]
+        ch 7 (-68 dBm)". Tested: first try, IP <dial-ip>, Flex audio
+        1,591-1,719 of ~1,875 packets / 10 s at -62..-70 dBm (still some
+        loss; next test: Bluetooth advertising only in UberSDR mode).
+      - **No-Bluetooth test build (not kept):** joined Wi-Fi but nothing was
+        reachable; after a reset it sat on the channel 3 AP with no IP.
+        Reverted; the Bluetooth design agreed instead: advertise only in the
+        UberSDR page mode, stop advertising in Flex / Receiver / OWRX.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

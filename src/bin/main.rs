@@ -622,13 +622,36 @@ async fn net_task(mut runner: Runner<'static, Interface>) {
     runner.run().await
 }
 
+/// The strongest access point heard for each network name in the last scan:
+/// name, dBm, BSSID, channel. The join names it outright: with only the name
+/// the driver joined a -90 dBm AP on channel 3 with a -63 dBm one on channel
+/// 7 in the same scan, several times on 2026-12-01.
+type BestAp = (heapless::String<32>, i8, [u8; 6], u8);
+static BEST_AP: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<heapless::Vec<BestAp, 8>>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(heapless::Vec::new()));
+
 /// Scan every channel: the log gets each access point, the setup page's
 /// list each network name with its best signal.
 async fn scan_nets(controller: &mut WifiController<'static>, log: bool) {
     match controller.scan_async(&esp_radio::wifi::scan::ScanConfig::default().with_max(24)).await {
         Ok(aps) => {
             shared::nets_clear();
+            BEST_AP.lock(|b| b.borrow_mut().clear());
             for a in aps {
+                BEST_AP.lock(|b| {
+                    let mut b = b.borrow_mut();
+                    match b.iter_mut().find(|e| e.0.as_str() == a.ssid.as_str()) {
+                        Some(e) if e.1 >= a.signal_strength => {}
+                        Some(e) => (e.1, e.2, e.3) = (a.signal_strength, a.bssid, a.channel),
+                        None => {
+                            let mut name: heapless::String<32> = heapless::String::new();
+                            let _ = name.push_str(&a.ssid.as_str()[..a.ssid.as_str().len().min(32)]);
+                            let _ = b.push((name, a.signal_strength, a.bssid, a.channel));
+                        }
+                    }
+                });
                 if log {
                     info!("wifi: hears {:02x?} ch {} {} dBm {}", a.bssid, a.channel, a.signal_strength, a.ssid.as_str());
                 }
@@ -687,11 +710,21 @@ fn pick_net(controller: &mut WifiController<'static>, tries: usize) {
     let Some(&i) = order.get(tries % order.len().max(1)) else { return };
     let net = st.net(i as usize);
     shared::set_wifi_now(net.0);
-    match shared::nets().iter().find(|n| n.0.as_str() == net.0).map(|n| n.1) {
-        Some(d) => info!("wifi: joining {} ({d} dBm)", net.0),
+    // The strongest AP with this name in even rounds through the networks;
+    // odd rounds leave the choice to the driver, in case that AP refuses us
+    // (it did, with "AuthenticationExpired", on 2026-12-01).
+    let round = tries / order.len().max(1);
+    let best = BEST_AP.lock(|b| b.borrow().iter().find(|e| e.0.as_str() == net.0).map(|e| (e.1, e.2, e.3)));
+    let mut cfg = station(net);
+    match best {
+        Some((d, bssid, ch)) if round % 2 == 0 => {
+            info!("wifi: joining {} at {:02x?} ch {ch} ({d} dBm)", net.0, bssid);
+            cfg = cfg.with_bssid(bssid).with_channel(ch);
+        }
+        Some((d, ..)) => info!("wifi: joining {} ({d} dBm, any AP)", net.0),
         None => info!("wifi: joining {} (not heard)", net.0),
     }
-    if let Err(e) = controller.set_config(&WifiConfig::Station(station(net))) {
+    if let Err(e) = controller.set_config(&WifiConfig::Station(cfg)) {
         warn!("wifi config: {e:?}");
     }
 }
@@ -713,8 +746,8 @@ fn wifi_lost() {
 }
 
 /// Keep the station connected to the best remembered network; reconnect
-/// after drops. With more than one remembered, each try starts with a scan
-/// and goes to the strongest one heard, the next try to the next one.
+/// after drops. Each try starts with a scan and goes to the strongest
+/// network heard, at its strongest AP; the next try to the next one.
 #[embassy_executor::task]
 async fn wifi_task(mut controller: WifiController<'static>) {
     let mut tries: usize = 0;
@@ -728,7 +761,9 @@ async fn wifi_task(mut controller: WifiController<'static>) {
         // Nothing of the settings is held across an await: this task's
         // state comes off core 0's stack.
         shared::set_wifi_now(shared::settings().net(0).0);
-        if shared::settings().nets().count() > 1 {
+        // Scan before every join, even with one network remembered: the
+        // join then names the strongest AP with that name (BEST_AP).
+        if shared::settings().nets().count() > 0 {
             scan_nets(&mut controller, !SCANNED.swap(true, core::sync::atomic::Ordering::Relaxed)).await;
             pick_net(&mut controller, tries);
         }
