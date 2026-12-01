@@ -532,7 +532,7 @@ glyphs in `view/src/lvfont` are SIL OFL 1.1 (`FONTS-LICENSE.txt` there).
 ## Credits
 
 The board pin map, ST77916 init table and haptic settings come from
-**madpsy**'s [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) firmware
+**Nathan M9PSY** (madpsy)'s [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) firmware
 (GPL-3.0) for the same board, and so does the UberSDR controller protocol
 (his `docs/PROTOCOL.md`; the page side is `dial.js` in ka9q_ubersdr) that
 `src/radio/uber.rs` speaks. The dial's audio follows his `audio.cpp`
