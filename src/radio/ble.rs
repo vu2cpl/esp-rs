@@ -71,7 +71,7 @@ static PAGE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::ne
 /// Otherwise balance.
 pub fn coex_update() {
     let page = PAGE.load(core::sync::atomic::Ordering::Relaxed);
-    let streaming = matches!(super::mode_now(), 2 | 3);
+    let streaming = matches!(super::mode_now(), 2 | 3 | 4);
     let pref = if page { 1 } else if streaming { 0 } else { 2 };
     let r = unsafe { coex_preference_set(pref) };
     if r != 0 {

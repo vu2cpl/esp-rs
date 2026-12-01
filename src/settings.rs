@@ -65,7 +65,13 @@ pub struct Settings {
     pub ha_host: String<40>,
     /// The UberSDR server for Receiver mode and its audio (see `net.rs`);
     /// blank = the home server.
-    pub uber_server: String<64>,
+    pub uber_server: String<72>,
+    /// OWRX Receiver mode's OpenWebRX receiver (`net::Server::parse_owrx`);
+    /// blank = the shack's OpenWebRX+.
+    pub owrx_server: String<72>,
+    /// OWRX Receiver mode's last tuning (0 = the receiver's start frequency).
+    pub owrx_hz: u32,
+    pub owrx_mode: u8,
     /// LP-700-Server and spe-remote for the TX screen, `a.b.c.d[:port]`;
     /// blank = the Node-RED Pi (`meters::LP700`, `meters::SPE`).
     pub lp700_host: String<40>,
@@ -102,7 +108,8 @@ pub struct Settings {
     pub sleep_mins: u16,
     /// The start-up chooser's last pick: 0 Flex Controller, 1 UberSDR
     /// Controller (the web page drives it), 2 UberSDR Receiver (the dial on
-    /// Wi-Fi), 3 Flex TRX (the dial is its own Flex client).
+    /// Wi-Fi), 3 Flex TRX (the dial is its own Flex client), 4 OWRX
+    /// Receiver (the dial an OpenWebRX listener).
     pub start_mode: u8,
     /// Receiver mode's last tuning: Hz, mode (v2 index), zoom step, volume.
     pub rx_hz: u32,
@@ -141,6 +148,9 @@ impl Default for Settings {
             led_ring: true,
             ha_host: String::new(),
             uber_server: String::new(),
+            owrx_server: String::new(),
+            owrx_hz: 0,
+            owrx_mode: 4,
             lp700_host: String::new(),
             spe_host: String::new(),
             lp700_on: true,
@@ -247,6 +257,9 @@ impl Settings {
                 "led_ring" => st.led_ring = v != "0",
                 "ha_host" => st.ha_host = s(v),
                 "uber_server" => st.uber_server = s(v),
+                "owrx_server" => st.owrx_server = s(v),
+                "owrx_hz" => st.owrx_hz = v.parse().unwrap_or(0),
+                "owrx_mode" => st.owrx_mode = v.parse().unwrap_or(4).min(7),
                 "lp700_host" => st.lp700_host = s(v),
                 "spe_host" => st.spe_host = s(v),
                 "lp700_on" => st.lp700_on = v != "0",
@@ -263,7 +276,7 @@ impl Settings {
                 "saver_secs" => st.saver_secs = v.parse().unwrap_or(120),
                 "saver_off_secs" => st.saver_off_secs = v.parse().unwrap_or(0),
                 "sleep_mins" => st.sleep_mins = v.parse().unwrap_or(0),
-                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(3),
+                "start_mode" => st.start_mode = v.parse().unwrap_or(0).min(4),
                 "rx_hz" => st.rx_hz = v.parse().unwrap_or(14_074_000),
                 "rx_mode" => st.rx_mode = v.parse().unwrap_or(1).min(7),
                 "rx_zoom" => st.rx_zoom = v.parse().unwrap_or(9).min(10),
@@ -294,7 +307,7 @@ impl Settings {
     pub fn write_text(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
         write!(
             out,
-            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\nlp700_host={}\nspe_host={}\nlp700_on={}\nspe_on={}\npan_span={}\n",
+            "{MAGIC}ssid={}\npass={}\nbackend={}\nflex_host={}\nflex_bind={}\ntci_host={}\ntci_port={}\nhaptic={}\nled_ring={}\nha_host={}\nha_port={}\nha_token={}\nforce_setup={}\nbg={}\nwf_smooth={}\nreadout={}\nbrightness={}\nsaver_mode={}\nsaver_secs={}\nsaver_off_secs={}\nsleep_mins={}\nstart_mode={}\nrx_hz={}\nrx_mode={}\nrx_zoom={}\nrx_vol={}\nuber_server={}\nowrx_server={}\nowrx_hz={}\nowrx_mode={}\nwg_mode={}\nwg_addr={}\nwg_key={}\nwg_peer={}\nwg_psk={}\nwg_endpoint={}\nlp700_host={}\nspe_host={}\nlp700_on={}\nspe_on={}\npan_span={}\n",
             self.ssid,
             self.pass,
             if self.backend == Backend::Tci { "tci" } else { "flex" },
@@ -322,6 +335,9 @@ impl Settings {
             self.rx_zoom,
             self.rx_vol,
             self.uber_server,
+            self.owrx_server,
+            self.owrx_hz,
+            self.owrx_mode,
             self.wg_mode,
             self.wg_addr,
             self.wg_key,
@@ -556,11 +572,13 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
             "tci_port" => st.tci_port = url_decode::<8>(v).parse().unwrap_or(50001),
             "ha_host" => st.ha_host = url_decode(v),
             "uber_server" => st.uber_server = url_decode(v),
+            "owrx_server" => st.owrx_server = url_decode(v),
             "lp700_host" => st.lp700_host = url_decode(v),
             "spe_host" => st.spe_host = url_decode(v),
             // Not on the page: for setting the start-up mode from a script
-            // (0 Flex Controller, 1 Uber Controller, 2 Uber Receiver, 3 Flex TRX).
-            "start_mode" => st.start_mode = url_decode::<4>(v).parse().unwrap_or(st.start_mode).min(3),
+            // (0 Flex Controller, 1 Uber Controller, 2 Uber Receiver, 3 Flex TRX,
+            // 4 OWRX Receiver).
+            "start_mode" => st.start_mode = url_decode::<4>(v).parse().unwrap_or(st.start_mode).min(4),
             "ha_port" => st.ha_port = url_decode::<8>(v).parse().unwrap_or(8123),
             // Like the Wi-Fi password: empty keeps the stored token.
             "ha_token" if !v.is_empty() => st.ha_token = url_decode(v),

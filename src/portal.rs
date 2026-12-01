@@ -280,9 +280,13 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
         if st.led_ring { " checked" } else { "" }
     );
     // UberSDR: the server Receiver mode and its audio use.
-    let _ = p.push_str("<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = http://<ubersdr-host>:8080 at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=64 value=\"");
+    let _ = p.push_str("<fieldset><legend>UberSDR <small>(Receiver mode)</small></legend><label>UberSDR server <small>(blank = http://<ubersdr-host>:8080 at home; away: https://your-name.tunnel.ubersdr.org)</small><input name=uber_server maxlength=72 value=\"");
     esc(p, &st.uber_server);
     let _ = p.push_str("\" placeholder=\"http://<ubersdr-host>:8080\"></label></fieldset>");
+    // OpenWebRX: the receiver OWRX Receiver mode listens to.
+    let _ = p.push_str("<fieldset><legend>OpenWebRX <small>(OWRX Receiver mode)</small></legend><label>OpenWebRX receiver <small>(blank = http://<ubersdr-host>:8874 at home; or any public one, e.g. https://rf.siritech.net; the dial's list fills this in)</small><input name=owrx_server maxlength=72 value=\"");
+    esc(p, &st.owrx_server);
+    let _ = p.push_str("\" placeholder=\"http://<ubersdr-host>:8874\"></label></fieldset>");
     // The TX screen's meters (`meters.rs`): LP-700-Server and spe-remote.
     let _ = p.push_str("<fieldset><legend>TX screen meters <small>(IP or IP:port)</small></legend><label>LP-700-Server <small>(blank = <meters-host>:8089)</small><input name=lp700_host maxlength=40 value=\"");
     esc(p, &st.lp700_host);

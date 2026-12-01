@@ -294,9 +294,13 @@ pub struct Choice<'a> {
 }
 
 /// Where the chooser's buttons sit: (centre x, centre y, size when not
-/// chosen). Up to three side by side; four in two rows of two.
+/// chosen). Up to three side by side; four in two rows of two; five as two
+/// over three.
 pub fn chooser_at(n: usize, i: usize) -> (i32, i32, i32) {
     match n {
+        // Five: the Flex two over the three receivers / controllers.
+        5 if i < 2 => (180 + (2 * i as i32 - 1) * 52, 140, 84),
+        5 => (180 + (i as i32 - 3) * 92, 240, 84),
         4 => (180 + (2 * (i as i32 % 2) - 1) * 56, if i < 2 { 150 } else { 252 }, 84),
         3 => (180 + (2 * i as i32 - 2) * 55, 186, 88),
         _ => (180 + (2 * i as i32 - (n as i32 - 1)) * 60, 186, 92),

@@ -5,6 +5,7 @@
 //! A setting changes at once (a knob turn in a sheet too) and is saved to
 //! flash when its sheet closes.
 
+use crate::radio::receiver::owrx;
 use dial_view::uber_menu::{self as m, Choice, Row};
 use dial_view::uber_view::{ACCENT, ACCENT2, Bg};
 use embassy_futures::select::{Either, select};
@@ -33,6 +34,8 @@ pub(super) enum Menu {
     Receivers,
     /// The remembered Wi-Fi networks to choose from.
     Wifi,
+    /// OWRX Receiver: the receiver's bands (OpenWebRX profiles).
+    Bands,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -45,7 +48,8 @@ pub(super) enum Saver {
     SpecOff,
 }
 
-/// The first three rows switch the dial to the modes it is not in.
+/// The first rows (BACK, SWITCH, SWITCH2, SWITCH3) switch the dial to the
+/// four modes it is not in.
 const BACK: usize = 0;
 const SWITCH: usize = 1;
 const SWITCH2: usize = 2;
@@ -73,7 +77,11 @@ const SPE: usize = 19;
 /// Receiver and Flex TRX: give the UberSDR slot / the Flex slice back
 /// (after the switch rows). The knob connects again.
 const DISCONNECT: usize = 20;
-const N_ITEMS: usize = 21;
+/// The fourth switch row (after SWITCH2).
+const SWITCH3: usize = 21;
+/// OWRX Receiver only: the receiver's bands (after "Choose receiver").
+const BAND: usize = 22;
+const N_ITEMS: usize = 23;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -97,6 +105,8 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f0e7}", "LP-700 meter"),
     ("\u{f0e7}", "SPE amp"),
     ("\u{f1eb}", "Disconnect"),
+    ("\u{f028}", "Receiver"),
+    ("\u{f079}", "Band"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -175,19 +185,26 @@ fn where_now() -> u8 {
 }
 
 /// The modes in the order they are offered: Flex Controller, Flex TRX,
-/// UberSDR Controller, UberSDR Receiver.
-pub(crate) const MODE_ORDER: [u8; 4] = [0, 3, 1, 2];
+/// UberSDR Controller, UberSDR Receiver, OWRX Receiver.
+pub(crate) const MODE_ORDER: [u8; 5] = [0, 3, 1, 2, 4];
 
-/// A switch row: (icon, title, value, mode it starts). The three rows offer
-/// the three modes the dial is not in, in [`MODE_ORDER`].
+/// A switch row: (icon, title, value, mode it starts). The four rows offer
+/// the four modes the dial is not in, in [`MODE_ORDER`].
 fn switch_row(item: usize, at: u8) -> (&'static str, &'static str, &'static str, u8) {
-    let mode = MODE_ORDER.iter().copied().filter(|m| *m != at).nth(item).unwrap_or(0);
+    let k = if item == SWITCH3 { 3 } else { item };
+    let mode = MODE_ORDER.iter().copied().filter(|m| *m != at).nth(k).unwrap_or(0);
     match mode {
         0 => ("\u{f1eb}", "Flex Controller", "with AetherSDR", 0),
         3 => ("\u{f095}", "Flex TRX", "stand-alone", 3),
         1 => ("\u{f293}", "Uber Controller", "web page", 1),
+        4 => ("\u{f028}", "OWRX Receiver", "OpenWebRX", 4),
         _ => ("\u{f028}", "Uber Receiver", "on Wi-Fi", 2),
     }
+}
+
+/// A receiver mode (Uber Receiver or OWRX Receiver).
+fn receiving(at: u8) -> bool {
+    at == 2 || at == 4
 }
 
 /// The items in the order the list shows them: "Choose receiver" second,
@@ -199,13 +216,19 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
             let _ = v.push(WIFI);
         }
         let _ = v.push(i);
-        if i == BACK && at == 2 {
+        if i == BACK && receiving(at) {
             let _ = v.push(RECV);
+        }
+        if i == BACK && at == 4 {
+            let _ = v.push(BAND);
+        }
+        if i == SWITCH2 {
+            let _ = v.push(SWITCH3);
         }
         if i == SWITCH2 && (at == 0 || at == 3) {
             let _ = v.push(VPN);
         }
-        if i == SWITCH2 && (at == 2 || at == 3) {
+        if i == SWITCH2 && (receiving(at) || at == 3) {
             let _ = v.push(DISCONNECT);
         }
         if i == HAPTICS {
@@ -218,11 +241,11 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
 
 /// The list; three of its rows switch the dial (see [`switch_row`]).
 /// `recv` = the receiver in use, for the "Choose receiver" row.
-fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
+fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
     order(at)
         .into_iter()
         .map(|i| {
-            if i <= SWITCH2 {
+            if i <= SWITCH2 || i == SWITCH3 {
                 let (icon, title, value, _) = switch_row(i, at);
                 return Row { icon, title, value: Some(value) };
             }
@@ -236,6 +259,7 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str) -> heapless::Vec<Ro
                     DISCONNECT if at == 3 => Some("free the slice"),
                     DISCONNECT => Some("free the slot"),
                     RECV => Some(recv),
+                    BAND => Some(band),
                     WIFI => Some(wifi),
                     _ => current(i, s).map(|c| choices(i)[c]),
                 },
@@ -303,10 +327,13 @@ fn wifi_rows() -> heapless::Vec<(&'static str, heapless::String<48>, heapless::S
 
 /// The receiver in use, as the menu names it.
 fn recv_name() -> heapless::String<64> {
-    let srv = shared::with_settings(|s| s.uber_server.clone());
+    let owrx = crate::radio::receiver::OWRX.load(core::sync::atomic::Ordering::Relaxed);
+    let srv = shared::with_settings(|s| if owrx { s.owrx_server.clone() } else { s.uber_server.clone() });
     let mut s = heapless::String::new();
     if srv.trim().is_empty() {
         let _ = s.push_str(HOME_NAME);
+    } else if owrx {
+        let _ = s.push_str(&crate::net::Server::parse_owrx(&srv).host);
     } else {
         // UberSDR's own names are "<call>.tunnel.ubersdr.org": the call says it.
         let host = crate::net::Server::parse(&srv).host;
@@ -347,7 +374,11 @@ fn recv_row(i: usize, cur: &crate::net::Server) -> (&'static str, heapless::Stri
         }
         1 => {
             let _ = title.push_str(HOME_NAME);
-            let home = crate::net::Server::parse("");
+            let home = if crate::radio::receiver::OWRX.load(core::sync::atomic::Ordering::Relaxed) {
+                crate::net::Server::parse_owrx("")
+            } else {
+                crate::net::Server::parse("")
+            };
             if *cur == home {
                 let _ = title.push_str("\tin use");
             }
@@ -361,6 +392,9 @@ fn recv_row(i: usize, cur: &crate::net::Server) -> (&'static str, heapless::Stri
                 let _ = title.push_str(&r.call);
                 let _ = if crate::net::Server::parse(&r.url) == *cur {
                     write!(title, "\tin use")
+                } else if r.owrx {
+                    // An OpenWebRX list gives no free places.
+                    Ok(())
                 } else if r.free == 0 && r.max > 0 {
                     write!(title, "\tfull")
                 } else {
@@ -449,14 +483,16 @@ impl Prefs {
 const TITLE: &str = "C O N T R O L L E R";
 const TITLE_RX: &str = "R E C E I V E R";
 const TITLE_TRX: &str = "F L E X   T R X";
-const MODE_NAMES: [&str; 4] = ["Flex Controller", "UberSDR Controller", "UberSDR Receiver", "Flex TRX"];
+const TITLE_OWRX: &str = "O P E N W E B R X";
+const MODE_NAMES: [&str; 5] = ["Flex Controller", "UberSDR Controller", "UberSDR Receiver", "Flex TRX", "OWRX Receiver"];
 /// The start-up choices, in [`MODE_ORDER`] (madpsy's screen_mode_select,
 /// plus the Flex's two).
-pub(crate) const CHOICES: [Choice<'static>; 4] = [
+pub(crate) const CHOICES: [Choice<'static>; 5] = [
     Choice { icon: "\u{f1eb}", title: "CONTROLLER", sub: "Flex", colour: ACCENT },
     Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },
     Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "UberSDR", colour: ACCENT2 },
     Choice { icon: "\u{f028}", title: "RECEIVER", sub: "UberSDR", colour: ACCENT2 },
+    Choice { icon: "\u{f028}", title: "RECEIVER", sub: "OWRX", colour: ACCENT2 },
 ];
 const TITLE_FLEX: &str = "S E T T I N G S";
 
@@ -527,7 +563,8 @@ impl Ui {
     /// none. The band starts on the receiver in use.
     pub(super) fn receivers_open(&mut self, auto: bool) {
         use crate::radio::instances::{self as inst, State};
-        if inst::state() != State::Ready && inst::state() != State::Fetching {
+        // None yet, or the other mode's list: fetch this mode's.
+        if inst::state() != State::Fetching && (inst::state() != State::Ready || !inst::for_mode()) {
             inst::fetch();
         }
         self.m_keep = self.m_sel;
@@ -544,7 +581,7 @@ impl Ui {
     pub(super) fn receivers_offer(&mut self) {
         if crate::radio::instances::OFFER.swap(false, core::sync::atomic::Ordering::Relaxed)
             && self.menu == Menu::Off
-            && where_now() == 2
+            && receiving(where_now())
         {
             log::info!("menu: receiver not reached, offering the list");
             self.receivers_open(true);
@@ -557,6 +594,7 @@ impl Ui {
             Menu::List => order(where_now()).len(),
             Menu::Receivers => recv_len(),
             Menu::Wifi => wifi_rows().len(),
+            Menu::Bands => 1 + owrx::bands().len(),
             _ => 0,
         }
     }
@@ -572,7 +610,7 @@ impl Ui {
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
-            Menu::List | Menu::Receivers | Menu::Wifi => self.menu_move(dir),
+            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands => self.menu_move(dir),
             Menu::Sheet(item) => {
                 let n = choices(item).len() as i32;
                 if let Some(cur) = current(item, &self.cfg()) {
@@ -589,7 +627,7 @@ impl Ui {
     /// A swipe moves the band a row per finger's row height; dragging
     /// down brings the rows above into it.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
-        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi) {
+        if matches!(self.menu, Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands) {
             let rows = (dy + dy.signum() * 13) / 26;
             self.menu_move(-rows);
             self.m_dirty = true;
@@ -600,7 +638,7 @@ impl Ui {
         log::info!("menu: tap {x},{y} in {:?} (row {})", self.menu, self.m_sel);
         match self.menu {
             Menu::Off => return,
-            Menu::List | Menu::Receivers | Menu::Wifi => {
+            Menu::List | Menu::Receivers | Menu::Wifi | Menu::Bands => {
                 let sel = self.m_sel.max(0) as usize;
                 match m::roller_hit(sel, self.menu_len(), x, y) {
                     // Another row: the band goes to it.
@@ -704,6 +742,24 @@ impl Ui {
                     }
                 }
             }
+            Menu::Bands => {
+                if i == 0 {
+                    self.menu = Menu::List;
+                    self.m_sel = self.m_keep;
+                    return true;
+                }
+                // Locked (someone else listening) or the band in use: stay.
+                let b = owrx::bands();
+                match b.get(i - 1) {
+                    Some((name, false)) if owrx::may_switch() => {
+                        log::info!("menu: band {name}");
+                        owrx::pick(i - 1);
+                        self.menu_close();
+                        return false;
+                    }
+                    _ => return true,
+                }
+            }
             Menu::Wifi => {
                 if i == 0 {
                     self.menu = Menu::List;
@@ -739,12 +795,17 @@ impl Ui {
             }
             Menu::List => match order(where_now()).get(i).copied() {
                 Some(RECV) => self.receivers_open(false),
+                Some(BAND) => {
+                    self.m_keep = self.m_sel;
+                    self.menu = Menu::Bands;
+                    self.m_sel = owrx::bands().iter().position(|b| b.1).map_or(0, |k| k as i32 + 1);
+                }
                 Some(WIFI) => {
                     self.m_keep = self.m_sel;
                     self.menu = Menu::Wifi;
                     self.m_sel = wifi_sel();
                 }
-                Some(item @ (BACK | SWITCH | SWITCH2)) => {
+                Some(item @ (BACK | SWITCH | SWITCH2 | SWITCH3)) => {
                     let mode = switch_row(item, where_now()).3;
                     log::info!("menu: switch to {}", MODE_NAMES[mode as usize]);
                     self.menu_close();
@@ -804,17 +865,21 @@ impl Ui {
             Menu::Off => return (0, 0),
             Menu::List => {
                 let at = where_now();
-                let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX][at as usize];
+                let title = [TITLE_FLEX, TITLE, TITLE_RX, TITLE_TRX, TITLE_OWRX][at as usize];
                 let name = recv_name();
                 let wifi = wifi_label();
-                let r = rows(&s, at, &name, &wifi);
+                let mut band = owrx::band_now();
+                if band.is_empty() {
+                    let _ = band.push_str("not heard yet");
+                }
+                let r = rows(&s, at, &name, &wifi, &band);
                 let action = match order(at).get(sel).copied() {
-                    Some(BACK | SWITCH | SWITCH2) => "SWITCH",
+                    Some(BACK | SWITCH | SWITCH2 | SWITCH3) => "SWITCH",
                     Some(CLOSE) => "CLOSE",
                     Some(DISCONNECT) => "FREE",
                     _ => "OPEN",
                 };
-                m::roller(fb, title, if at == 1 || at == 2 { ACCENT2 } else { ACCENT }, &r, 0, sel, r.len(), action)
+                m::roller(fb, title, if matches!(at, 1 | 2 | 4) { ACCENT2 } else { ACCENT }, &r, 0, sel, r.len(), action)
             }
             Menu::Receivers => {
                 use core::fmt::Write as _;
@@ -836,6 +901,45 @@ impl Ui {
                     _ => "\u{f04b}  LISTEN",
                 };
                 m::roller(fb, &title, ACCENT2, &r, first, sel, n, action)
+            }
+            Menu::Bands => {
+                use core::fmt::Write as _;
+                let b = owrx::bands();
+                let free = owrx::may_switch();
+                let others = owrx::CLIENTS.load(core::sync::atomic::Ordering::Relaxed).saturating_sub(1);
+                // What each row says under its name.
+                let mut locked: heapless::String<40> = heapless::String::new();
+                let _ = write!(locked, "{others} others listening");
+                let titles: heapless::Vec<heapless::String<40>, 16> = b
+                    .iter()
+                    .map(|(n, now)| {
+                        let mut t: heapless::String<40> = heapless::String::new();
+                        let _ = t.push_str(n);
+                        if *now {
+                            let _ = t.push_str("\tin use");
+                        }
+                        t
+                    })
+                    .collect();
+                let mut r: heapless::Vec<Row, 17> = heapless::Vec::new();
+                let _ = r.push(Row { icon: "\u{f053}", title: "Back", value: None });
+                for (k, t) in titles.iter().enumerate() {
+                    let value = if b[k].1 {
+                        "the band now"
+                    } else if free {
+                        "moves the SDR"
+                    } else {
+                        locked.as_str()
+                    };
+                    let _ = r.push(Row { icon: "\u{f079}", title: t, value: Some(value) });
+                }
+                let action = match b.get(sel.wrapping_sub(1)) {
+                    _ if sel == 0 => "BACK",
+                    Some((_, true)) => "IN USE",
+                    Some(_) if free => "SWITCH",
+                    _ => "LOCKED",
+                };
+                m::roller(fb, "B A N D S", ACCENT2, &r, 0, sel, r.len(), action)
             }
             Menu::Wifi => {
                 let w = wifi_rows();
@@ -973,13 +1077,13 @@ impl Ui {
             match select(EVENTS.receive(), Timer::at(at + Duration::from_secs(10))).await {
                 Either::First(Event::Knob { dir, .. }) => {
                     hw::HAPTIC.signal(hw::Buzz::Tick);
-                    sel = (sel as i32 + dir as i32).clamp(0, 3) as usize;
+                    sel = (sel as i32 + dir as i32).clamp(0, list.len() as i32 - 1) as usize;
                     at = Instant::now();
                 }
                 Either::First(Event::Tap { x, y }) => {
                     hw::HAPTIC.signal(hw::Buzz::Click);
-                    if let Some(i) = (0..4).find(|&i| {
-                        let (cx, cy, _) = m::chooser_at(4, i);
+                    if let Some(i) = (0..list.len()).find(|&i| {
+                        let (cx, cy, _) = m::chooser_at(list.len(), i);
                         (x as i32 - cx).abs() < 54 && (y as i32 - cy).abs() < 50
                     }) {
                         sel = i;

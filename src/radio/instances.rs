@@ -1,5 +1,7 @@
-//! The public list of UberSDR receivers, for Receiver mode's "Choose
-//! receiver" screen (madpsy's `src/app/instances.cpp`, `screen_picker.cpp`).
+//! The public list of receivers for the "Choose receiver" screen: UberSDR
+//! ones in Uber Receiver mode (madpsy's `src/app/instances.cpp`,
+//! `screen_picker.cpp`), OpenWebRX ones in OWRX Receiver mode. The list
+//! holds one kind at a time, the mode's.
 //!
 //! The directory is `https://instances.ubersdr.org/api/instances?
 //! online_only=true&minimal=true` (checked 2026-11-26): HTTPS only, TLS 1.3
@@ -13,6 +15,14 @@
 //!
 //! The body is never held whole: it is un-chunked and cut into its objects
 //! as it arrives, and each object becomes one [`Inst`] in PSRAM.
+//!
+//! OpenWebRX receivers come from a copy of receiverbook.de's list that a
+//! daily GitHub Action keeps at `https://vu2cpl.com/owrx/list.json`
+//! (receiverbook.de itself speaks only TLS 1.2, which the dial cannot):
+//! `{"count":..,"instances":[{"callsign":..,"location":..,"public_url":..,
+//! "lat":..,"lon":..},..]}`, about 430 receivers and 52 KB. It carries no
+//! distance, so the dial works it out from the shack ([`HOME`]); only the
+//! closest [`MAX`] are kept.
 //!
 //! The fetch is a third TLS link. Over the tunnel the audio and spectrum
 //! links leave about 22 KB of heap, not enough to be sure of a third, so
@@ -36,8 +46,13 @@ use crate::net::{Conn, NetErr, Server, TlsMem};
 
 const HOST: &str = "instances.ubersdr.org";
 const PATH: &str = "/api/instances?online_only=true&minimal=true";
-/// Receivers kept (74 on 2026-11-26).
-pub const MAX: usize = 120;
+/// The OpenWebRX list (vu2cpl.github.io `owrx/refresh.py`).
+const OWRX_HOST: &str = "vu2cpl.com";
+const OWRX_PATH: &str = "/owrx/list.json";
+/// Where OpenWebRX distances are measured from: the shack (lat, lon).
+const HOME: (f32, f32) = (13.187, 77.622);
+/// Receivers kept, closest first (74 UberSDR, 428 OpenWebRX on 2026-12-01).
+pub const MAX: usize = 200;
 /// Below this much free heap the receiver's own links make way for the fetch.
 const HEAP_NEED: usize = 40_000;
 
@@ -46,8 +61,11 @@ const HEAP_NEED: usize = 40_000;
 pub struct Inst {
     pub call: String<12>,
     pub loc: String<28>,
-    /// As the setup page's "UberSDR server" takes it.
-    pub url: String<64>,
+    /// As the setup page takes it (`owrx:` in front for an OpenWebRX
+    /// receiver, so `net::Server::parse` tells the kinds apart).
+    pub url: String<72>,
+    /// An OpenWebRX receiver (no free/places figures).
+    pub owrx: bool,
     /// Free places / places.
     pub free: u8,
     pub max: u8,
@@ -84,6 +102,8 @@ static COUNT: AtomicU32 = AtomicU32::new(0);
 /// Counts every change to the list or its state (the screen redraws on it).
 static VERSION: AtomicU32 = AtomicU32::new(0);
 static HOLD: AtomicBool = AtomicBool::new(false);
+/// The list holds OpenWebRX receivers (else UberSDR ones).
+static OF_OWRX: AtomicBool = AtomicBool::new(false);
 static FETCH: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static RECONNECT: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The receiver could not be reached: the screen should offer the list.
@@ -122,20 +142,35 @@ pub fn hold() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
 
+/// The list is of the kind the mode uses (else it wants fetching).
+pub fn for_mode() -> bool {
+    OF_OWRX.load(Ordering::Relaxed) == owrx_mode()
+}
+
+fn owrx_mode() -> bool {
+    crate::radio::receiver::OWRX.load(Ordering::Relaxed)
+}
+
 /// Fetch the list (again).
 pub fn fetch() {
     set_state(State::Fetching);
     FETCH.signal(());
 }
 
-/// Use this server from now on (`""` = home): saved, and the receiver's
-/// links reconnect to it at once. Called from the UI (core 1): the save
-/// itself happens on core 0.
+/// Use this server from now on (`""` = home), in the mode's own setting:
+/// saved, and the receiver's links reconnect to it at once. Called from the
+/// UI (core 1): the save itself happens on core 0.
 pub fn choose(url: &str) {
+    let owrx = owrx_mode();
     crate::shared::update_soon(
         |s| {
-            s.uber_server.clear();
-            let _ = s.uber_server.push_str(url);
+            if owrx {
+                s.owrx_server.clear();
+                let _ = s.owrx_server.push_str(url.strip_prefix(crate::net::OWRX).unwrap_or(url));
+            } else {
+                s.uber_server.clear();
+                let _ = s.uber_server.push_str(url);
+            }
         },
         false,
     );
@@ -170,7 +205,10 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut InstMem) -> ! {
                     log::info!("receivers: heap {free} B, links held, now {} B", esp_alloc::HEAP.free());
                 }
                 let t0 = Instant::now();
-                let r = with_timeout(Duration::from_secs(25), get_list(stack, rx, tx, chunk, obj, tls)).await;
+                let owrx = owrx_mode();
+                OF_OWRX.store(owrx, Ordering::Relaxed);
+                let (host, path) = if owrx { (OWRX_HOST, OWRX_PATH) } else { (HOST, PATH) };
+                let r = with_timeout(Duration::from_secs(25), get_list(stack, host, path, owrx, rx, tx, chunk, obj, tls)).await;
                 HOLD.store(false, Ordering::Relaxed);
                 match r {
                     Ok(Ok(())) if count() > 0 => {
@@ -194,22 +232,24 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut InstMem) -> ! {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn get_list(
     stack: Stack<'static>,
+    host: &str,
+    path: &str,
+    owrx: bool,
     rx: &mut [u8],
     tx: &mut [u8],
     chunk: &mut [u8],
     obj: &mut [u8],
     tls: &mut TlsMem,
 ) -> Result<(), NetErr> {
-    let mut host: String<64> = String::new();
-    let _ = host.push_str(HOST);
-    let srv = Server { tls: true, host, port: 443 };
+    let srv = Server::https(host);
     let mut sock = Conn::open(stack, &srv, rx, tx, tls).await?;
     let mut req: String<256> = String::new();
     let _ = write!(
         req,
-        "GET {PATH} HTTP/1.1\r\nHost: {HOST}\r\nUser-Agent: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         crate::audio::UA
     );
     sock.write_all(req.as_bytes()).await?;
@@ -221,7 +261,7 @@ async fn get_list(
             Ok(n) => {
                 for &b in &chunk[..n] {
                     if let Some(len) = p.byte(b, obj) {
-                        add(&obj[..len]);
+                        add(&obj[..len], owrx);
                     }
                 }
                 if p.bad {
@@ -237,12 +277,18 @@ async fn get_list(
     r
 }
 
-/// Put a receiver in the list, closest first.
-fn add(obj: &[u8]) {
-    let Some(inst) = parse(obj) else { return };
+/// Put a receiver in the list, closest first (a full list drops its farthest).
+fn add(obj: &[u8], owrx: bool) {
+    let Some(inst) = (if owrx { parse_owrx(obj) } else { parse(obj) }) else { return };
     LIST.lock(|l| {
         if let Some(l) = l.borrow_mut().as_mut() {
             let at = l.iter().position(|x| x.km > inst.km).unwrap_or(l.len());
+            if at == MAX {
+                return;
+            }
+            if l.is_full() {
+                l.pop();
+            }
             if l.insert(at, inst).is_ok() {
                 COUNT.store(l.len() as u32, Ordering::Relaxed);
             }
@@ -504,7 +550,7 @@ fn parse(obj: &[u8]) -> Option<Inst> {
     if url.is_empty() || url.len() > 64 {
         return None;
     }
-    let mut u: String<64> = String::new();
+    let mut u: String<72> = String::new();
     let _ = u.push_str(url);
     let call: String<12> = text(obj, "callsign")?;
     if call.is_empty() {
@@ -514,8 +560,56 @@ fn parse(obj: &[u8]) -> Option<Inst> {
         call,
         loc: text(obj, "location").unwrap_or_default(),
         url: u,
+        owrx: false,
         free: num(obj, "available_clients").unwrap_or(0).min(255) as u8,
         max: num(obj, "max_clients").unwrap_or(0).min(255) as u8,
         km: num(obj, "distance").map_or(u16::MAX, |k| k.min(65_534) as u16),
     })
+}
+
+/// A signed decimal field (latitude, longitude).
+fn float(obj: &[u8], key: &str) -> Option<f32> {
+    let v = field(obj, key)?;
+    let n = v.iter().take_while(|c| c.is_ascii_digit() || matches!(c, b'-' | b'.')).count();
+    core::str::from_utf8(&v[..n]).ok()?.parse().ok()
+}
+
+/// Great-circle distance from [`HOME`], km.
+fn km_from_home(lat: f32, lon: f32) -> u16 {
+    let r = |d: f32| d * core::f32::consts::PI / 180.0;
+    let (la1, la2) = (r(HOME.0), r(lat));
+    let (dla, dlo) = (la2 - la1, r(lon - HOME.1));
+    let (s1, s2) = (libm::sinf(dla / 2.0), libm::sinf(dlo / 2.0));
+    let a = s1 * s1 + libm::cosf(la1) * libm::cosf(la2) * s2 * s2;
+    let km = 2.0 * 6371.0 * libm::asinf(libm::sqrtf(a.clamp(0.0, 1.0)));
+    km.clamp(0.0, 65_534.0) as u16
+}
+
+/// One of the OpenWebRX list's objects.
+fn parse_owrx(obj: &[u8]) -> Option<Inst> {
+    let url: String<80> = text(obj, "public_url")?;
+    let url = url.trim_end_matches('/');
+    if url.is_empty() || url.len() + crate::net::OWRX.len() > 72 {
+        return None;
+    }
+    let mut u: String<72> = String::new();
+    let _ = u.push_str(crate::net::OWRX);
+    let _ = u.push_str(url);
+    let call: String<12> = text(obj, "callsign")?;
+    if call.is_empty() {
+        return None;
+    }
+    let km = match (float(obj, "lat"), float(obj, "lon")) {
+        (Some(la), Some(lo)) => km_from_home(la, lo),
+        _ => u16::MAX,
+    };
+    // No place given (most of India's): the receiver's host tells them apart.
+    let mut loc: String<28> = text(obj, "location").unwrap_or_default();
+    if loc.is_empty() {
+        let host = url.split_once("://").map_or(url, |(_, h)| h);
+        for c in host.chars().take(28) {
+            let _ = loc.push(c);
+        }
+    }
+    Some(Inst { call, loc, url: u, owrx: true, free: 0, max: 0, km })
 }

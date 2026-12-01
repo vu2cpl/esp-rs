@@ -38,41 +38,87 @@ pub struct TlsMem {
 
 /// The home server, used while the setting is blank.
 pub const HOME: &str = "http://<ubersdr-host>:8080";
+/// The shack's OpenWebRX+ (OWRX Receiver mode's setting left blank).
+pub const OWRX_HOME: &str = "http://<ubersdr-host>:8874";
 
-/// Where the UberSDR server is.
+/// Where the receiver is: an UberSDR server, or an OpenWebRX one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
     pub tls: bool,
     pub host: String<64>,
     pub port: u16,
+    /// An OpenWebRX / OpenWebRX+ receiver (the setting starts `owrx:`).
+    pub owrx: bool,
+    /// Where it is served under (`/websdr` for `https://host/websdr/`),
+    /// empty at the root (OpenWebRX only).
+    pub path: String<24>,
 }
+
+/// The setting's mark for an OpenWebRX receiver: `owrx:https://host/`.
+pub const OWRX: &str = "owrx:";
 
 impl Server {
     /// From the setting: `https://name`, `http://host:port`, `host:port`
     /// (plain), a bare name (HTTPS, 443) or a bare IP address (plain, 8080).
+    /// `owrx:` in front: an OpenWebRX receiver (plain without a port: 8073).
     pub fn parse(s: &str) -> Server {
         let s = s.trim();
         let s = if s.is_empty() { HOME } else { s };
+        let (owrx, s) = match s.strip_prefix(OWRX) {
+            Some(r) => (true, r.trim()),
+            None => (false, s),
+        };
         let (scheme, rest) = match s.split_once("://") {
             Some((sc, r)) => (Some(sc.eq_ignore_ascii_case("https")), r),
             None => (None, s),
         };
-        let rest = rest.split('/').next().unwrap_or("");
+        let (rest, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        let mut path: String<24> = String::new();
+        if owrx {
+            let t = tail.trim_end_matches('/');
+            if !t.is_empty() {
+                let _ = path.push('/');
+                let _ = path.push_str(&t[..t.len().min(23)]);
+            }
+        }
         let (host, port) = match rest.rsplit_once(':') {
             Some((h, p)) => (h, p.parse::<u16>().ok()),
             None => (rest, None),
         };
         let is_ip = host.parse::<Ipv4Address>().is_ok();
         let tls = scheme.unwrap_or(port.is_none() && !is_ip);
-        let port = port.unwrap_or(if tls { 443 } else if scheme.is_some() { 80 } else { 8080 });
+        let port = port.unwrap_or(if tls { 443 } else if scheme.is_some() { 80 } else if owrx { 8073 } else { 8080 });
         let mut h: String<64> = String::new();
         let _ = h.push_str(&host[..host.len().min(64)]);
-        Server { tls, host: h, port }
+        Server { tls, host: h, port, owrx, path }
     }
 
-    /// The setting as saved now.
+    /// An HTTPS server by name (the lists).
+    pub fn https(host: &str) -> Server {
+        let mut h: String<64> = String::new();
+        let _ = h.push_str(&host[..host.len().min(64)]);
+        Server { tls: true, host: h, port: 443, owrx: false, path: String::new() }
+    }
+
+    /// An OpenWebRX receiver's address, `owrx:` in front or not; blank =
+    /// the shack's ([`OWRX_HOME`]).
+    pub fn parse_owrx(s: &str) -> Server {
+        let s = s.trim();
+        let s = s.strip_prefix(OWRX).unwrap_or(s).trim();
+        let mut t: String<80> = String::new();
+        let _ = t.push_str(OWRX);
+        let _ = t.push_str(if s.is_empty() { OWRX_HOME } else { &s[..s.len().min(72)] });
+        Server::parse(&t)
+    }
+
+    /// The receiver the mode uses, as saved now: OWRX Receiver mode's
+    /// OpenWebRX server, else the UberSDR server.
     pub fn current() -> Server {
-        crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()))
+        if crate::radio::receiver::OWRX.load(core::sync::atomic::Ordering::Relaxed) {
+            crate::shared::with_settings(|s| Server::parse_owrx(s.owrx_server.as_str()))
+        } else {
+            crate::shared::with_settings(|s| Server::parse(s.uber_server.as_str()))
+        }
     }
 
     /// The `Host:` header's value.

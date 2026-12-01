@@ -930,7 +930,14 @@ impl Ui {
         }
         if radio::released() {
             self.u_full = true;
-            uber_view::released(fb, radio::mode_now() == 3);
+            uber_view::released(
+                fb,
+                match radio::mode_now() {
+                    3 => "The Flex slice is free",
+                    4 => "The OpenWebRX slot is free",
+                    _ => "The UberSDR slot is free",
+                },
+            );
             return Some((0, 360));
         }
         if let Some(at) = self.ptt {

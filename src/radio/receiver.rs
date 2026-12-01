@@ -35,8 +35,13 @@ use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
 use super::{Link, instances, uber};
 use crate::{audio, shared};
 
+pub mod owrx;
+
 /// Receiver mode is on (the dial is its own UberSDR client).
 pub static LOCAL: AtomicBool = AtomicBool::new(false);
+/// OWRX Receiver mode: [`LOCAL`] on an OpenWebRX receiver
+/// (`Settings::owrx_server`, see `net::Server::current`).
+pub static OWRX: AtomicBool = AtomicBool::new(false);
 /// The screen's input records while [`LOCAL`].
 pub static IN: Channel<CriticalSectionRawMutex, (u8, i8), 32> = Channel::new();
 
@@ -123,11 +128,49 @@ struct Rx {
     view_sent: bool,
     /// Which receiver: its callsign (/api/description `receiver.callsign`).
     name: String<32>,
+    /// An OpenWebRX receiver: tuning only inside its profile ([`owrx`]).
+    owrx: bool,
+    /// Where it may tune, and where the view may go (Hz).
+    lim: (u32, u32),
+    view: (u32, u32),
+}
+
+/// Tuning, mode and zoom of the other mode (Uber Receiver or OWRX
+/// Receiver), kept while this one is in use: each mode comes back where it
+/// was left.
+#[derive(Clone, Copy)]
+struct Kept {
+    tune: u32,
+    center: u32,
+    zoom: usize,
+    mode: u8,
 }
 
 impl Rx {
     fn span(&self) -> u32 {
-        SPANS[self.zoom]
+        SPANS[self.zoom].min(self.view.1 - self.view.0)
+    }
+
+    /// The widest zoom step worth having: the last span that shows the
+    /// whole receiver (index 0 on UberSDR).
+    fn zoom_min(&self) -> usize {
+        let w = self.view.1 - self.view.0;
+        SPANS.iter().rposition(|s| *s >= w).unwrap_or(0)
+    }
+
+    fn keep(&self) -> Kept {
+        Kept { tune: self.tune, center: self.center, zoom: self.zoom, mode: self.mode }
+    }
+
+    fn restore(&mut self, k: Kept) {
+        (self.tune, self.center, self.zoom, self.mode) = (k.tune, k.center, k.zoom, k.mode);
+    }
+
+    /// The receiver's limits: UberSDR's HF range, or an OpenWebRX profile.
+    fn set_limits(&mut self, lim: (u32, u32), view: (u32, u32)) {
+        self.lim = lim;
+        self.view = (view.0, view.1.max(view.0 + 1));
+        self.zoom = self.zoom.max(self.zoom_min());
     }
 
     fn width(&self) -> i32 {
@@ -167,12 +210,13 @@ impl Rx {
 
     fn clamp_view(&mut self) {
         let half = self.span() / 2;
-        self.center = self.center.clamp(MIN_HZ.max(half), MAX_HZ.saturating_sub(half).max(half));
+        let (lo, hi) = (self.view.0 + half, self.view.1.saturating_sub(half));
+        self.center = if lo >= hi { self.view.0 / 2 + self.view.1 / 2 } else { self.center.clamp(lo, hi) };
     }
 
     /// Tuning, filter or zoom changed: place the view, remember the band.
     fn changed(&mut self) {
-        self.tune = self.tune.clamp(MIN_HZ, MAX_HZ);
+        self.tune = self.tune.clamp(self.lim.0, self.lim.1.max(self.lim.0));
         if !self.follow {
             let lo = self.center as i64 - self.span() as i64 / 2;
             if (self.tune as i64) < lo || self.tune as i64 >= lo + self.span() as i64 {
@@ -183,7 +227,9 @@ impl Rx {
             self.center = self.tune;
         }
         self.clamp_view();
-        if let Some(b) = BANDS.iter().position(|b| (b.0..=b.1).contains(&self.tune)) {
+        if !self.owrx
+            && let Some(b) = BANDS.iter().position(|b| (b.0..=b.1).contains(&self.tune))
+        {
             self.band_mem[b] = self.tune;
         }
         self.view_sent = false;
@@ -292,7 +338,8 @@ impl Rx {
                 self.mode = code - 32;
                 self.changed();
             }
-            48..=58 if !self.locked => {
+            // An OpenWebRX listener cannot leave the profile's span.
+            48..=58 if !self.locked && !self.owrx => {
                 let b = (code - 48) as usize;
                 self.tune = if self.band_mem[b] != 0 { self.band_mem[b] } else { BANDS[b].2 };
                 // The smallest span that shows the whole band.
@@ -310,7 +357,7 @@ impl Rx {
     }
 
     fn set_zoom(&mut self, z: i32) {
-        self.zoom = z.clamp(0, SPANS.len() as i32 - 1) as usize;
+        self.zoom = z.clamp(self.zoom_min() as i32, SPANS.len() as i32 - 1) as usize;
         self.changed();
     }
 
@@ -324,7 +371,13 @@ impl Rx {
             s.valid = true;
             s.usb = false;
             s.wifi = true;
-            let name = if self.name.is_empty() { NAME } else { self.name.as_str() };
+            let name = if !self.name.is_empty() {
+                self.name.as_str()
+            } else if self.owrx {
+                "OpenWebRX"
+            } else {
+                NAME
+            };
             if s.name.as_str() != name {
                 s.name.clear();
                 let _ = s.name.push_str(name);
@@ -347,8 +400,8 @@ impl Rx {
             s.bw_lo = lo;
             s.bw_hi = hi;
             s.step = self.tune_step();
-            s.min_hz = MIN_HZ;
-            s.max_hz = MAX_HZ;
+            s.min_hz = self.lim.0;
+            s.max_hz = self.lim.1;
         });
         super::update_uber(|s| {
             s.link = Link::Up;
@@ -364,6 +417,14 @@ impl Rx {
         {
             self.dirty_at = None;
             let mut st = shared::settings();
+            // OWRX Receiver mode keeps its own frequency and mode.
+            if self.owrx {
+                if (st.owrx_hz, st.owrx_mode, st.rx_vol) != (self.tune, self.mode, self.volume) {
+                    (st.owrx_hz, st.owrx_mode, st.rx_vol) = (self.tune, self.mode, self.volume);
+                    shared::save_soon(st, false);
+                }
+                return;
+            }
             if (st.rx_hz, st.rx_mode, st.rx_zoom, st.rx_vol) != (self.tune, self.mode, self.zoom as u8, self.volume) {
                 (st.rx_hz, st.rx_mode, st.rx_zoom, st.rx_vol) = (self.tune, self.mode, self.zoom as u8, self.volume);
                 shared::save_soon(st, false);
@@ -426,7 +487,12 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
         dirty_at: None,
         view_sent: false,
         name: String::new(),
+        owrx: false,
+        lim: (MIN_HZ, MAX_HZ),
+        view: (0, MAX_HZ),
     };
+    // The other kind's tuning (see [`Kept`]): OWRX Receiver mode's saved one.
+    let mut other = Some(Kept { tune: st.owrx_hz, center: st.owrx_hz, zoom: 0, mode: st.owrx_mode.min(7) });
     drop(st);
     let mut pause = 1u64;
     // The server the receiver's name was read from (another server, another name).
@@ -450,12 +516,24 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut RecvMem) -> ! {
         stack.wait_config_up().await;
         // The server as the setup page has it now.
         let srv = Server::current();
+        if srv.owrx != rx.owrx {
+            let now = rx.keep();
+            if let Some(k) = other {
+                rx.restore(k);
+            }
+            other = Some(now);
+            rx.owrx = srv.owrx;
+            if !srv.owrx {
+                rx.set_limits((MIN_HZ, MAX_HZ), (0, MAX_HZ));
+                rx.changed();
+            }
+        }
         if named.as_ref() != Some(&srv) {
             rx.name.clear();
             named = Some(srv.clone());
         }
         let began = Instant::now();
-        let r = session(stack, &srv, &mut rx, mem).await;
+        let r = if srv.owrx { owrx::session(stack, &srv, &mut rx, mem).await } else { session(stack, &srv, &mut rx, mem).await };
         if instances::hold() && LOCAL.load(Ordering::Relaxed) {
             log::info!("receiver: links closed for the receiver list");
             pause = 1;
@@ -574,7 +652,11 @@ async fn session(stack: Stack<'static>, srv: &Server, rx: &mut Rx, mem: &mut Rec
             rx.view_sent = true;
             last_cmd = Instant::now();
         }
-        let want_rate = uber::WF_RATE.load(Ordering::Relaxed).max(rx.rate.min(10));
+        // Audio first: while it has been dropping out, the spectrum's slowest.
+        let want_rate = if audio::pressure() { 1 } else { uber::WF_RATE.load(Ordering::Relaxed).max(rx.rate.min(10)) };
+        if want_rate != sent_rate && (want_rate == 1 || sent_rate == 1) {
+            log::info!("receiver: spectrum {} (audio {})", if want_rate == 1 { "slowed" } else { "back" }, if want_rate == 1 { "dropping out" } else { "steady" });
+        }
         if want_rate != sent_rate && last_cmd.elapsed() >= Duration::from_millis(120) {
             // The server sends ~10 frames a second; its divisor thins them.
             let div = (10 / want_rate.max(1)).clamp(1, 8);

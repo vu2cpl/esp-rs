@@ -446,11 +446,37 @@ fn main() {
             ("u4-digit.png", "Digit tuning: 1 kHz digit lit", st.clone(), UberUi { digit: Some(3), ..ui(Page::Tune, 9.0) }),
         ];
         shots.push(("u6-receiver.png", "Receiver mode (dial on Wi-Fi)", { let mut s = st.clone(); s.wifi = true; s.usb = false; s.name = "UberSDR (Wi-Fi)".try_into().unwrap(); s }, ui(Page::Tune, 12.0)));
+        shots.push((
+            "u7-owrx.png",
+            "OWRX Receiver mode (2 m, NFM)",
+            {
+                let mut s = st.clone();
+                s.wifi = true;
+                s.usb = false;
+                s.name = "VU3ZNG OpenWebRX".try_into().unwrap();
+                s.freq = 145_500_000;
+                s.mode = 4;
+                s.bw_lo = -5000;
+                s.bw_hi = 5000;
+                s.step = 5000;
+                s.min_hz = 144_100_000;
+                s.max_hz = 145_900_000;
+                s
+            },
+            ui(Page::Tune, 22.0),
+        ));
         st.connected = false;
         st.valid = false;
         shots.push(("u5-waiting.png", "Waiting for the page (USB)", st.clone(), ui(Page::Tune, -5.0)));
         let mut sheet = Canvas::new(cols * tw, 2 * th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, st, u)) in shots.iter().enumerate() {
+            // The OpenWebRX shot: a 2 m waterfall under its scale.
+            if *file == "u7-owrx.png" {
+                for _ in 0..WF_ROWS {
+                    let l = line(&mut rnd);
+                    wf.line(&l, st.freq, 50_000);
+                }
+            }
             let mut cv = Canvas::new(D, D, BG);
             uber_view::draw(&mut cv, st, u, Some(&mut wf));
             save(&cv, &out.join(file), true);
@@ -565,7 +591,8 @@ fn main() {
                 Choice { icon: "\u{f095}", title: "TRX", sub: "Flex", colour: ACCENT },
                 Choice { icon: "\u{f293}", title: "CONTROLLER", sub: "UberSDR", colour: ACCENT2 },
                 Choice { icon: "\u{f028}", title: "RECEIVER", sub: "UberSDR", colour: ACCENT2 },
-            ], 1))),
+                Choice { icon: "\u{f028}", title: "RECEIVER", sub: "OWRX", colour: ACCENT2 },
+            ], 4))),
             ("m9-receiver-menu.png", "Menu in Receiver mode", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
                 r[2] = Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") };
@@ -582,6 +609,54 @@ fn main() {
                 ];
                 m::roller(f, "R E C E I V E R S   75", ACCENT2, &r, 0, 3, r.len(), "LISTEN")
             })),
+            ("m27-receivers-owrx.png", "OWRX Receiver: its own list, OpenWebRX only, by distance from the shack", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f1eb}", title: "VU2CPL  home", value: Some("<ubersdr-host>") },
+                    Row { icon: "\u{f028}", title: "VU2CPL", value: Some("0 km  vu2cpl.ddns.net:8873") },
+                    Row { icon: "\u{f028}", title: "VU3ZNG\tin use", value: Some("29 km  rf.siritech.net") },
+                    Row { icon: "\u{f028}", title: "VU3ZNG", value: Some("259 km  rx.siritech.net") },
+                    Row { icon: "\u{f028}", title: "VU2OHM", value: Some("281 km  136.185.17.232:8073") },
+                    Row { icon: "\u{f028}", title: "VU3KNB", value: Some("362 km  vu3knb.co.in") },
+                ];
+                m::roller(f, "R E C E I V E R S   200", ACCENT2, &r, 0, 3, r.len(), "LISTEN")
+            })),
+            ("m28-owrx-menu.png", "Menu in OWRX Receiver mode: four switch rows", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f1eb}", title: "Flex Controller", value: Some("with AetherSDR") },
+                    Row { icon: "\u{f028}", title: "Choose receiver", value: Some("rf.siritech.net") },
+                    Row { icon: "\u{f079}", title: "Band", value: Some("RSP2 VDL2 136-138") },
+                    Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") },
+                    Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },
+                    Row { icon: "\u{f028}", title: "Uber Receiver", value: Some("on Wi-Fi") },
+                    Row { icon: "\u{f1eb}", title: "Disconnect", value: Some("free the slot") },
+                    rows[3],
+                ];
+                m::roller(f, "O P E N W E B R X", ACCENT2, &r, 0, 2, r.len(), "OPEN")
+            })),
+            ("m30-owrx-bands.png", "OWRX bands on the shack's box: free to switch", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f079}", title: "RSP2 2m", value: Some("moves the SDR") },
+                    Row { icon: "\u{f079}", title: "RSP2 Airband 118-126", value: Some("moves the SDR") },
+                    Row { icon: "\u{f079}", title: "RSP2 Airband 126-134", value: Some("moves the SDR") },
+                    Row { icon: "\u{f079}", title: "RSP2 UHF 70cm", value: Some("moves the SDR") },
+                    Row { icon: "\u{f079}", title: "RSP2 VDL2 136-138\tin use", value: Some("the band now") },
+                    Row { icon: "\u{f079}", title: "RSP2 FM BC", value: Some("moves the SDR") },
+                ];
+                m::roller(f, "B A N D S", ACCENT2, &r, 0, 1, r.len(), "SWITCH")
+            })),
+            ("m31-owrx-bands-locked.png", "OWRX bands on a public receiver with others listening: locked", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f053}", title: "Back", value: None },
+                    Row { icon: "\u{f079}", title: "RTL-SDR 40m (7 MHz)", value: Some("4 others listening") },
+                    Row { icon: "\u{f079}", title: "RTL-SDR 20m (14 MHz)\tin use", value: Some("the band now") },
+                    Row { icon: "\u{f079}", title: "RTL-SDR 15m (21 MHz)", value: Some("4 others listening") },
+                    Row { icon: "\u{f079}", title: "RTL-SDR 10m (28 MHz)", value: Some("4 others listening") },
+                ];
+                m::roller(f, "B A N D S", ACCENT2, &r, 0, 1, r.len(), "LOCKED")
+            })),
+            ("m29-released-owrx.png", "Disconnected (OWRX Receiver)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, "The OpenWebRX slot is free"))),
             ("m14-receivers-loading.png", "Receivers: fetching the list", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f053}", title: "Back", value: None },
@@ -651,8 +726,8 @@ fn main() {
                 ];
                 m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 4, r.len(), "FREE")
             })),
-            ("m25-released-receiver.png", "Disconnected (Receiver mode)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, false))),
-            ("m26-released-flex.png", "Disconnected (Flex TRX)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, true))),
+            ("m25-released-receiver.png", "Disconnected (Receiver mode)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, "The UberSDR slot is free"))),
+            ("m26-released-flex.png", "Disconnected (Flex TRX)", Box::new(|f: &mut Canvas| dial_view::uber_view::released(f, "The Flex slice is free"))),
             ("m18-vpn-sheet.png", "VPN tunnel sheet", Box::new(|f: &mut Canvas| m::sheet(f, "VPN tunnel", ACCENT2, &["Off", "Auto", "Always"], Some(1)))),
             ("m19-menu-wifi.png", "Menu: the Wi-Fi row (before Restart)", Box::new(|f: &mut Canvas| {
                 let r = [

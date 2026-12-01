@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1097,6 +1097,72 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     - Renders `m23`-`m26`. Flash note: `flash.sh` picked
       `/dev/cu.usbmodem13101` (AetherSDR's device) when the dial was
       unplugged; nothing was written (connect failed). Check the MAC first.
+    **OWRX Receiver, audio first, boot stack (2026-12-01, flashed and
+    tested; Manoj: "fm sounds fine now"):**
+    - **Fifth mode, OWRX Receiver** (`start_mode` 4; chooser two over
+      three, sub "OWRX"; menu title OPENWEBRX, four switch rows with
+      `SWITCH3`). It is Receiver mode (`receiver::LOCAL`) plus
+      `receiver::OWRX`, which makes `net::Server::current()` read the new
+      setting `owrx_server` (`Server::parse_owrx`, blank =
+      `net::OWRX_HOME` = `http://<ubersdr-host>:8874`). Its own saved
+      tuning `owrx_hz` / `owrx_mode`; `receiver::Kept` swaps the two
+      modes' tuning in RAM. Manoj first got a mixed UberSDR + OpenWebRX
+      list in Uber Receiver and said "similar to uber i wanted a seperate
+      owrx": separate mode it is.
+    - **Protocol** (`src/radio/receiver/owrx.rs`, checked with
+      `tools/owrx/probe.py` on the shack box, OWRX+ v1.2.125, and VU2OHM):
+      WS `<path>/ws/`, "SERVER DE CLIENT client=openwebrx.js
+      type=receiver", `connectionproperties` 12 kHz (HD 12 kHz too),
+      `dspcontrol start`, tuning by `dspcontrol` params (offset from
+      centre, low/high cut, squelch_level = noise floor + the dial's
+      squelch). JSON has spaces after colons (own `val()` parser); config
+      comes whole then as changes. FFT = type 1, IMA ADPCM reset per line,
+      skip 10, /100 = dB; audio = type 2 / 4, ADPCM with `SYNC` + i16 index
+      + i16 predictor + **1001** bytes (measured: SYNC every 1009 B).
+      S-meter is linear power; SNR = S-meter dB - a slow floor. A listener
+      tunes only within centre +/- 0.45 x samp_rate (`Rx::lim` / `view`,
+      `zoom_min`); out of it the dial jumps to `start_freq` / `start_mod`.
+    - **List:** `instances.rs` fetches only the mode's kind
+      (`for_mode()`): OpenWebRX from `https://vu2cpl.com/owrx/list.json`
+      (vu2cpl.github.io `owrx/refresh.py` + daily Action, commit `69e734b`;
+      receiverbook.de is TLS 1.2 only), km by haversine from the shack,
+      the closest 200 kept, no place = the receiver's address. Entries
+      carry `owrx:` in `Inst::url`; `choose()` stores it without the mark.
+    - **Band row** (OWRX only): the `profiles` message (`sdr|profile` ids,
+      names), current = `sdr_id|profile_id` from config. Picking one sends
+      `selectprofile`, allowed only on the shack box (host <ubersdr-host>
+      or vu2cpl.ddns.net) or when `clients` <= 1, else LOCKED. Shack box
+      has 8 bands. Switching not yet tried from the dial.
+    - **FM stutter:** at 24 kHz HD audio FM came to 30.4 kB/s (waterfall
+      18.4 of it); on <home-wifi> at -85 dBm the dial fell behind and
+      OWRX dropped it every ~30 s (`Net(Io)`; its writer gives up after a
+      10 s blocked select). 12 kHz: 24.5 kB/s. After: 90 FFT lines and
+      ~700 audio frames per 10 s, 0 underruns.
+    - **Audio first, every receiver** (Manoj: "prioritize audio over
+      waterfall on all rx s"): `audio::pressure()` = the player ran dry
+      while playing in the last 20 s (dropouts only: the tunnel's normal
+      1 s bursts would trip a gap rule). Then UberSDR's spectrum goes to
+      `set_rate` divisor 8, the Flex TRX panadapter to `fps=2`, and OWRX
+      FFT frames are read and dropped (OWRX has no listener control of
+      the waterfall: checked in its `connection.py`).
+    - **Boot loop and the fix:** the audio-first build panicked at boot,
+      "write to the stack guard value on ProCpu" in `embassy_net::new`
+      (main.rs:425). Core 0's stack is what `.bss` leaves (task futures
+      live there): 15.2 KB, and boot stacks `main`'s frame (6.96 KB) on
+      `embassy_net::new`'s (**8.64 KB**) plus interrupts. Moving the OWRX
+      handshake buffers to `RecvMem.frame` (+1 KB) was NOT enough. Main
+      held `Settings` (1.4 KB) by value plus a clone for the tasks: now
+      one static copy borrowed everywhere (`st: &'static Settings`):
+      main's frame 5.9 KB, `.stack` **17.6 KB**, ~3 KB spare on the boot
+      path. Measure with `xtensa-esp32s3-elf-size -A` (`.stack`) and the
+      `entry a1, N` of `embassy_main_task_inner_function` and
+      `embassy_net::new` in `objdump -d`.
+    - Also seen: the first minute after boot on <home-wifi>, heap down
+      to 1.4 KB and `esp_wifi_internal_tx` error 257 (no memory), all DNS
+      failing, while HA, LP-700, SPE, the VPN and Flex start together;
+      it recovered on its own. A 12 KB OWRX config message is cut to the
+      8 KB frame (works: centre and rate come in a later message).
+    - Renders `u7`, `m6` (five choices), `m27`-`m31`.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1505,7 +1571,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    "nothing to do". The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
-9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
+9. OWRX Receiver: try **Band** switching from the dial (shack box, FM
+   BC); try public receivers away from home (TLS ones like
+   rf.siritech.net); the 12 KB config message is cut at 8 KB; the
+   start-up memory crunch (heap 1.4 KB, Wi-Fi tx no-mem for ~1 min after
+   boot on <home-wifi>); core 0 stack margin is ~3 KB at boot: HA's
+   7.2 KB `ha::STATE` to PSRAM would give lasting room. Audio first is
+   untested on UberSDR and Flex TRX (it only acts on dropouts).
+10. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
    switching, OTA updates.
 
 ## Conventions (see ~/.claude/CLAUDE.md)

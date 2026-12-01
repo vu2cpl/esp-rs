@@ -107,7 +107,11 @@ async fn main(spawner: Spawner) -> ! {
     // The UI runs on the second core, and esp-storage refuses to write flash
     // while the other core runs (OtherCoreRunning: "Could not save" on the
     // settings page, and the 5 s hold did nothing). Park it for the write.
-    let st = shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park());
+    // Kept once, in a static, and borrowed from here on: main holding it by
+    // value (1.4 KB) plus a clone for the tasks put several copies in main's
+    // frame, which with embassy_net::new's 8.6 KB frame on top overflowed
+    // core 0's stack at boot (2026-12-01).
+    let st: &'static Settings = mk_static!(Settings, shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park()));
 
     // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
     // 80 MHz (the default is 40): the UberSDR screen moves ~0.5 MB of PSRAM a
@@ -433,7 +437,7 @@ async fn main(spawner: Spawner) -> ! {
     // One copy of the settings for the radio and HA tasks: each took
     // three copies by value (task argument, run's argument, its future),
     // so every byte of settings cost six off core 0's stack (2026-11-27).
-    let st_boot: &'static Settings = mk_static!(Settings, st.clone());
+    let st_boot: &'static Settings = st;
     spawner.spawn(radio_task(stack, st_boot, link_mem).unwrap());
     spawner.spawn(ha_task(stack, st_boot, ha_buf).unwrap());
     spawner.spawn(lp700_task(stack).unwrap());
@@ -453,7 +457,7 @@ async fn main(spawner: Spawner) -> ! {
     // Flex link needs it (setting wg_mode).
     {
         use embassy_net::{Config, Ipv4Address, StaticConfigV4};
-        let addr = knob_dial::wg::address(&st).unwrap_or(Ipv4Address::new(192, 168, 4, 254));
+        let addr = knob_dial::wg::address(st).unwrap_or(Ipv4Address::new(192, 168, 4, 254));
         let o = addr.octets();
         let cfg = Config::ipv4_static(StaticConfigV4 {
             address: Ipv4Cidr::new(addr, 24),

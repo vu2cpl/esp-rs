@@ -329,6 +329,9 @@ struct Conn {
     /// dial, the centre last asked for and when.
     pan_id: u32,
     pan_sized: bool,
+    /// The panadapter's frame rate as last set (8, or 2 while the audio
+    /// drops out: `audio::pressure`).
+    pan_fps: u8,
     pan_want: u32,
     /// The span last asked for (Hz).
     pan_want_bw: u32,
@@ -376,6 +379,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         slice_asked: false,
         pan_id: 0,
         pan_sized: false,
+        pan_fps: 8,
         pan_want: 0,
         pan_want_bw: 0,
         pan_sent: Instant::now(),
@@ -458,6 +462,18 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             // kept made the radio remember "this client has no slice", and
             // the next session got a panadapter and no audio, 2026-11-26.)
             return Err(End::Mode);
+        }
+        // Audio first: while it has been dropping out, the panadapter
+        // slows to 2 frames a second.
+        if trx && c.pan_id != 0 && c.pan_sized {
+            let fps = if crate::audio::pressure() { 2 } else { 8 };
+            if fps != c.pan_fps {
+                c.pan_fps = fps;
+                let mut cmd: String<64> = String::new();
+                let _ = write!(cmd, "display pan set 0x{:08X} fps={fps}", c.pan_id);
+                log::info!("flex: {cmd} (audio {})", if fps == 2 { "dropping out" } else { "steady" });
+                send(&mut w, &mut c.seq, &cmd).await?;
+            }
         }
         // The panadapter stays centred on our slice, as wide as the ZOOM
         // page asks (48 kHz until then).

@@ -160,6 +160,70 @@ pub fn clip_end() {
     ext_end();
 }
 
+/// When the player last ran dry while playing (seconds since boot, 0 =
+/// never): see [`pressure`].
+static DRY_AT: AtomicU32 = AtomicU32::new(0);
+/// How long after a dropout the waterfalls stay slowed.
+const PRESSURE_SECS: u32 = 20;
+
+/// Audio comes first: the player ran dry in the last [`PRESSURE_SECS`].
+/// The waterfalls then slow down or pause (UberSDR's spectrum rate, the
+/// Flex panadapter's fps, OpenWebRX's FFT decoding), so the bytes and the
+/// time go to the audio.
+pub fn pressure() -> bool {
+    let at = DRY_AT.load(Ordering::Relaxed);
+    at != 0 && (Instant::now().as_secs() as u32).saturating_sub(at) < PRESSURE_SECS
+}
+
+/// The UberSDR audio task has a session (until it has let go of [`LIVE`]).
+static UBER_BUSY: AtomicBool = AtomicBool::new(false);
+
+// ---------------------------------------------------------------- feed
+// Another receiver's audio (OpenWebRX, `radio/receiver/owrx.rs`) in place of
+// the UberSDR session: the same player, at the screen's volume.
+
+/// The UberSDR session still holds the player.
+pub fn uber_busy() -> bool {
+    UBER_BUSY.load(Ordering::Relaxed)
+}
+
+/// Start a stream at `rate`.
+pub fn feed_start(rate: u32) {
+    flush();
+    RATE.store(rate, Ordering::Relaxed);
+    SNR.store(f32::NAN.to_bits(), Ordering::Relaxed);
+    DBFS.store(f32::NAN.to_bits(), Ordering::Relaxed);
+    JITTER_MS.store(0, Ordering::Relaxed);
+    LIVE.store(true, Ordering::Relaxed);
+}
+
+/// The stream's rate changed (OpenWebRX's FM comes at the HD rate).
+pub fn feed_rate(rate: u32) {
+    if RATE.swap(rate, Ordering::Relaxed) != rate {
+        flush();
+    }
+}
+
+pub fn feed_push(s: i16) {
+    push(s);
+}
+
+/// SNR and level (dB) for the screen and auto squelch.
+pub fn feed_meter(snr: Option<f32>, db: Option<f32>) {
+    SNR.store(snr.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+    DBFS.store(db.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+}
+
+/// The longest wait between frames lately, ms (see [`JITTER_MS`]).
+pub fn feed_jitter(ms: u32) {
+    JITTER_MS.store(ms, Ordering::Relaxed);
+}
+
+pub fn feed_end() {
+    LIVE.store(false, Ordering::Relaxed);
+    flush();
+}
+
 /// The server's audio gate (Receiver mode's squelch): None = open.
 pub fn set_squelch(db: Option<i32>) {
     let v = db.unwrap_or(-999);
@@ -359,6 +423,9 @@ impl Out {
                         None => {
                             self.buffering = true;
                             self.underruns += 1;
+                            if live {
+                                DRY_AT.store((Instant::now().as_secs() as u32).max(1), Ordering::Relaxed);
+                            }
                             self.cur = 0;
                             break;
                         }
@@ -413,6 +480,10 @@ fn wanted() -> Option<Tune> {
     }
     // The receiver list is being fetched, or another receiver was chosen.
     if crate::radio::instances::hold() {
+        return None;
+    }
+    // An OpenWebRX receiver: its own session carries the audio.
+    if Server::current().owrx {
         return None;
     }
     let s = uber::state();
@@ -483,6 +554,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         let sid = new_session_id();
         // The server as the setup page has it now.
         let srv = Server::current();
+        UBER_BUSY.store(true, Ordering::Relaxed);
         let r = async {
             register(stack, &srv, &sid, rx, tx, tls).await?;
             let mut sock = Conn::open(stack, &srv, &mut rx[..], &mut tx[..], tls).await?;
@@ -496,6 +568,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut AudioMem) -> ! {
         }
         .await;
         LIVE.store(false, Ordering::Relaxed);
+        UBER_BUSY.store(false, Ordering::Relaxed);
         match r {
             Err(End::PageGone) => {
                 log::info!("audio: page gone or dial on the radio, session closed");

@@ -201,6 +201,40 @@ receiver cannot be reached twice in a row, the list opens by itself.
 Tested on the dial: 75 receivers in 2 s, VU24DX and OE6ADD-1 (Graz) chosen
 and heard.
 
+## OWRX Receiver (OpenWebRX without a page, since 2026-12-01)
+
+A fifth mode, next to Uber Receiver: the dial is a listener of an
+**OpenWebRX / OpenWebRX+** receiver over Wi-Fi, with its own receiver,
+frequency and mode (Uber Receiver keeps its own). The screen, knob, pages,
+volume, squelch and waterfall work as in Uber Receiver.
+
+- **Which receiver:** the setup page's **OpenWebRX receiver** field (blank
+  = the shack's box, `http://<ubersdr-host>:8874`), or **Menu → Choose
+  receiver**: the shack's box, then the public OpenWebRX receivers closest
+  to the shack first (about 430, from receiverbook.de, copied daily to
+  `vu2cpl.com/owrx/list.json` by the website repo's GitHub Action, as
+  receiverbook.de speaks only TLS 1.2). Rows with no place show the
+  receiver's address.
+- **Tuning** stays inside the band the receiver's SDR is set to (an
+  OpenWebRX "profile"); the band buttons do nothing.
+- **Menu → Band** lists the receiver's profiles (e.g. 2m, Airband, FM BC)
+  and moves the SDR to the one picked. That retunes it for everyone
+  listening, so it is allowed only on the shack's own box or when the dial
+  is the only listener; otherwise the pill says LOCKED and each row says
+  how many others are listening.
+- **Modes:** LSB, USB, AM (SAM is sent as AM), NFM, FM (OpenWebRX's
+  broadcast FM, audio at 12 kHz), CW.
+- `tools/owrx/probe.py` is the Mac-side probe the protocol was checked
+  with (handshake, config, ADPCM FFT and audio, S-meter); it never moves
+  the SDR.
+
+**Audio comes first (all receivers, since 2026-12-01):** when the
+speaker runs dry while playing, the waterfall gives way for 20 s: the
+UberSDR spectrum drops to its slowest rate, the Flex TRX panadapter to
+2 frames a second, and OpenWebRX's FFT lines are dropped unread
+(OpenWebRX has no per-listener waterfall rate, so there only the dial's
+time is saved). Logged as "spectrum slowed" / "fps=2" and back.
+
 ## Flex away from home: the VPN tunnel (since 2026-11-26, works on a phone hotspot)
 
 The dial has its own WireGuard client, so Flex TRX (and Controller) work
@@ -225,12 +259,12 @@ Flex and the dashboard) as a peer of its own.
 
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
-- **Start-up:** "How shall we start?" with four modes, two for each
-  receiver: Flex **CONTROLLER** (the knob for the slice AetherSDR /
-  SmartSDR has active), Flex **TRX** (the dial is a Flex client of its own,
-  below), UberSDR **CONTROLLER** (driven by its web page over USB or
-  Bluetooth) and UberSDR **RECEIVER** (UberSDR on the dial alone, over
-  Wi-Fi). Turn the knob to choose, tap to start; untouched, the last choice
+- **Start-up:** "How shall we start?" with five modes: Flex
+  **CONTROLLER** (the knob for the slice AetherSDR / SmartSDR has active),
+  Flex **TRX** (the dial is a Flex client of its own, below), UberSDR
+  **CONTROLLER** (driven by its web page over USB or Bluetooth), UberSDR
+  **RECEIVER** (UberSDR on the dial alone, over Wi-Fi) and OWRX
+  **RECEIVER** (an OpenWebRX receiver on the dial alone, above). Turn the knob to choose, tap to start; untouched, the last choice
   starts after 10 s. After deep sleep the dial goes straight back to it.
 - **Menu:** the cog at the bottom right of the UberSDR screen, or the
   bottom status line (with its cog) on the Flex and HA pages. The lists
@@ -242,9 +276,11 @@ Flex and the dashboard) as a peer of its own.
   the band or the pill to open the row (its choices: the knob steps
   through them too, a choice applies at once); tap another row to move the
   band there. Close, or a tap on the title, goes back. Rows:
-  - **The first three rows switch the dial** to the modes it is not in:
-    Flex Controller, Flex TRX, Uber Controller, Uber Receiver. The switch
-    is immediate, no restart.
+  - **The first four rows switch the dial** to the modes it is not in:
+    Flex Controller, Flex TRX, Uber Controller, Uber Receiver, OWRX
+    Receiver. The switch is immediate, no restart. In the two receiver
+    modes **Choose receiver** comes second, and in OWRX Receiver **Band**
+    third.
   - **Background:** Off, Waterfall, Spectrum, Both. **Background speed:**
     Battery 5/s or Smooth 10/s (over Bluetooth capped at 5/s: next to the
     Wi-Fi audio, 10/s made the page's writes fail).
@@ -257,8 +293,8 @@ Flex and the dashboard) as a peer of its own.
   - **Sleep after** 15 min - 2 h or Never: deep sleep when idle and no
     UberSDR page is connected (Receiver mode sleeps too); the knob wakes
     it. Before sleeping the dial gives its UberSDR slot or Flex slice back.
-  - **Disconnect** (Receiver and Flex TRX, after the switch rows): gives
-    the UberSDR slot (audio and spectrum) or the Flex slice back at once,
+  - **Disconnect** (both receiver modes and Flex TRX, after the switch
+    rows): gives the UberSDR / OpenWebRX slot or the Flex slice back at once,
     when you are done. The screen says "Disconnected"; the next knob turn
     or touch connects again (and does nothing else). The dial does not
     disconnect by itself while it is on: you may be listening without
@@ -360,7 +396,9 @@ scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
 | `src/radio/flexaudio.rs` | Flex TRX: the radio's audio (VITA-49 over UDP) to the speaker, the mic's audio to the radio (DAX TX) |
 | `src/radio/ble.rs` | The same page over Bluetooth LE (madpsy's GATT service, trouble-host) |
 | `src/radio/receiver.rs` | Receiver mode: the dial's own UberSDR client (spectrum WebSocket, tuning state) |
-| `src/radio/instances.rs` | Receiver mode's list of public UberSDR receivers (directory fetch, closest first) |
+| `src/radio/receiver/owrx.rs` | OWRX Receiver: the dial's own OpenWebRX client (one WebSocket: config, ADPCM FFT and audio, bands) |
+| `src/radio/instances.rs` | The receiver modes' lists of public receivers (UberSDR directory or the OpenWebRX list, closest first) |
+| `tools/owrx/probe.py` | Mac-side probe of an OpenWebRX receiver (what OWRX Receiver speaks) |
 | `src/net.rs` | Plain TCP or TLS 1.3 links for UberSDR (tunnels, the directory) |
 | `src/wg/` | WireGuard client: the Flex link through the shack's Radio VPN away from home (`proto.rs` the protocol, `mod.rs` the tunnel interface and task) |
 | `tools/wgtest/` | Mac test of `src/wg/proto.rs` against boringtun |
@@ -398,7 +436,13 @@ follow his `menu.cpp` and `screen_mode_select.cpp`. The microphone set-up
 for this board. Flex TRX's stream formats and commands (VITA-49 headers,
 `dax_tx` class 0x0123, `remote_audio_rx`, `xmit`) were read from
 [AetherSDR](https://github.com/aethersdr/AetherSDR)'s source and checked
-against the 6600. Receiver mode follows his
+against the 6600. OWRX Receiver speaks the protocol of
+[OpenWebRX](https://github.com/jketterl/openwebrx) by **Jakob DD5JFK**
+(after the original by **András HA7ILM**) and
+[OpenWebRX+](https://github.com/luarvique/openwebrx) by **Marat
+Fayzullin**, read from `openwebrx.js` and the server code; its public list
+comes from **DD5JFK**'s [receiverbook.de](https://www.receiverbook.de).
+Receiver mode follows his
 `sdr.cpp` and `local_radio.cpp` (spectrum session, modes, filters, zoom
 steps, bands, squelch); its config messages are inflated with
 [miniz_oxide](https://github.com/Frommi/miniz_oxide). Its fonts are LVGL's built-in Montserrat (SIL OFL 1.1,

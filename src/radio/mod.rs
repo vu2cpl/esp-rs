@@ -271,13 +271,15 @@ pub static LAST_UBER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU
 
 /// Start in a start-up choice: 0 Flex Controller (the knob for AetherSDR's
 /// slice), 1 UberSDR Controller, 2 UberSDR Receiver, 3 Flex TRX (the dial
-/// is a Flex client of its own).
+/// is a Flex client of its own), 4 OWRX Receiver (Receiver mode on an
+/// OpenWebRX receiver, with its own server and tuning).
 pub fn start(mode: u8) {
     release(false);
-    let uber = mode == 1 || mode == 2;
+    let uber = matches!(mode, 1 | 2 | 4);
     if uber {
-        LAST_UBER.store(mode, Ordering::Relaxed);
+        LAST_UBER.store(if mode == 4 { 2 } else { mode }, Ordering::Relaxed);
     }
+    receiver::OWRX.store(mode == 4, Ordering::Relaxed);
     flex::TRX.store(mode == 3, Ordering::Relaxed);
     set_uber(uber);
     ble::coex_update();
@@ -287,7 +289,7 @@ pub fn start(mode: u8) {
 pub fn mode_now() -> u8 {
     match (uber_active(), receiver_on(), flex::TRX.load(Ordering::Relaxed)) {
         (true, false, _) => 1,
-        (true, true, _) => 2,
+        (true, true, _) => if receiver::OWRX.load(Ordering::Relaxed) { 4 } else { 2 },
         (false, _, true) => 3,
         (false, _, false) => 0,
     }
