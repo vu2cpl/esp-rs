@@ -83,6 +83,11 @@ pub static PAN_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 /// (flex.rs writes them from the radio's statuses).
 pub static PAN_CENTER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub static PAN_SPAN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The span the ZOOM page asks for (Hz); flex.rs sends it with the centre.
+pub static PAN_WANT_SPAN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(48_000);
+/// Wakes the Flex session so a new span goes out at once (it otherwise
+/// waits for the radio's next line or its 2 s tick).
+pub static PAN_WAKE: embassy_sync::signal::Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
 /// The panadapter's level range, dBm (y pixel 0 = max).
 pub static PAN_MIN: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 pub static PAN_MAX: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);

@@ -121,6 +121,11 @@ fn freq_line<D: Target>(fb: &mut D, hz: u32, y: i32) {
 /// Points across: the radio is asked for this many (`xpixels`), one per
 /// screen column of the background picture.
 pub const PAN_W: usize = 360;
+/// Panadapter spans the ZOOM page steps through (Hz) and their names.
+pub const SPANS: [u32; 6] = [12_000, 24_000, 48_000, 96_000, 192_000, 384_000];
+pub const SPAN_NAMES: [&str; 6] = ["12 kHz", "24 kHz", "48 kHz", "96 kHz", "192 kHz", "384 kHz"];
+/// The span a new session starts with (48 kHz, as before ZOOM).
+pub const SPAN_DEFAULT: usize = 2;
 /// Rows the radio is asked for (`ypixels`): the level's resolution.
 pub const PAN_LEVELS: i32 = 200;
 /// Points the small strip shows (every third of the radio's two).

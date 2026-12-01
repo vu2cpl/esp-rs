@@ -59,8 +59,6 @@ pub static TX_KNOWN: AtomicBool = AtomicBool::new(false);
 /// mode's place in `Mode::ALL`.
 static LAST_HZ: AtomicU32 = AtomicU32::new(0);
 static LAST_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-/// The panadapter's width as the radio takes it (MHz): 200 Hz a point.
-const PAN_BW: &str = "0.048000";
 const PTT_MAX: Duration = Duration::from_secs(185);
 /// Where the radio sends our streams (VITA-49 over UDP).
 /// The UDP port the radio sends our streams to: a different one each
@@ -318,6 +316,8 @@ struct Conn {
     pan_id: u32,
     pan_sized: bool,
     pan_want: u32,
+    /// The span last asked for (Hz).
+    pan_want_bw: u32,
     pan_sent: Instant,
     /// Handles of the GUI clients connected now.
     clients: [u32; 6],
@@ -363,6 +363,7 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
         pan_id: 0,
         pan_sized: false,
         pan_want: 0,
+        pan_want_bw: 0,
         pan_sent: Instant::now(),
         clients: [0; 6],
         swept: false,
@@ -400,17 +401,39 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             // the next session got a panadapter and no audio, 2026-11-26.)
             return Err(End::Mode);
         }
-        // The panadapter stays centred on our slice, 48 kHz wide.
-        if trx && c.pan_id != 0 && c.pan_sent.elapsed() > Duration::from_millis(100)
+        // The panadapter stays centred on our slice, as wide as the ZOOM
+        // page asks (48 kHz until then).
+        // A change held back by the 100 ms spacing goes out on a short
+        // tick, not the 2 s one (else the picture lags behind the tuning).
+        let mut pan_later = false;
+        if trx && c.pan_id != 0
             && let Some(i) = active_slice(&c.slices, true)
         {
             let f = c.slices[i].freq_hz;
-            if f != 0 && f != c.pan_want {
+            let bw = super::flexaudio::PAN_WANT_SPAN.load(Ordering::Relaxed);
+            let changed = f != 0 && (f != c.pan_want || bw != c.pan_want_bw);
+            if changed && c.pan_sent.elapsed() <= Duration::from_millis(100) {
+                pan_later = true;
+            } else if changed {
                 c.pan_want = f;
+                c.pan_want_bw = bw;
                 c.pan_sent = Instant::now();
-                let mut cmd: String<80> = String::new();
-                let _ = write!(cmd, "display pan set 0x{:08X} center={}.{:06} bandwidth={}", c.pan_id, f / 1_000_000, f % 1_000_000, PAN_BW);
+                let mut cmd: String<96> = String::new();
+                let _ = write!(
+                    cmd,
+                    "display pan set 0x{:08X} center={}.{:06} bandwidth={}.{:06}",
+                    c.pan_id,
+                    f / 1_000_000,
+                    f % 1_000_000,
+                    bw / 1_000_000,
+                    bw % 1_000_000
+                );
                 send(&mut w, &mut c.seq, &cmd).await?;
+                // The radio takes a new width without a status line saying
+                // so (tested 2026-12-01: R|0, no `display pan ... bandwidth`),
+                // so the picture would keep the old span: set it here.
+                super::flexaudio::PAN_SPAN.store(bw, Ordering::Relaxed);
+                super::flexaudio::PAN_CENTER.store(f, Ordering::Relaxed);
             }
         }
         // No receive audio while we transmit. It is 1.6 Mbit/s of silence
@@ -476,7 +499,16 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
             }
             _ => {}
         }
-        let ev = select3(r.read(&mut buf), CMDS.receive(), Timer::after(Duration::from_secs(2))).await;
+        // The third arm: true = the 2 s tick, false = the ZOOM page woke us.
+        let tick = async {
+            let wait = if pan_later { Duration::from_millis(110) } else { Duration::from_secs(2) };
+            match select(Timer::after(wait), super::flexaudio::PAN_WAKE.wait()).await {
+                Either::First(()) if pan_later => false,
+                Either::First(()) => true,
+                Either::Second(()) => false,
+            }
+        };
+        let ev = select3(r.read(&mut buf), CMDS.receive(), tick).await;
         match ev {
             Either3::First(res) => {
                 idle = 0;
@@ -522,7 +554,9 @@ async fn session(sock: &mut TcpSocket<'_>, st: &Settings, line: &mut String<4096
                 }
                 send(&mut w, &mut c.seq, &text).await?;
             }
-            Either3::Third(()) => {
+            // A new span: back to the top, where it is sent.
+            Either3::Third(false) => {}
+            Either3::Third(true) => {
                 // Nothing for 10 s: a cheap request proves the link is alive
                 // (the TCP timeout then catches a dead radio). The 2 s tick
                 // also notices a Controller <-> TRX change (loop top).

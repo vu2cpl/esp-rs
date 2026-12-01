@@ -98,7 +98,7 @@ struct Shot {
 fn screen(h: &HaState, ui: &HaUi) -> Canvas {
     let mut c = Canvas::new(D, D, BG);
     ha_view::draw(&mut c, h, ui);
-    ha_view::bottom(&mut c, 4, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+    ha_view::bottom(&mut c, 5, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
     ha_view::menu_cog(&mut c);
     c
 }
@@ -310,9 +310,8 @@ fn main() {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
             (seed >> 16) as f32 / 65535.0
         };
-        let span = 48_000.0f32;
         // (offset Hz, dB over the noise, width Hz)
-        let mut line = |sig: &[(f32, f32, f32)], rnd: &mut dyn FnMut() -> f32| -> Vec<f32> {
+        let line = |sig: &[(f32, f32, f32)], span: f32, rnd: &mut dyn FnMut() -> f32| -> Vec<f32> {
             (0..360)
                 .map(|i| {
                     let hz = (i as f32 + 0.5) / 360.0 * span - span / 2.0;
@@ -330,27 +329,34 @@ fn main() {
         let ssb: &[(f32, f32, f32)] = &[(-17_000.0, 22.0, 2700.0), (-6_500.0, 34.0, 2700.0), (1_450.0, 26.0, 2700.0), (9_800.0, 16.0, 2700.0), (18_500.0, 30.0, 2500.0)];
         let cw: &[(f32, f32, f32)] = &[(-15_000.0, 24.0, 300.0), (-9_200.0, 18.0, 300.0), (-3_100.0, 36.0, 300.0), (0.0, 28.0, 300.0), (2_600.0, 20.0, 300.0), (7_700.0, 32.0, 300.0), (13_300.0, 14.0, 300.0), (20_100.0, 25.0, 300.0)];
         // (file, caption, Hz, band, mode, filter, signals, background, page, step note, hint, hint colour)
-        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, bool)> = vec![
-            ("f1-ssb.png", "Flex TRX, USB: tap TALK to transmit", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, true),
-            ("f2-cw.png", "Flex TRX, CW (no TALK)", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, false),
-            ("f3-spec.png", "Dial locked (TALK still works)", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, true),
-            ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, false),
+        let ssb_wide: &[(f32, f32, f32)] = &[(-41_000.0, 20.0, 2700.0), (-29_500.0, 28.0, 2700.0), (-17_000.0, 22.0, 2700.0), (-6_500.0, 34.0, 2700.0), (1_450.0, 26.0, 2700.0), (9_800.0, 16.0, 2700.0), (18_500.0, 30.0, 2500.0), (33_000.0, 24.0, 2700.0), (44_000.0, 18.0, 2700.0)];
+        let shots: Vec<(&str, &str, u32, &str, &str, (i32, i32), &[(f32, f32, f32)], Bg, usize, bool, u32)> = vec![
+            ("f1-ssb.png", "Flex TRX, USB: tap TALK to transmit", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 0, true, 48_000),
+            ("f2-cw.png", "Flex TRX, CW (no TALK)", 14_027_000, "20m", "CW", (-250, 250), cw, Bg::Both, 0, false, 48_000),
+            ("f3-spec.png", "Dial locked (TALK still works)", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Spectrum, 0, true, 48_000),
+            ("f4-vol.png", "VOL page", 14_200_000, "20m", "USB", (100, 2800), ssb, Bg::Both, 1, false, 48_000),
+            ("f5-zoom.png", "ZOOM page: knob steps the span (96 kHz)", 14_200_000, "20m", "USB", (100, 2800), ssb_wide, Bg::Both, 2, false, 96_000),
         ];
         let mut sheet = Canvas::new(shots.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
-        for (i, (file, cap, hz, band, mode, filter, sig, bg, page, talk)) in shots.iter().enumerate() {
+        for (i, (file, cap, hz, band, mode, filter, sig, bg, page, talk, span)) in shots.iter().enumerate() {
             let mut pics = vec![0u16; W * PIC_ROWS];
             let mut rim = vec![0u32; uber_view::RIM_WORDS];
             let mut wf = Waterfall::new(&mut pics, &mut rim);
             wf.set_bg(*bg);
             for _ in 0..WF_ROWS {
-                let l = line(sig, &mut rnd);
-                wf.line(&l, *hz, 48_000);
+                let l = line(sig, *span as f32, &mut rnd);
+                wf.line(&l, *hz, *span);
             }
             let mut cv = Canvas::new(D, D, BG);
             uber_view::picture(&mut cv, &mut wf, true, *hz, filter.0, filter.1);
             flex_view::top_bg(&mut cv, &Top { freq_hz: *hz, disp_x16: *hz as i64 * 16, step_hz: 10, band, mode });
             if *page == 0 {
                 flex_view::notes_bg(&mut cv, "step AUTO 10 Hz", *talk, i == 2);
+            } else if *page == 2 {
+                flex_view::control_plate(&mut cv);
+                theme::text(&mut cv, &theme::F_SMALL, "48 kHz", 92, 244, theme::DIM);
+                theme::text(&mut cv, &theme::F_SMALL, "192 kHz", 268, 244, theme::DIM);
+                theme::text(&mut cv, &theme::F_PAGE, "96 kHz", 180, 246, theme::FG);
             } else {
                 flex_view::control_plate(&mut cv);
                 theme::rbox(&mut cv, 90, 222, 180, 12, 6, theme::TRACK);
@@ -377,7 +383,7 @@ fn main() {
         flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
         theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
         flex_view::lock_button(&mut cv, false);
-        ha_view::bottom(&mut cv, 0, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+        ha_view::bottom_with(&mut cv, 0, false, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
         ha_view::menu_cog(&mut cv);
         save(&cv, &out.join("flex-controller.png"), true);
     }

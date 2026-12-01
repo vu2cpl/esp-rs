@@ -55,13 +55,16 @@ use crate::{
 enum Page {
     Tune,
     Volume,
+    /// The panadapter's span (Flex TRX; Manoj 2026-12-01: "zoom on
+    /// panadapter like uber").
+    Zoom,
     Band,
     Mode,
     Ha,
 }
 
-const PAGES: [(Page, &str); 5] =
-    [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
+const PAGES: [(Page, &str); 6] =
+    [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Zoom, "ZOOM"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
 /// Tuning steps a tap on the frequency cycles through; 0 is AUTO.
 const STEPS: [u32; 5] = [0, 10, 100, 1_000, 10_000];
 /// AUTO: the step follows spin speed, as on madpsy's UberSDR dial (which
@@ -470,7 +473,7 @@ impl Ui {
         mix(&[self.tx_on as u8, self.ptt.is_some() as u8, radio::mode_now(), page, self.step_idx as u8, (self.step_hz() / 10) as u8, st.volume, band, mode, link, bp, bc]);
         mix(st.label.as_bytes());
         mix(shared::ip().as_bytes());
-        mix(&[rssi().unwrap_or(0) as u8, self.locked as u8]);
+        mix(&[rssi().unwrap_or(0) as u8, self.locked as u8, self.zoom_idx() as u8]);
         h
     }
 
@@ -652,6 +655,15 @@ impl Ui {
                 let new = new.clamp(30_000, 54_000_000);
                 radio::update(|s| s.local_freq(new));
                 let _ = CMDS.try_send(Cmd::Tune(new));
+            }
+            Page::Zoom => {
+                if !Self::zoom_ok() {
+                    return;
+                }
+                let i = (self.zoom_idx() as i32 + dir).clamp(0, flex_view::SPANS.len() as i32 - 1) as usize;
+                radio::flexaudio::PAN_WANT_SPAN.store(flex_view::SPANS[i], core::sync::atomic::Ordering::Relaxed);
+                radio::flexaudio::PAN_WAKE.signal(());
+                radio::CHANGED.signal(());
             }
             Page::Volume => {
                 if radio::uber_active() {
@@ -993,6 +1005,21 @@ impl Ui {
                 let _ = write!(v, "volume {}%", st.volume);
                 text(fb, &F_SMALL, &v, 180, 254, MUTED);
             }
+            Page::Zoom if Self::zoom_ok() => {
+                // A row, not a ring: the narrowest and widest spans stop.
+                let c = self.zoom_idx() as i32;
+                let n = flex_view::SPANS.len() as i32;
+                if c > 0 {
+                    text(fb, &F_SMALL, flex_view::SPAN_NAMES[c as usize - 1], 92, 244, DIM);
+                }
+                if c + 1 < n {
+                    text(fb, &F_SMALL, flex_view::SPAN_NAMES[c as usize + 1], 268, 244, DIM);
+                }
+                text(fb, &F_PAGE, flex_view::SPAN_NAMES[c as usize], 180, 246, FG);
+            }
+            Page::Zoom => {
+                text(fb, &F_SMALL, "zoom: Flex TRX only", 180, 236, MUTED);
+            }
             Page::Band => {
                 let cur = band_of(st.freq_hz);
                 carousel(fb, cur.map(|i| i as i32), BANDS.len() as i32, |i| BANDS[i as usize].name);
@@ -1007,6 +1034,17 @@ impl Ui {
         self.draw_bottom(fb, &st);
         self.bg_ok = behind;
         if behind { Some((0, 360)) } else { None }
+    }
+
+    /// ZOOM works where the dial has its own panadapter: Flex TRX.
+    fn zoom_ok() -> bool {
+        radio::mode_now() == 3
+    }
+
+    /// Where the asked-for span is in [`flex_view::SPANS`].
+    fn zoom_idx(&self) -> usize {
+        let want = radio::flexaudio::PAN_WANT_SPAN.load(core::sync::atomic::Ordering::Relaxed);
+        flex_view::SPANS.iter().position(|s| *s == want).unwrap_or(flex_view::SPAN_DEFAULT)
     }
 
     /// "step AUTO 10 Hz" / "step 1 kHz".
@@ -1103,7 +1141,7 @@ impl Ui {
             let ub = fit(&F_SMALL, &ub, 230);
             let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
             let ip = shared::ip();
-            ha_view::bottom(fb, page, P_VIOLET, &ub, bat, ip.as_str(), rssi());
+            ha_view::bottom_with(fb, page, Self::zoom_ok(), P_VIOLET, &ub, bat, ip.as_str(), rssi());
             return;
         }
         let (dot, label): (Rgb565, &str) = match st.link {
@@ -1113,7 +1151,7 @@ impl Ui {
         };
         let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
         let ip = shared::ip();
-        ha_view::bottom(fb, page, dot, label, bat, ip.as_str(), rssi());
+        ha_view::bottom_with(fb, page, Self::zoom_ok(), dot, label, bat, ip.as_str(), rssi());
         if !self.tx_on {
             ha_view::menu_cog(fb);
         }
@@ -1216,6 +1254,10 @@ impl Ui {
                     for l in leds.iter_mut().take(n) {
                         *l = RGB8::new(0, 220, 40);
                     }
+                }
+                Page::Zoom => {
+                    let n = flex_view::SPANS.len();
+                    leds[self.zoom_idx() * (RING_LEDS - 1) / (n - 1)] = RGB8::new(90, 100, 255);
                 }
                 Page::Band => {
                     if let Some(b) = band_of(st.freq_hz) {

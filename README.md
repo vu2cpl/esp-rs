@@ -15,7 +15,7 @@ Embassy, `no_std`).
 ## What it does
 
 - **Knob** tunes the active slice. Spin faster for bigger steps.
-- **Touch page bar** (TUNE · VOL · BAND · MODE · HA) picks what the knob does:
+- **Touch page bar** (TUNE · VOL · ZOOM · BAND · MODE · HA) picks what the knob does:
   - **TUNE:** frequency. The step starts on **AUTO**: turning slowly tunes
     in 10 Hz, and spinning faster moves to 100 Hz, 500 Hz and 1 kHz (under
     100 / 50 / 30 ms between clicks); 10 kHz only on a very fast spin
@@ -25,6 +25,9 @@ Embassy, `no_std`).
     10 kHz); a fixed step still grows x4 / x10 on a fast spin. The idea
     comes from madpsy's UberSDR dial, which speeds up its step the same way.
   - **VOL:** slice AF level.
+  - **ZOOM** (Flex TRX): the panadapter's span, 12 / 24 / 48 / 96 / 192 /
+    384 kHz. Greyed in Flex Controller, where the dial has no panadapter
+    of its own. Starts at 48 kHz after a restart.
   - **BAND:** 160 m to 6 m. Each band remembers where you left it.
   - **MODE:** LSB, USB, CW, DIGU, DIGL, AM, SAM, FM.
   - **HA:** Home Assistant entities in five pages: 1 Shack, 2 Lightning,
@@ -158,7 +161,8 @@ See HANDOVER for what has been measured.
 **Panadapter (2026-11-26):** the radio's panadapter is behind the whole
 Flex TRX screen, as on the UberSDR screen: spectrum behind the frequency,
 a frequency scale, and a waterfall the dial makes from the same frames
-(48 kHz wide, centred on the dial's slice, 8 frames a second, the filter
+(48 kHz wide until changed on the ZOOM page, kept centred on the dial's
+slice as you tune, 8 frames a second, the filter
 shaded, the tuned frequency marked). It follows the menu's Background
 setting; with Background off the TUNE page shows a small strip instead. A new TRX session comes back on the frequency and mode the
 dial's slice last had (until power-off).

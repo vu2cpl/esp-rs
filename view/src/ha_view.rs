@@ -586,12 +586,15 @@ fn draw_prompt<D: Target>(fb: &mut D, p: &Prompt) {
 
 pub const BAR_Y: i32 = 268;
 pub const BAR_H: u32 = 32;
-pub const BTN_W: u32 = 48;
-pub const BTN_X0: i32 = 52;
-pub const BTN_PITCH: i32 = 52;
-pub const PAGE_NAMES: [&str; 5] = ["TUNE", "VOL", "BAND", "MODE", "HA"];
+pub const BTN_W: u32 = 46;
+pub const BTN_X0: i32 = 37;
+pub const BTN_PITCH: i32 = 48;
+pub const PAGE_NAMES: [&str; 6] = ["TUNE", "VOL", "ZOOM", "BAND", "MODE", "HA"];
 /// Each page's colour in the page bar.
-pub const PAGE_COLOURS: [Rgb565; 5] = [P_CYAN, P_GREEN, P_VIOLET, P_BLUE, P_SKY];
+pub const PAGE_COLOURS: [Rgb565; 6] = [P_CYAN, P_GREEN, P_INDIGO, P_VIOLET, P_BLUE, P_SKY];
+/// The ZOOM pill (index in [`PAGE_NAMES`]): greyed where there is no
+/// panadapter of the dial's own (Flex Controller).
+pub const ZOOM_PILL: usize = 2;
 
 /// Battery for the bottom line.
 #[derive(Clone, Copy, Debug)]
@@ -646,10 +649,21 @@ pub fn rssi_bars<D: Target>(fb: &mut D, x: i32, y: i32, dbm: i32) {
 
 /// `rssi`: the Wi-Fi signal at the dial, dBm (None = not known / no Wi-Fi).
 pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
+    bottom_with(fb, page, true, dot, label, bat, ip, rssi)
+}
+
+/// [`bottom`], with the ZOOM pill greyed when `zoom_ok` is false (it keeps
+/// its place: shared controls never move).
+#[allow(clippy::too_many_arguments)]
+pub fn bottom_with<D: Target>(fb: &mut D, page: usize, zoom_ok: bool, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let x0 = BTN_X0 + i as i32 * BTN_PITCH;
         let c = PAGE_COLOURS[i];
-        let fg = if i == page {
+        let fg = if i == ZOOM_PILL && !zoom_ok {
+            rbox(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, P_PANEL);
+            rbox_line(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, P_EDGE, 2);
+            P_EDGE
+        } else if i == page {
             rbox(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, c);
             P_DARK
         } else {
