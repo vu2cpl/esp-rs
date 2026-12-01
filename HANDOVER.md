@@ -1351,11 +1351,27 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         build. Log: "wifi: joining <home-wifi> at [<ap-1>]
         ch 7 (-68 dBm)". Tested: first try, IP <dial-ip>, Flex audio
         1,591-1,719 of ~1,875 packets / 10 s at -62..-70 dBm (still some
-        loss; next test: Bluetooth advertising only in UberSDR mode).
-      - **No-Bluetooth test build (not kept):** joined Wi-Fi but nothing was
-        reachable; after a reset it sat on the channel 3 AP with no IP.
-        Reverted; the Bluetooth design agreed instead: advertise only in the
-        UberSDR page mode, stop advertising in Flex / Receiver / OWRX.
+        loss).
+      - **Pinned 3 rounds in 4, and a rejoin when no IP comes in 20 s:**
+        the driver's own pick was again the -90 dBm channel 3 AP, which gave
+        no address and kept the dial there for good. Now the strongest AP is
+        pinned in three rounds through the saved networks out of four, and a
+        join with no IP after 20 s disconnects and counts as a failed try
+        ("wifi: no IP in 20 s from ..., joining again").
+      - **DHCP hostname `esp-dial`** (Manoj asked for "Esp dial"; a hostname
+        has no spaces): UniFi had listed the dial as an Apple laptop.
+        Needs embassy-net's `dhcpv4-hostname` feature.
+      - **Bluetooth must keep advertising (tried, reverted):** Manoj asked
+        why Bluetooth runs at all in Flex / OWRX. Three builds with it idle
+        (BLE not started; BLE started but advertising only in the UberSDR
+        page mode, twice) joined Wi-Fi, got an IP, then reached nothing:
+        Flex connect TimedOut, SPE / LP-700 ConnectionReset, no DNS, and the
+        dial stopped answering HTTP; once Flex connected but no audio came.
+        The Mac on the same VLAN reached all of them. The same build with
+        advertising on in every mode: Flex at once, audio 1,522-1,742 /
+        10 s at -57..-60 dBm. Cause not understood (coexistence with an idle
+        controller?). So advertising did not cause the drops either; the
+        remaining loss (~10%) is still open.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

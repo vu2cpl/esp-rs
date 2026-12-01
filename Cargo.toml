@@ -23,7 +23,7 @@ esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3", "log-04"] }
 log                    = "0.4.27"
 libm                   = "0.2"
 
-embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "log", "medium-ethernet", "medium-ip", "tcp", "udp"] }
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "dhcpv4-hostname", "dns", "log", "medium-ethernet", "medium-ip", "tcp", "udp"] }
 # The WireGuard tunnel's network interface (src/wg).
 embassy-net-driver = "0.2"
 embedded-io = "0.7.1"

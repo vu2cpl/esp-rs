@@ -127,6 +127,11 @@ pub async fn run(bt: esp_hal::peripherals::BT<'static>) -> ! {
     };
     log::info!("ble: up as {NAME}, {addr:?}, heap free {} B", esp_alloc::HEAP.free());
 
+    // Advertising runs in every mode, not only UberSDR's. Three builds with
+    // Bluetooth idle (not started, or started and not advertising) joined
+    // Wi-Fi and then reached nothing (TCP timeouts and resets, no DNS); the
+    // same code advertising worked on the same AP (2026-12-01). Not
+    // understood; keep it advertising.
     let app = async {
         loop {
             let mut adv = [0u8; 31];

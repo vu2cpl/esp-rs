@@ -456,7 +456,13 @@ async fn main(spawner: Spawner) -> ! {
     if let Err(e) = controller.set_config(&WifiConfig::Station(station(st.net(0)))) {
         warn!("wifi config: {e:?}");
     }
-    let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(Default::default()), resources, seed);
+    // A DHCP hostname, so the router lists the dial by name (UniFi had
+    // guessed "Apple laptop" for it, 2026-12-01).
+    let mut dhcp = embassy_net::DhcpConfig::default();
+    let mut host = heapless::String::new();
+    let _ = host.push_str("esp-dial");
+    dhcp.hostname = Some(host);
+    let (stack, runner) = embassy_net::new(Interface::station(), embassy_net::Config::dhcpv4(dhcp), resources, seed);
 
     spawner.spawn(net_task(runner).unwrap());
     spawner.spawn(wifi_task(controller).unwrap());
@@ -710,14 +716,16 @@ fn pick_net(controller: &mut WifiController<'static>, tries: usize) {
     let Some(&i) = order.get(tries % order.len().max(1)) else { return };
     let net = st.net(i as usize);
     shared::set_wifi_now(net.0);
-    // The strongest AP with this name in even rounds through the networks;
-    // odd rounds leave the choice to the driver, in case that AP refuses us
-    // (it did, with "AuthenticationExpired", on 2026-12-01).
+    // The strongest AP with this name in three rounds through the networks
+    // out of four; the fourth leaves the choice to the driver, in case that
+    // AP refuses us (it did, with "AuthenticationExpired", on 2026-12-01).
+    // The driver's own choice was often the -90 dBm AP on channel 3, which
+    // gave no address.
     let round = tries / order.len().max(1);
     let best = BEST_AP.lock(|b| b.borrow().iter().find(|e| e.0.as_str() == net.0).map(|e| (e.1, e.2, e.3)));
     let mut cfg = station(net);
     match best {
-        Some((d, bssid, ch)) if round % 2 == 0 => {
+        Some((d, bssid, ch)) if round % 4 != 3 => {
             info!("wifi: joining {} at {:02x?} ch {ch} ({d} dBm)", net.0, bssid);
             cfg = cfg.with_bssid(bssid).with_channel(ch);
         }
@@ -769,8 +777,8 @@ async fn wifi_task(mut controller: WifiController<'static>) {
         }
         match controller.connect_async().await {
             Ok(c) => {
-                tries = 0;
                 info!("wifi: connected to {:02x?} ch {}", c.bssid, c.channel);
+                let joined = embassy_time::Instant::now();
                 // No modem sleep: asleep between beacons the dial could send
                 // only ~20 packets a second (Flex TRX's mic audio needs 188).
                 let ps = controller.set_power_saving(esp_radio::wifi::PowerSaveMode::None);
@@ -792,6 +800,18 @@ async fn wifi_task(mut controller: WifiController<'static>) {
                             break controller.disconnect_async().await;
                         }
                         Either4::Second(()) => {
+                            // Joined but no address: a far AP (the channel 3
+                            // one at -90 dBm) kept the dial there for good,
+                            // 2026-12-01. Leave it and count a failed try.
+                            if shared::ip().is_empty() {
+                                if joined.elapsed() > Duration::from_secs(20) {
+                                    warn!("wifi: no IP in 20 s from {:02x?}, joining again", c.bssid);
+                                    tries += 1;
+                                    break controller.disconnect_async().await;
+                                }
+                            } else {
+                                tries = 0;
+                            }
                             if let Ok(r) = controller.rssi()
                                 && knob_dial::radio::flexaudio::RSSI.swap(r, core::sync::atomic::Ordering::Relaxed) != r
                             {

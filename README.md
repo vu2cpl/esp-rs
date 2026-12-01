@@ -357,7 +357,8 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    the name into the row you last clicked (**Scan again** refreshes the
    list). Up to **four networks** can be saved, for example home and the
    phone hotspot: the dial joins the strongest one it hears, at the
-   strongest access point with that name. Clear a name to
+   strongest access point with that name (it shows on the router as
+   `esp-dial`). Clear a name to
    forget a network; a blank password keeps the saved one, `none` means an
    open network. The same page opens on the dial's own address while it is
    on Wi-Fi, so a hotspot can be added at home. Then choose the link, fill
