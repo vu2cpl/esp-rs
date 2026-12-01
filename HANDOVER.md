@@ -1457,6 +1457,45 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         CRC-32 and the text parses as `KD1`. `install/make-image.sh`
         rebuilds the merged image (`espflash save-image --merge
         --skip-padding`, 1.9 MB). Next: Manoj tests it on the spare dial.
+      - **Firmware updates over Wi-Fi (2026-12-01, v0.2.0, FLASHED to
+        ...40:1c, tested):** Manoj asked for OTA, push plus an online check.
+        `partitions.csv`: nvs 0x9000/0x4000, **otadata 0xd000**, phy_init,
+        **ota_0 0x10000 and ota_1 0x810000** (0x7F0000 each), dialcfg stays
+        at 0x800000 (settings kept). `src/ota.rs`: `Writer` writes the
+        spare slot sector by sector through `shared::with_flash` (core 0,
+        4 KB internal buffer), checks the head (0xE9, chip id 9, app
+        descriptor 0xABCD5432, `hash_appended`, project name `knob-dial` /
+        `knob-dial-site`: main.rs `esp_app_desc!` sets it per build), the
+        image's SHA-256 on arrival and read back, then
+        `activate_next_partition` + state New. Rollback in the app
+        (espflash's bootloader has none): `boot_check` turns New into
+        PendingVerify, finds PendingVerify = restarted too early -> Invalid
+        and the other slot; `confirm_task` sets Valid after 30 s (spawned
+        in setup mode too). Push: `POST /update` in `portal.rs` (before any
+        text handling: the body is binary), the page's Firmware box (JS
+        cuts a merged image to its app part), `install.py --ota IP`.
+        Online: menu row **Firmware** (after Wi-Fi) -> sheet Check /
+        Install; `ota::run` fetches `vu2cpl.com/knob-dial/<site|shack>.json`
+        (version, path, size) with `net::Conn` (TLS not verified) and
+        downloads the image; `instances::make_room` holds the receiver's
+        links for heap as a list fetch does. `install/release.sh` writes
+        image + manifest to the vu2cpl.github.io clone (commits nothing;
+        nothing published yet). USB flashes now pass
+        `--target-app-partition ota_0 --erase-parts otadata` (flash.sh,
+        .cargo runner) so they start what they wrote.
+        **Tests on the dial:** USB flash -> Ota0 Valid. First push failed
+        "no memory": the 3 KB partition-table buffer for the switch came
+        off the internal heap at the end (~37 KB free, fragmented); now
+        taken at the start. Push: 1,958,672 B written and checked in
+        91-103 s (~20 KB/s: an erase per 4 KB sector, interrupts off each
+        time), restarted into Ota1 state New. A reset 12 s after that start
+        rolled back to Ota0 (as designed); a second push stayed up and
+        logged "confirmed: true". Not yet tried: the menu's Check (no
+        manifest online yet: expect "none online"), a download, the site
+        build over the air. Core 0 `.stack`: shack 18,552 B, site
+        20,272 B. Gotcha: `kill %1` on `(stty; cat port) &` leaves `cat`
+        holding the port and the next espflash hangs at Connecting; use a
+        script that kills cat's own PID.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

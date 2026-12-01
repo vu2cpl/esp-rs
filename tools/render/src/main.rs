@@ -746,6 +746,28 @@ fn main() {
                 ];
                 m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
             })),
+            ("m40-menu-firmware.png", "Menu: the Firmware row (after Wi-Fi), an update found", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f095}", title: "Mic test", value: Some("level and playback") },
+                    Row { icon: "\u{f1eb}", title: "Wi-Fi", value: Some("Auto: <home-wifi>") },
+                    Row { icon: "\u{f019}", title: "Firmware", value: Some("0.2.1 available") },
+                    Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+                    Row { icon: "\u{f00d}", title: "Close", value: None },
+                ];
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
+            })),
+            ("m41-menu-firmware-progress.png", "Menu: the Firmware row while downloading", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f095}", title: "Mic test", value: Some("level and playback") },
+                    Row { icon: "\u{f1eb}", title: "Wi-Fi", value: Some("Auto: <home-wifi>") },
+                    Row { icon: "\u{f019}", title: "Firmware", value: Some("downloading 37%") },
+                    Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+                    Row { icon: "\u{f00d}", title: "Close", value: None },
+                ];
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
+            })),
+            ("m42-firmware-sheet.png", "Firmware sheet (no update known yet)", Box::new(|f: &mut Canvas| m::sheet(f, "Firmware 0.2.0", ACCENT2, &["Cancel", "Check"], None))),
+            ("m43-firmware-install.png", "Firmware sheet (an update found)", Box::new(|f: &mut Canvas| m::sheet(f, "Install 0.2.1?", ACCENT2, &["Cancel", "Install"], None))),
             ("m33-flex-menu-smartlink.png", "Menu on the Flex screen: SmartLink and SmartLink radio rows (after VPN)", Box::new(|f: &mut Canvas| {
                 let r = [
                     Row { icon: "\u{f293}", title: "Uber Controller", value: Some("web page") },

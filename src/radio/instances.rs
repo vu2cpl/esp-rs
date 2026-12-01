@@ -142,6 +142,24 @@ pub fn hold() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
 
+/// Make `need` bytes of heap free for another HTTPS fetch (a firmware
+/// update): hold the receiver's links, as a list fetch does, for up to 3 s.
+/// [`let_go`] lets them connect again.
+pub async fn make_room(need: usize) {
+    if esp_alloc::HEAP.free() >= need {
+        return;
+    }
+    HOLD.store(true, Ordering::Relaxed);
+    let t0 = Instant::now();
+    while esp_alloc::HEAP.free() < need && t0.elapsed() < Duration::from_secs(3) {
+        Timer::after(Duration::from_millis(100)).await;
+    }
+}
+
+pub fn let_go() {
+    HOLD.store(false, Ordering::Relaxed);
+}
+
 /// The list is of the kind the mode uses (else it wants fetching).
 pub fn for_mode() -> bool {
     OF_OWRX.load(Ordering::Relaxed) == owrx_mode()

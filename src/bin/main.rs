@@ -49,7 +49,19 @@ use log::{info, warn};
 use smart_leds::{RGB8, SmartLedsWrite};
 use static_cell::StaticCell;
 
-esp_bootloader_esp_idf::esp_app_desc!();
+// The project name tells the shack build from the site build: an update over
+// Wi-Fi must carry the same one (`knob_dial::ota::PROJECT`).
+esp_bootloader_esp_idf::esp_app_desc!(
+    env!("CARGO_PKG_VERSION"),
+    knob_dial::ota::PROJECT,
+    esp_bootloader_esp_idf::BUILD_TIME,
+    esp_bootloader_esp_idf::BUILD_DATE,
+    esp_bootloader_esp_idf::ESP_IDF_COMPATIBLE_VERSION,
+    esp_bootloader_esp_idf::MMU_PAGE_SIZE,
+    0,
+    u16::MAX,
+    esp_bootloader_esp_idf::SECURE_VERSION
+);
 
 macro_rules! mk_static {
     ($t:ty, $val:expr) => {{
@@ -116,6 +128,9 @@ async fn main(spawner: Spawner) -> ! {
     // frame, which with embassy_net::new's 8.6 KB frame on top overflowed
     // core 0's stack at boot (2026-12-01).
     let st: &'static Settings = mk_static!(Settings, shared::init(FlashStorage::new(peripherals.FLASH).multicore_auto_park()));
+    // A fresh update: mark its first start, or go back to the old firmware
+    // if its first start never got far (`knob_dial::ota`).
+    knob_dial::ota::boot_check();
 
     // ---- display: framebuffer in PSRAM, QSPI on SPI2 with DMA
     // 80 MHz (the default is 40): the UberSDR screen moves ~0.5 MB of PSRAM a
@@ -315,6 +330,21 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
+    // The firmware download's buffers (~45 KB), after the SmartLink ones.
+    let ota_mem: &'static mut knob_dial::ota::OtaMem = {
+        use knob_dial::ota::OtaMem;
+        let at = (sl_mem as *mut knob_dial::smartlink::SlMem as usize + core::mem::size_of::<knob_dial::smartlink::SlMem>())
+            .next_multiple_of(core::mem::align_of::<OtaMem>());
+        assert!(at + core::mem::size_of::<OtaMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses; all-zero is a valid OtaMem
+            // (byte buffers only).
+            let p = at as *mut OtaMem;
+            p.write_bytes(0, 1);
+            &mut *p
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -444,6 +474,8 @@ async fn main(spawner: Spawner) -> ! {
         // Clear the 5 s hold's flag (from the save task's shallow stack),
         // so the restart after setup goes back to normal.
         spawner.spawn(save_task().unwrap());
+        // New firmware that comes up in setup mode is working too.
+        spawner.spawn(ota_confirm_task().unwrap());
         if clear_setup {
             let mut cleared = shared::settings();
             cleared.force_setup = false;
@@ -492,6 +524,8 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(receiver_task(stack, recv_mem).unwrap());
     spawner.spawn(instances_task(stack, inst_mem).unwrap());
     spawner.spawn(smartlink_task(stack, sl_mem).unwrap());
+    spawner.spawn(ota_task(stack, ota_mem).unwrap());
+    spawner.spawn(ota_confirm_task().unwrap());
     // The WireGuard tunnel: a second network stack whose interface is the
     // tunnel (`wg::TunDev`), at the dial's tunnel address. Idle unless the
     // Flex link needs it (setting wg_mode).
@@ -878,6 +912,16 @@ async fn wg_task(stack: Stack<'static>, mem: &'static mut knob_dial::wg::WgMem) 
 #[embassy_executor::task]
 async fn instances_task(stack: Stack<'static>, mem: &'static mut knob_dial::radio::instances::InstMem) {
     knob_dial::radio::instances::run(stack, mem).await
+}
+
+#[embassy_executor::task]
+async fn ota_task(stack: Stack<'static>, mem: &'static mut knob_dial::ota::OtaMem) {
+    knob_dial::ota::run(stack, mem).await
+}
+
+#[embassy_executor::task]
+async fn ota_confirm_task() {
+    knob_dial::ota::confirm_task().await
 }
 
 #[embassy_executor::task]

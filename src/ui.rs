@@ -160,6 +160,8 @@ pub struct Ui {
     m_auto: bool,
     m_keep: i32,
     m_seen: u32,
+    /// `ota::seen()` when the menu was drawn.
+    m_ota: u32,
     /// Backlight percent (menu: Brightness) and the level last set.
     bright: u8,
     /// Screen saver state, last input, and its settings (mode, saver s,
@@ -244,6 +246,7 @@ impl Ui {
             m_auto: false,
             m_keep: 0,
             m_seen: 0,
+            m_ota: 0,
             bright: 100,
             saver: Saver::Awake,
             idle_at: Instant::now(),

@@ -13,6 +13,7 @@ pub mod hw;
 pub mod meters;
 pub mod mic;
 pub mod net;
+pub mod ota;
 pub mod portal;
 pub mod radio;
 pub mod settings;

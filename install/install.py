@@ -15,6 +15,8 @@ switch them on here or on the dial's setup page.
     python3 install.py --settings-only rewrite only the settings, keep the firmware
     python3 install.py --smartlink     sign in to SmartLink and print the token
     python3 install.py --save cfg.bin  write the settings block to a file, flash nothing
+    python3 install.py --ota 192.168.1.50
+                                       update a dial over Wi-Fi (no USB; it keeps its settings)
 
 On Windows use `py install.py`. Every answer can be changed later on the
 dial's setup page: hold the screen for 5 seconds while the dial runs (or
@@ -26,6 +28,7 @@ flash. The SmartLink password goes to FlexRadio's sign-in server (Auth0)
 and nowhere else; the dial keeps only the token it gets back.
 """
 import argparse
+import http.client
 import getpass
 import glob
 import json
@@ -512,6 +515,54 @@ def show(cfg):
         say(f"  {k:12} {v}")
 
 
+# -------------------------------------------------------------------- OTA
+
+def app_part(data):
+    """The app image from a merged image (partition table magic at 0x8000),
+    or the data as it is."""
+    if len(data) > 0x10000 and data[0x8000:0x8002] == b"\xaa\x50":
+        return data[0x10000:]
+    return data
+
+
+def ota(host, image):
+    """Send the firmware to a running dial's /update (src/ota.rs)."""
+    with open(image, "rb") as f:
+        data = app_part(f.read())
+    if data[:1] != b"\xe9":
+        die(f"{image} is not an ESP32 firmware image.")
+    name = data[80:112].split(b"\0")[0].decode(errors="replace")
+    ver = data[48:80].split(b"\0")[0].decode(errors="replace")
+    host = host.replace("http://", "").strip("/")
+    say(f"Sending {name} {ver} ({len(data)} bytes) to http://{host}/update")
+    if not ask_yes("Proceed?"):
+        say("Nothing sent.")
+        return
+    conn = http.client.HTTPConnection(host, timeout=60)
+    try:
+        conn.putrequest("POST", "/update")
+        conn.putheader("Content-Type", "application/octet-stream")
+        conn.putheader("Content-Length", str(len(data)))
+        conn.endheaders()
+        step = 16384
+        for i in range(0, len(data), step):
+            conn.send(data[i:i + step])
+            pct = min(100, (i + step) * 100 // len(data))
+            print(f"\r  sent {pct}%", end="", flush=True)
+        say("\n  waiting for the dial to check it...")
+        r = conn.getresponse()
+        msg = r.read().decode(errors="replace")
+    except OSError as e:
+        die(f"Could not send it: {e}")
+    finally:
+        conn.close()
+    say(("  " if r.status == 200 else "  REFUSED: ") + msg)
+    if r.status != 200:
+        sys.exit(1)
+    say("The dial restarts into the new firmware. If it doesn't stay up for")
+    say("30 s, it goes back to the old one by itself.")
+
+
 # ------------------------------------------------------------------ flash
 
 def run(cmd):
@@ -527,6 +578,7 @@ def main():
     ap.add_argument("--settings-only", action="store_true", help="write only the settings, keep the firmware")
     ap.add_argument("--smartlink", action="store_true", help="sign in to SmartLink and print the token")
     ap.add_argument("--save", metavar="FILE", help="write the settings block to FILE and flash nothing")
+    ap.add_argument("--ota", metavar="DIAL_IP", help="update a dial over Wi-Fi instead of USB (keeps its settings)")
     ap.add_argument("--port", help="the dial's serial port (default: pick from a list)")
     ap.add_argument("--image", default=IMAGE, help="firmware image (default: knob-dial-site.bin here)")
     ap.add_argument("--baud", default="921600")
@@ -540,6 +592,12 @@ def main():
         if tok:
             say("\nToken (paste it into the dial's setup page, SmartLink, Token):\n")
             say(tok)
+        return
+
+    if a.ota:
+        if not os.path.isfile(a.image):
+            die(f"No firmware image at {a.image}.")
+        ota(a.ota, a.image)
         return
 
     flash_fw = not a.settings_only and not a.save

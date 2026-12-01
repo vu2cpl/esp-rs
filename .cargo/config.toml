@@ -5,7 +5,7 @@ include = ["esp-config.toml"]
 # 16 MB flash, our own partition table (adds the "dialcfg" settings sector).
 # Never --flash-mode qio on this board: it reset-loops (M0LTE). espflash's
 # default (DIO) is fine. The port is NOT pinned here; use ./flash.sh.
-runner = "espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table partitions.csv"
+runner = "espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table partitions.csv --target-app-partition ota_0 --erase-parts otadata"
 
 [build]
 rustflags = [

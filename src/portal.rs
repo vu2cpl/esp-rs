@@ -106,6 +106,30 @@ async fn handle(
             }
         }
     }
+    // A firmware update: the body is the image, streamed into flash (it
+    // is binary, so before any text handling).
+    if let Some(b) = body_at
+        && buf[..b].starts_with(b"POST /update")
+    {
+        let len = content_length(core::str::from_utf8(&buf[..b]).unwrap_or(""));
+        let r = if len == 0 {
+            Err("no Content-Length")
+        } else {
+            crate::ota::receive(len as u32, &mut buf[..], b..n, async |into: &mut [u8]| sock.read(into).await.map_err(|_| ()))
+                .await
+        };
+        let msg: &str = match r {
+            Ok(()) => "OK: firmware written and checked; the dial restarts into it now.",
+            Err(e) => e,
+        };
+        send_text(sock, if r.is_ok() { "200 OK" } else { "400 Bad Request" }, msg).await?;
+        if r.is_ok() {
+            Timer::after(Duration::from_millis(1500)).await;
+            esp_hal::system::software_reset();
+        }
+        return Ok(());
+    }
+
     let req = core::str::from_utf8(&buf[..n]).unwrap_or("");
     let (head, body) = req.split_at(body_at.unwrap_or(n).min(req.len()));
 
@@ -180,6 +204,18 @@ async fn handle(
     // Anything else (including phones' captive-portal probes) gets the form.
     form(&shared::settings(), page);
     send(sock, "200 OK", page.as_bytes()).await
+}
+
+async fn send_text(sock: &mut TcpSocket<'_>, status: &str, body: &str) -> Result<(), embassy_net::tcp::Error> {
+    let mut h: String<160> = String::new();
+    let _ = write!(
+        h,
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    sock.write_all(h.as_bytes()).await?;
+    sock.write_all(body.as_bytes()).await?;
+    sock.flush().await
 }
 
 async fn send(sock: &mut TcpSocket<'_>, status: &str, body: &[u8]) -> Result<(), embassy_net::tcp::Error> {
@@ -372,15 +408,29 @@ fn form(st: &Settings, p: &mut String<FORM_MAX>) {
         let _ = p.push_str(if st.ha_token.is_empty() { "" } else { "(unchanged)" });
         let _ = p.push_str("\"></label><p><small>Pages and entities come from HA labels: create a label named <code>Dial: Shack</code> (any name after <code>Dial:</code>) and add it to entities. Each label is one page. The token's user must be an HA admin.</small></p></fieldset>");
     }
-    if p.push_str(FORM_TAIL).is_err() {
+    let _ = p.push_str(FORM_END);
+    // Firmware updates (`crate::ota`): its own box, outside the settings
+    // form. The page sends a merged image's app part only (from 0x10000),
+    // so install/knob-dial-site.bin works too.
+    let _ = write!(
+        p,
+        "<fieldset><legend>Firmware <small>({} {} build)</small></legend><p style=\"margin:.2em 0\"><small>Choose a firmware .bin. The dial checks it, installs it and restarts; the settings stay. If the new firmware fails to start it goes back to this one.</small></p><input type=file id=fw accept=.bin><p><button type=button onclick=up()>Install firmware</button></p><p id=fs></p></fieldset>",
+        crate::ota::VERSION,
+        crate::ota::BUILD
+    );
+    let _ = p.push_str(FW_SCRIPT);
+    if p.push_str("</body></html>").is_err() {
         log::warn!("setup page: longer than {FORM_MAX} bytes, cut short");
     }
 }
 
-const FORM_MAX: usize = 10240;
+const FORM_MAX: usize = 12288;
 
 const FORM_HEAD: &str = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Knob Dial setup</title><style>body{font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#0d1117;color:#e6edf3}h1{font-size:1.3em}label{display:block;margin:.8em 0}input:not([type=radio]):not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:.5em;margin-top:.3em;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px}code{color:#79c0ff}fieldset{border:1px solid #30363d;border-radius:6px;margin:1em 0}small{color:#8b949e}button{padding:.7em 1.4em;background:#238636;color:#fff;border:0;border-radius:6px;font-size:1em}</style></head><body><h1>Knob Dial setup</h1><form method=post action=/save>";
-const FORM_TAIL: &str = "<button type=submit>Save and restart</button></form></body></html>";
+const FORM_END: &str = "<button type=submit>Save and restart</button></form>";
+/// Upload with progress; a merged image (partition table magic 0xAA 0x50 at
+/// 0x8000) is cut to its app part.
+const FW_SCRIPT: &str = "<script>function up(){var f=document.getElementById('fw').files[0],s=document.getElementById('fs');if(!f){s.textContent='Choose a file first.';return}f.slice(0,0x8002).arrayBuffer().then(function(a){var b=new Uint8Array(a),d=f;if(f.size>0x10000&&b[0x8000]==0xAA&&b[0x8001]==0x50)d=f.slice(0x10000);var x=new XMLHttpRequest();x.open('POST','/update');x.upload.onprogress=function(e){s.textContent='Sending '+Math.round(e.loaded*100/e.total)+'%'};x.onload=function(){s.textContent=x.responseText};x.onerror=function(){s.textContent='The upload failed.'};s.textContent='Sending';x.send(d)})}</script>";
 const SAVED: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><body style=\"font:16px system-ui;background:#0d1117;color:#e6edf3;padding:16px\"><h1>Saved</h1><p>The dial is restarting and will join your Wi-Fi. Its address shows on its screen.</p>";
 const SAVE_FAILED: &str = "<!doctype html><meta charset=utf-8><body style=\"font:16px system-ui;padding:16px\"><h1>Could not save</h1><p>Writing the settings to flash failed. Check the serial log.</p>";
 

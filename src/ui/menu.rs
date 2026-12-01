@@ -87,7 +87,10 @@ const BAND: usize = 22;
 const SMARTLINK: usize = 23;
 /// The Flex modes only: which SmartLink radio (after the SmartLink row).
 const SL_RADIO: usize = 24;
-const N_ITEMS: usize = 25;
+/// Every mode: the firmware version, and updates over Wi-Fi (`crate::ota`)
+/// (after the Wi-Fi row).
+const FIRMWARE: usize = 25;
+const N_ITEMS: usize = 26;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -115,6 +118,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f079}", "Band"),
     ("\u{f1eb}", "SmartLink"),
     ("\u{f095}", "SmartLink radio"),
+    ("\u{f019}", "Firmware"),
 ];
 
 /// Screen saver sheet order -> `saver_mode` (0 dim, 1 off, 2 spectrum off,
@@ -139,6 +143,11 @@ fn choices(item: usize) -> &'static [&'static str] {
         OFF_AFTER => &["Auto", "5 min", "10 min", "20 min", "30 min", "1 h"],
         SLEEP => &["15 min", "30 min", "1 h", "2 h", "Never"],
         RESTART => &["Cancel", "Restart", "Wi-Fi\nsetup"],
+        FIRMWARE => match crate::ota::state() {
+            crate::ota::State::Available => &["Cancel", "Install"],
+            s if crate::ota::busy() || s == crate::ota::State::Checking || s == crate::ota::State::Restarting => &["Cancel"],
+            _ => &["Cancel", "Check"],
+        },
         VPN | SMARTLINK => &["Off", "Auto", "Always"],
         LP | SPE => &["On", "Off"],
         _ => &[],
@@ -224,6 +233,7 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
     for i in 0..RECV {
         if i == RESTART {
             let _ = v.push(WIFI);
+            let _ = v.push(FIRMWARE);
         }
         let _ = v.push(i);
         if i == BACK && receiving(at) {
@@ -253,7 +263,8 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
 
 /// The list; three of its rows switch the dial (see [`switch_row`]).
 /// `recv` = the receiver in use, for the "Choose receiver" row.
-fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
+#[allow(clippy::too_many_arguments)]
+fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr: &'a str, fw: &'a str) -> heapless::Vec<Row<'a>, N_ITEMS> {
     order(at)
         .into_iter()
         .map(|i| {
@@ -274,6 +285,7 @@ fn rows<'a>(s: &Prefs, at: u8, recv: &'a str, wifi: &'a str, band: &'a str, slr:
                     BAND => Some(band),
                     WIFI => Some(wifi),
                     SL_RADIO => Some(slr),
+                    FIRMWARE => Some(fw),
                     _ => current(i, s).map(|c| choices(i)[c]),
                 },
             }
@@ -750,7 +762,13 @@ impl Ui {
                     .iter()
                     .position(|(cx, cy, size)| (x - cx).pow(2) + (y - cy).pow(2) <= (size / 2).pow(2))
                 {
-                    if item == RESTART {
+                    if item == FIRMWARE {
+                        match choices(FIRMWARE).get(i) {
+                            Some(&"Check") => crate::ota::check(),
+                            Some(&"Install") => crate::ota::install(),
+                            _ => {}
+                        }
+                    } else if item == RESTART {
                         // 1 restarts, 2 restarts into setup mode (the
                         // setup hotspot, like the 5 s hold).
                         if i >= 1 {
@@ -971,6 +989,14 @@ impl Ui {
                 self.m_dirty = true;
             }
         }
+        // The Firmware row's progress (a check, a download, an upload).
+        if matches!(self.menu, Menu::List | Menu::Sheet(FIRMWARE)) {
+            let v = crate::ota::seen();
+            if v != self.m_ota {
+                self.m_ota = v;
+                self.m_dirty = true;
+            }
+        }
         // The receiver list fills in as it arrives.
         if self.menu == Menu::Receivers {
             let v = crate::radio::instances::version();
@@ -999,7 +1025,8 @@ impl Ui {
                     let _ = band.push_str("not heard yet");
                 }
                 let slr = shared::with_settings(|s| s.sl_radio.clone());
-                let r = rows(&s, at, &name, &wifi, &band, &slr);
+                let fw = crate::ota::label();
+                let r = rows(&s, at, &name, &wifi, &band, &slr, &fw);
                 let action = match order(at).get(sel).copied() {
                     Some(BACK | SWITCH | SWITCH2 | SWITCH3) => "SWITCH",
                     Some(CLOSE) => "CLOSE",
@@ -1099,6 +1126,15 @@ impl Ui {
                 m::roller(fb, "W I - F I", ACCENT, &r, 0, sel, r.len(), if sel == 0 { "BACK" } else { "JOIN" })
             }
             Menu::Sheet(RESTART) => m::sheet(fb, "Restart?", ACCENT2, choices(RESTART), None),
+            Menu::Sheet(FIRMWARE) => {
+                use core::fmt::Write as _;
+                let mut t: heapless::String<32> = heapless::String::new();
+                let _ = match crate::ota::offer() {
+                    Some(v) => write!(t, "Install {v}?"),
+                    None => write!(t, "Firmware {}", crate::ota::VERSION),
+                };
+                m::sheet(fb, &t, ACCENT2, choices(FIRMWARE), None)
+            }
             Menu::Mic => {
                 use core::sync::atomic::Ordering::Relaxed;
                 use crate::mic;

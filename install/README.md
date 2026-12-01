@@ -9,6 +9,7 @@ Windows or Linux** (a Raspberry Pi too). No Rust toolchain is needed.
 | `install.py` | The installer (Python 3.8+; installs esptool if it is missing) |
 | `knob-dial-site.bin` | The site firmware, merged image for address 0x0 |
 | `make-image.sh` | Rebuilds `knob-dial-site.bin` from the source (needs the esp-rs toolchain) |
+| `release.sh` | Puts an update and its manifest in the vu2cpl.github.io clone (for the dial's menu) |
 
 ## The site build
 
@@ -70,7 +71,26 @@ Other uses:
 | `python3 install.py --settings-only` | Rewrites only the settings; the firmware stays |
 | `python3 install.py --smartlink` | Signs in to SmartLink and prints the token for the setup page |
 | `python3 install.py --save cfg.bin` | Writes the settings block (for 0x800000) to a file; flashes nothing |
+| `python3 install.py --ota DIAL_IP` | Updates a running dial over Wi-Fi |
 | `--port PORT` | Skips the port list |
+
+## Update a dial over Wi-Fi
+
+No USB needed once a dial runs v0.2.0 or later (it keeps its settings):
+
+```bash
+python3 install.py --ota 192.168.1.50
+```
+
+The dial's address is on its screen's bottom line. The dial checks the
+image, writes it to its spare slot (about 95 s), restarts into it, and goes
+back to the old firmware by itself if the new one doesn't stay up 30 s.
+The same works from the dial's setup page (Firmware box) and, once a
+release is online, from the dial's menu (Firmware, Check, Install).
+
+`release.sh [site|shack]` puts the app image and the manifest the dial reads
+(`knob-dial/<build>.json`) into the vu2cpl.github.io clone. Bump `version`
+in `Cargo.toml` first: a dial offers only a later version.
 
 ## If the dial doesn't answer on USB
 

@@ -91,6 +91,12 @@ pub async fn save_task() -> ! {
     }
 }
 
+/// The flash, for a firmware update (`crate::ota`). Core 0 only, like the
+/// settings saves; None before [`init`].
+pub fn with_flash<R>(f: impl FnOnce(&mut FlashStorage<'static>) -> R) -> Option<R> {
+    FLASH.lock(|fl| fl.borrow_mut().as_mut().map(f))
+}
+
 pub fn save_settings(st: Settings) -> bool {
     let ok = FLASH.lock(|f| f.borrow_mut().as_mut().map(|fl| st.save(fl)).unwrap_or(false));
     if ok {

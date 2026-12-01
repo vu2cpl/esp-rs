@@ -59,8 +59,10 @@ cargo build --release
 ELF="${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/knob-dial"
 
 # 16 MB flash, our partition table. Never --flash-mode qio on this board
-# (it reset-loops); espflash's default DIO is right.
-ARGS=(--chip esp32s3 --flash-size 16mb --partition-table partitions.csv --port "$PORT")
+# (it reset-loops); espflash's default DIO is right. The app goes to ota_0
+# and "otadata" is erased, so the dial starts what was just written even
+# after an update over Wi-Fi put the running firmware in ota_1.
+ARGS=(--chip esp32s3 --flash-size 16mb --partition-table partitions.csv --target-app-partition ota_0 --erase-parts otadata --port "$PORT")
 [[ $MONITOR -eq 1 ]] && ARGS+=(--monitor)
 echo "→ espflash flash ${ARGS[*]} $ELF"
 exec espflash flash "${ARGS[@]}" "$ELF"

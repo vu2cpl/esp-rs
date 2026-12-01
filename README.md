@@ -397,6 +397,31 @@ the prebuilt **site build** and the settings in one pass with esptool. The
 site build (`--features site`) has no Home Assistant page and no shack
 addresses; the meters stay off until switched on.
 
+## Firmware updates over Wi-Fi (since 2026-12-01, v0.2.0)
+
+Two app slots (`partitions.csv`: ota_0 / ota_1); an update goes into the
+slot that isn't running, so the running firmware stays intact. Three ways:
+
+- **Setup page** (`http://<dial IP>/`): the **Firmware** box takes a `.bin`
+  (an app image, or a merged image such as `install/knob-dial-site.bin`:
+  the page sends only its app part) and shows the progress.
+- **From the Mac:** `python3 install/install.py --ota <dial IP>`
+  (add `--image <file>` for another image than the site build).
+- **On the dial:** menu, **Firmware** (after Wi-Fi), **Check** asks
+  `https://vu2cpl.com/knob-dial/<site|shack>.json`; when it names a later
+  version the sheet offers **Install**. `install/release.sh` puts an image
+  and its manifest in the vu2cpl.github.io clone (it commits nothing).
+
+The dial checks the image (ESP32-S3, the same build: a shack image is
+refused on a site dial and the other way round, and the SHA-256 the image
+carries, on arrival and read back from flash). The new firmware must stay
+up 30 s; if it restarts sooner, the dial goes back to the old slot by
+itself. An update of 1.9 MB takes about 95 s. Settings are kept. A dial
+from before v0.2.0 needs one USB flash (`./flash.sh` or `install.py`) for
+the two-slot layout; its settings stay at 0x800000. The HTTPS download
+does not verify vu2cpl.com's certificate: the checksum catches damage, not
+a forged image.
+
 ## Build and flash (macOS)
 
 One-time toolchain (ESP32-S3 is Xtensa, so it needs Espressif's Rust fork):
@@ -426,7 +451,9 @@ download mode first: switch off, push a pin into the hole next to the USB-C
 port (BOOT) and hold it, switch on, let go.
 
 Never flash with `--flash-mode qio`; this board reset-loops with it. The
-scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`.
+scripts use espflash's default (DIO), 16 MB flash and `partitions.csv`,
+write the app to ota_0 and erase `otadata`, so a USB flash always starts
+what it wrote (even after an update over Wi-Fi ran from ota_1).
 
 ## Layout
 
