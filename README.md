@@ -61,7 +61,14 @@ Embassy, `no_std`).
     The LED ring follows: one LED per row, the brightness bar while
     dimming, heading and target on the compass.
 - **TX screen:** while you transmit, the area above the page bar (on any
-  page) shows the LP-700 wattmeter and the SPE amplifier: the peak-hold
+  page) shows power, SWR and the SPE amplifier. Power and SWR come from
+  the first source that answers, named in the small line above the
+  number: **LP-700** (the meter itself sends readings, not just its
+  server), else **SPE** (the amp in Operate: its average / peak output
+  and antenna SWR), else **RADIO** (the Flex's own FWDPWR and SWR meters,
+  Flex TRX only; Flex Controller has no UDP stream, so there it shows
+  "no power meter"). So a station without the LP-700 or the amp still
+  gets power and SWR. The screen has the peak-hold
   power big (the highest peak, held 2.5 s), avg / peak under it, a power
   arc round the rim that follows the peak hold (cyan tick = average) and
   ranges by itself from 10 W to 2 kW (the scale is shown), the SWR bar,
@@ -147,9 +154,11 @@ unkey; take your hand off the dial while you talk, it shadows the
 antenna. The mic's audio (compressed by a small AGC) goes out as Opus on a
 `remote_audio_tx` stream (16 kHz mono, 32 kbps, 100 packets a second); the
 radio's mic input is set to PC for the transmission and put back after. While
-you transmit the dial shows the mic level, the time on the air and how
-much of the audio is getting out, and it closes the LP-700 and SPE feeds
-and the receive audio. Limits: 180 s per transmission (185 s in the link),
+you transmit the dial shows the mic level, the time on the air, how
+much of the audio is getting out (SENT), and power and SWR from the
+LP-700, the SPE or the radio, named as on the TX screen; it closes the
+receive audio. (Until 0.2.3 it also closed the LP-700 and SPE feeds;
+with Opus their few hundred bytes a second don't hurt the uplink.) Limits: 180 s per transmission (185 s in the link),
 unkey on leaving the TUNE page or the mode, and when the link drops.
 CW (the keyer's) and digital modes (the Mac's) never key from the mic.
 While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller
@@ -505,7 +514,7 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
 | `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
-| `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only) and the "transmitting" test |
+| `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only), the radio's FWDPWR / SWR, which source the TX screen shows, and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
 | `view/src/uber_view.rs` | The UberSDR screen (madpsy's layout: waterfall, spectrum, SNR rim) |
 | `view/src/lvfont/` | LVGL's Montserrat fonts as Rust tables (SIL OFL 1.1, `FONTS-LICENSE.txt`), and the blending surface |

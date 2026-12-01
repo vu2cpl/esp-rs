@@ -21,6 +21,7 @@ Windows or Linux** (a Raspberry Pi too). No Rust toolchain is needed.
   the dial (menu, Choose receiver).
 - The LP-500 / LP-700 wattmeter and SPE amplifier meters are **optional**,
   off until switched on (installer, setup page or menu).
+  Without them, the TX screen shows the Flex's own power and SWR (Flex TRX).
 - Flex (Controller and TRX), UberSDR, OpenWebRX, WireGuard and SmartLink
   are all in it.
 

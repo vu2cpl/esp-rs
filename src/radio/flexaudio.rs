@@ -120,6 +120,9 @@ extern "C" fn opus_esp_scratch(size: usize) -> *mut u8 {
 }
 /// Our panadapter's frames (FFT as y pixels).
 const PCC_PAN: u16 = 0x8003;
+/// Meter data: after the header, pairs of u16 meter id and i16 value
+/// (big-endian); dBm and SWR are value / 128 (FlexLib `Meter.cs`).
+const PCC_METER: u16 = 0x8002;
 
 /// The latest panadapter frame, for the TUNE page of Flex TRX.
 pub struct PanData {
@@ -500,6 +503,11 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                         audio::ext_push(((l + r) * 16383.5).clamp(-32768.0, 32767.0) as i16);
                     }
                 }
+            } else if pcc == PCC_METER {
+                // A 4-byte trailer when the header's T bit is set.
+                let end = if p[0] & 0x04 != 0 { p.len().saturating_sub(4) } else { p.len() };
+                meter_packet(&p[28..end.max(28)]);
+                other += 1;
             } else if pcc == PCC_PAN && flex::TRX.load(Ordering::Relaxed) && !super::uber_active() {
                 pan_packet(&p[28..]);
                 other += 1;
@@ -527,5 +535,26 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             rssi_low = 0;
         }
     }
+    }
+}
+
+/// The TX meters (FWDPWR, SWR) out of one meter packet, to the TX screen.
+fn meter_packet(b: &[u8]) {
+    let (fid, sid) = (flex::METER_FWD.load(Ordering::Relaxed), flex::METER_SWR.load(Ordering::Relaxed));
+    if fid == 0 && sid == 0 {
+        return;
+    }
+    let (mut fwd, mut swr) = (None, None);
+    for m in b.chunks_exact(4) {
+        let id = u16::from_be_bytes([m[0], m[1]]);
+        let v = i16::from_be_bytes([m[2], m[3]]) as f32 / 128.0;
+        if id == fid {
+            fwd = Some(v);
+        } else if id == sid {
+            swr = Some(v);
+        }
+    }
+    if fwd.is_some() || swr.is_some() {
+        crate::meters::on_radio(fwd, swr);
     }
 }

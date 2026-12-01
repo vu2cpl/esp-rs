@@ -1081,6 +1081,30 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       Flex TRX session with audio and TX streams, then OWRX Receiver used
       the home UberSDR box on the LAN. HA page works with the local list
       (Manoj confirmed). The repo is public now (Manoj).
+    - **TX meters without an LP-700 or SPE** (2026-12-02; Manoj: "for those
+      not using lp700 or spe, can use the radio ones ... if lp700 is not
+      available, can take readings from spe direct"): the TX screen takes
+      power and SWR from the LP-700, else the SPE in Operate (spe-remote's
+      `p_out_avg` / `p_out_peak` / `swr`), else the Flex's own FWDPWR and SWR
+      meters (Flex TRX), and names the source above the number. Flex
+      meters: `sub meter all` once to learn the ids (FWDPWR 7, SWR 9 on the
+      6600; one status line per meter), then `unsub meter all` and `sub
+      meter` for those two: 24 packets a second, <1 kB/s, instead of 33
+      meters at ~6 kB/s. Packets are class 0x8002, u16 id / i16 value,
+      dBm and SWR / 128 (`tools/flex/meters.py` probes it read-only).
+      First test found both servers stay connected with the meter / amp
+      switched off, so "present" now means the device answers: LP-700 a
+      reading in the last 3 s or its last reading has power (the server
+      holds back readings within 0.5 W, so a steady carrier sends none);
+      SPE while spe-remote's heartbeat says `"serial":"up"`. Manoj then
+      wanted it on **TALK too**: the dial's own TX screen now shows the
+      power arc, the source, the big peak hold and an SWR chip beside ON
+      AIR and SENT, and the LP-700 / SPE feeds no longer pause during TALK
+      (Opus made their traffic small; `meters::pause` removed, the feeds
+      still pause for a SmartLink sign-in). Flashed on the main dial and
+      tested on the air with TALK: **LP-700, SPE, RADIO in turn** (Manoj),
+      SENT 200/200 per 2 s except one hand-on-dial dip to -91 dBm. A
+      later build only adds a log line "ui: TX meter <source>".
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2073,8 +2097,16 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    boot on <home-wifi>); `ha::STATE` and HA's buffers are in PSRAM since
    2026-12-01 (core 0 `.stack` 21.1 KB, UI stack 24 KB, second heap 55 KB). Audio first is
    untested on UberSDR and Flex TRX (it only acts on dropouts).
-10. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B
-   switching, OTA updates.
+10. Ideas for later: RIT/XIT page, show the S-meter, slice A/B
+   switching. (OTA updates: done 0.2.0.)
+11. **Next after the meters (Manoj 2026-12-02): antenna, bandwidth, DSP.**
+   His list: RX / TX antenna per slice (choices from the radio's antenna
+   list), filter width on the knob (steps per mode), DSP (NR, NB, ANF with
+   levels, AGC mode; RF and tune power could join). The page bar is full
+   (six pills, and shared controls must not move): proposed a roller page,
+   like the menu, behind one pill, or ZOOM becoming a MORE page holding
+   ZOOM / ANT / BW / DSP. His call. Also open: the radio's meters in **Flex
+   Controller** (needs its own UDP port just for meters).
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 

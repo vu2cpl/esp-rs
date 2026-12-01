@@ -185,6 +185,8 @@ pub struct Ui {
     /// The LP-700's peak hold: the highest peak, and when it was set.
     pk_hold: f32,
     pk_at: Instant,
+    /// The meter the peak hold belongs to.
+    pk_src: Option<meters::Source>,
     /// Since when the TX arc's scale has been larger than needed.
     scale_low: Option<Instant>,
 }
@@ -260,6 +262,7 @@ impl Ui {
             locked: false,
             pk_hold: 0.0,
             pk_at: Instant::from_ticks(0),
+            pk_src: None,
             scale_low: None,
         }
     }
@@ -571,8 +574,10 @@ impl Ui {
         hw::HAPTIC.signal(Buzz::Click);
         hw::PTT_HELD.store(true, core::sync::atomic::Ordering::Relaxed);
         crate::mic::TX.store(true, core::sync::atomic::Ordering::Relaxed);
-        // Nothing the dial can do without comes in while the mic goes out.
-        meters::pause(true);
+        // The LP-700 and SPE feeds stay on while the mic goes out: the TX
+        // screen shows their readings (Manoj 2026-12-02). They were paused
+        // for the uplink before Opus; their acks are a few hundred bytes a
+        // second against Opus's 32 kbit/s.
         radio::flex::PTT.store(true, core::sync::atomic::Ordering::Relaxed);
         let _ = CMDS.try_send(Cmd::Ptt);
         self.ptt = Some(Instant::now());
@@ -588,7 +593,6 @@ impl Ui {
         radio::flex::PTT.store(false, core::sync::atomic::Ordering::Relaxed);
         let _ = CMDS.try_send(Cmd::Ptt);
         crate::mic::TX.store(false, core::sync::atomic::Ordering::Relaxed);
-        meters::pause(false);
         hw::PTT_HELD.store(false, core::sync::atomic::Ordering::Relaxed);
         self.ptt_end = Instant::now();
     }
@@ -865,11 +869,25 @@ impl Ui {
         let on = if radio::flex::TX_KNOWN.load(Relaxed) { radio::flex::ON_AIR.load(Relaxed) } else { meters::transmitting(&m) };
         if on != self.tx_on {
             log::info!("ui: TX screen {}", if on { "on" } else { "off" });
+            if on {
+                log::info!("ui: TX meter {}", meters::power(&m).map(|p| p.src.name()).unwrap_or("none"));
+            }
         }
         self.tx_on = on;
         // Peak hold: up at once, down to the present peak after PK_HOLD.
-        if m.peak >= self.pk_hold || self.pk_at.elapsed() > PK_HOLD {
-            self.pk_hold = m.peak;
+        // From whichever meter the TX screen shows (LP-700, SPE, radio).
+        let pw = meters::power(&m);
+        let (p_avg, p_peak) = pw.map(|p| (p.avg, p.peak)).unwrap_or((0.0, 0.0));
+        if self.pk_src != pw.map(|p| p.src) {
+            // Another source: its own scale and hold.
+            if on {
+                log::info!("ui: TX meter {}", pw.map(|p| p.src.name()).unwrap_or("none"));
+            }
+            self.pk_src = pw.map(|p| p.src);
+            self.pk_hold = 0.0;
+        }
+        if p_peak >= self.pk_hold || self.pk_at.elapsed() > PK_HOLD {
+            self.pk_hold = p_peak;
             self.pk_at = Instant::now();
         }
         // The arc's full scale ranges by itself, as the LP-700 and the SPE
@@ -877,7 +895,7 @@ impl Ui {
         // down when 3 s of transmitting fit a smaller range. It stays
         // between transmissions.
         if on {
-            let want = tx_view::scale_for(self.pk_hold.max(m.avg));
+            let want = tx_view::scale_for(self.pk_hold.max(p_avg));
             if want > self.tx_scale {
                 self.tx_scale = want;
                 self.scale_low = None;
@@ -897,21 +915,23 @@ impl Ui {
     fn tx_data(&self, st: &radio::RadioState) -> tx_view::Tx {
         let m = meters::snapshot();
         let mut band: String<8> = String::new();
-        if m.spe_up && !m.band.is_empty() {
+        if meters::spe_live(&m) && !m.band.is_empty() {
             let _ = band.push_str(&m.band);
         } else if let Some(b) = band_of(st.freq_hz) {
             let _ = band.push_str(BANDS[b].name);
         }
         tx_view::Tx {
-            lp: m.lp_up.then(|| tx_view::Lp {
-                avg: m.avg,
-                peak: m.peak,
-                hold: self.pk_hold.max(m.peak),
-                swr: m.swr,
+            lp: meters::power(&m).map(|p| tx_view::Lp {
+                src: p.src.name(),
+                avg: p.avg,
+                peak: p.peak,
+                hold: self.pk_hold.max(p.peak),
+                swr: p.swr,
                 scale: self.tx_scale.max(10.0),
-                alarm: m.alarm.clone(),
+                // The alarm is the LP-700's own; the SPE's shows in the bar.
+                alarm: if p.src == meters::Source::Lp700 { m.alarm.clone() } else { String::new() },
             }),
-            spe: m.spe_up.then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone(), err: m.spe_err }),
+            spe: meters::spe_live(&m).then(|| tx_view::Spe { oper: m.oper, out: m.out, temp: m.temp, level: m.level.clone(), warn: m.warn.clone(), err: m.spe_err }),
             band,
             lp_off: !meters::LP_ON.load(core::sync::atomic::Ordering::Relaxed),
         }
@@ -956,6 +976,7 @@ impl Ui {
                 secs: at.elapsed().as_secs() as u32,
                 max_secs: PTT_MAX.as_secs() as u32,
                 sent_pct: Some(radio::flexaudio::SENT_PCT.load(Relaxed)).filter(|p| *p <= 100),
+                power: self.tx_data(&st).lp,
                 ..Default::default()
             };
             let _ = t.band.push_str(band_of(st.freq_hz).map(|b| BANDS[b].name).unwrap_or(""));
@@ -1251,15 +1272,17 @@ impl Ui {
             return [red; RING_LEDS];
         }
         let m = meters::snapshot();
-        if !m.alarm.is_empty() || (m.lp_up && m.swr >= 2.0) || (m.spe_up && m.spe_err) {
+        let pw = meters::power(&m);
+        let lp_alarm = meters::lp_live(&m) && !m.alarm.is_empty();
+        if lp_alarm || pw.is_some_and(|p| p.swr >= 2.0) || (meters::spe_live(&m) && m.spe_err) {
             return [red; RING_LEDS];
         }
         let mut leds = [RGB8::new(10, 14, 28); RING_LEDS];
-        if !m.lp_up {
+        let Some(p) = pw else {
             // No meter: a dim red ring says TX without a power reading.
             return [RGB8::new(90, 0, 0); RING_LEDS];
-        }
-        let f = (self.pk_hold.max(m.peak) / self.tx_scale.max(10.0)).clamp(0.0, 1.0);
+        };
+        let f = (self.pk_hold.max(p.peak) / self.tx_scale.max(10.0)).clamp(0.0, 1.0);
         let n = libm::ceilf(f * RING_LEDS as f32) as usize;
         for (i, l) in leds.iter_mut().enumerate().take(n) {
             let c = tx_view::ramp(i as f32 / (RING_LEDS - 1) as f32);

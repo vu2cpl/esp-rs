@@ -36,18 +36,21 @@ pub const G_LABEL: Rgb565 = hex(0x808080);
 /// What the TX screen shows.
 #[derive(Clone, Debug, Default)]
 pub struct Tx {
-    /// LP-700 (None: no meter link).
+    /// Power and SWR (None: no meter answers): the LP-700, else the SPE,
+    /// else the radio's own meters; `Lp::src` names which.
     pub lp: Option<Lp>,
     /// SPE amplifier (None: no amp link).
     pub spe: Option<Spe>,
     /// Band, e.g. "20m" (from the radio or the amp).
     pub band: String<8>,
-    /// The LP-700 feed is switched off in the menu: no "no link" note.
+    /// The LP-700 feed is switched off in the menu: no "no meter" note.
     pub lp_off: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Lp {
+    /// Where the reading comes from: "LP-700", "SPE" or "RADIO".
+    pub src: &'static str,
     pub avg: f32,
     pub peak: f32,
     /// Peak hold: the highest peak of the last few seconds (the big number;
@@ -154,7 +157,7 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
             // The label says what the big number is and the arc's full
             // scale (it ranges by itself, as the LP-700 and the SPE do).
             let mut l: String<32> = String::new();
-            let _ = write!(l, "PEAK HOLD    scale {} W", libm::roundf(lp.scale) as i32);
+            let _ = write!(l, "{}   PEAK HOLD   scale {} W", lp.src, libm::roundf(lp.scale) as i32);
             text(fb, &F_TINY, &l, 180, 68, G_LABEL);
             let mut p: String<8> = String::new();
             let _ = write!(p, "{}", libm::roundf(lp.hold) as i32);
@@ -189,7 +192,7 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
         }
         None if t.lp_off => {}
         None => {
-            text(fb, &F_MID, "no LP-700 link", 180, 120, G_LABEL);
+            text(fb, &F_MID, "no power meter", 180, 120, G_LABEL);
         }
     }
 
@@ -229,10 +232,11 @@ pub fn draw<D: Target>(fb: &mut D, t: &Tx) {
     }
 }
 
-/// The dial's own transmission (Flex TRX, push-to-talk from its mic). No
-/// meter or amp data: while the mic's audio goes out the dial takes in as
-/// little as it can (Manoj, 2026-11-26: "an alternate tx screen, with
-/// maybe mic levels and a red tx shown").
+/// The dial's own transmission (Flex TRX, push-to-talk from its mic)
+/// (Manoj, 2026-11-26: "an alternate tx screen, with maybe mic levels and a
+/// red tx shown"). Since 2026-12-02 it also shows power and SWR from the
+/// LP-700, the SPE or the radio, and which ("i want the indications to show
+/// when talk from dial").
 #[derive(Clone, Debug, Default)]
 pub struct MicTx {
     pub band: String<8>,
@@ -247,26 +251,51 @@ pub struct MicTx {
     /// Part of the mic's audio that left the dial in the last 2 s, percent
     /// (None = not known yet).
     pub sent_pct: Option<u8>,
+    /// Power and SWR, as on the TX screen (None: no meter answers).
+    pub power: Option<Lp>,
 }
 
 /// The mic TX screen, above the page bar (y < 262).
 pub fn draw_mic<D: Target>(fb: &mut D, t: &MicTx) {
-    // A red ring round the rim: on the air.
-    for i in 0..=(RIM_SWEEP * 2.0) as i32 {
-        spoke(fb, RIM_A0 + i as f32 * 0.5, RIM_R0, RIM_R1, A_RED, 3);
+    // The rim: the power arc when a meter answers, else a red ring (on the
+    // air).
+    match &t.power {
+        Some(p) => rim(fb, p.avg / p.scale, p.hold / p.scale),
+        None => {
+            for i in 0..=(RIM_SWEEP * 2.0) as i32 {
+                spoke(fb, RIM_A0 + i as f32 * 0.5, RIM_R0, RIM_R1, A_RED, 3);
+            }
+        }
     }
-    // Header: red dot, TX, band and mode.
+    // Header: red dot, TX, then band and mode, or (when the power takes the
+    // middle) the frequency and mode.
     let mut h: String<24> = String::new();
-    let _ = write!(h, "TX  {} {}", t.band.as_str(), t.mode.as_str());
+    if t.power.is_some() {
+        let _ = write!(h, "TX  {}.{:03} {}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000, t.mode.as_str());
+    } else {
+        let _ = write!(h, "TX  {} {}", t.band.as_str(), t.mode.as_str());
+    }
     let w = width(&F_PAGE, &h);
     let x0 = 180 - (w + 18) / 2;
     let _ = Circle::with_center(Point::new(x0 + 6, 40), 12).into_styled(PrimitiveStyle::with_fill(A_RED)).draw(fb);
     text_at(fb, &F_PAGE, &h, x0 + 18, 47, FG, H::Left);
 
-    // The frequency, one line.
-    let mut f: String<16> = String::new();
-    let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
-    text(fb, &F_BIG, &f, 180, 112, FG);
+    if let Some(p) = &t.power {
+        // Where the reading comes from, and the big peak-hold power.
+        let mut l: String<32> = String::new();
+        let _ = write!(l, "{}   PEAK HOLD   scale {} W", p.src, libm::roundf(p.scale) as i32);
+        text(fb, &F_TINY, &l, 180, 68, G_LABEL);
+        let mut s: String<8> = String::new();
+        let _ = write!(s, "{}", libm::roundf(p.hold) as i32);
+        let pw = width(&F_BIG, &s);
+        text_at(fb, &F_BIG, &s, 180 - pw / 2 - 12, 114, FG, H::Left);
+        text_at(fb, &F_PAGE, "W", 180 + pw / 2 - 6, 114, G_LABEL, H::Left);
+    } else {
+        // The frequency, one line.
+        let mut f: String<16> = String::new();
+        let _ = write!(f, "{}.{:03}", t.freq_hz / 1_000_000, (t.freq_hz / 1_000) % 1_000);
+        text(fb, &F_BIG, &f, 180, 112, FG);
+    }
 
     // Mic level, -60..0 dBFS: sky blue, red when the peak clips; the peak
     // is a white tick.
@@ -284,10 +313,19 @@ pub fn draw_mic<D: Target>(fb: &mut D, t: &MicTx) {
     let _ = write!(l, "{} dB", libm::roundf(t.rms.max(-99.0)) as i32);
     text_at(fb, &F_SMALL, &l, bx + bw as i32, by - 6, TEXT2, H::Right);
 
-    // Time on the air, and how much of the audio is getting out.
+    // Time on the air, and how much of the audio is getting out; with a
+    // meter, its SWR first.
     let mut a: String<16> = String::new();
     let _ = write!(a, "{} / {} s", t.secs, t.max_secs);
-    chip(fb, 70, 172, 104, "ON AIR", &a, FG);
+    let (xa, wa, xs, ws) = if let Some(p) = &t.power {
+        let mut s: String<8> = String::new();
+        let _ = write!(s, "{:.2}", p.swr);
+        chip(fb, 48, 172, 74, "SWR", &s, swr_colour(p.swr));
+        (128, 102, 236, 76)
+    } else {
+        (70, 104, 186, 104)
+    };
+    chip(fb, xa, 172, wa as u32, "ON AIR", &a, FG);
     let (v, c) = match t.sent_pct {
         Some(p) => {
             let mut v: String<12> = String::new();
@@ -296,6 +334,6 @@ pub fn draw_mic<D: Target>(fb: &mut D, t: &MicTx) {
         }
         None => ("--".try_into().unwrap_or_default(), G_LABEL),
     };
-    chip(fb, 186, 172, 104, "AUDIO SENT", &v, c);
+    chip(fb, xs, 172, ws as u32, if t.power.is_some() { "SENT" } else { "AUDIO SENT" }, &v, c);
     crate::flex_view::talk_button(fb, true);
 }

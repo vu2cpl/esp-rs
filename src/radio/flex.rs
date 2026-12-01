@@ -197,6 +197,12 @@ pub static VIA_WAN: AtomicBool = AtomicBool::new(false);
 /// Where the radio takes our UDP streams (0 = its LAN port 4991); over
 /// SmartLink, its public UDP port.
 pub static RADIO_UDP: AtomicU16 = AtomicU16::new(0);
+/// The radio's TX meters FWDPWR (dBm) and SWR: their ids in this session
+/// (0 = not known). [`flexaudio`](super::flexaudio) decodes them from the
+/// meter packets (class 0x8002) for the TX screen when there is no LP-700
+/// or SPE (Flex TRX only: Controller has no UDP stream).
+pub static METER_FWD: AtomicU16 = AtomicU16::new(0);
+pub static METER_SWR: AtomicU16 = AtomicU16::new(0);
 /// Our client handle this session (0 = none), for `client udp_register`.
 pub static HANDLE: AtomicU32 = AtomicU32::new(0);
 
@@ -576,6 +582,8 @@ struct Conn {
     clients: [u32; 6],
     /// Orphan slices have been looked for (once a session).
     swept: bool,
+    /// The meter list was read and narrowed to FWDPWR and SWR.
+    meters_narrowed: bool,
 }
 
 async fn send(w: &mut Tx<'_, '_>, seq: &mut u32, cmd: &str) -> Result<(), End> {
@@ -631,7 +639,10 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
         pan_sent: Instant::now(),
         clients: [0; 6],
         swept: false,
+        meters_narrowed: false,
     };
+    METER_FWD.store(0, Ordering::Relaxed);
+    METER_SWR.store(0, Ordering::Relaxed);
     // Slice statuses are long: 1,610 characters on the 6600 (a 1 KB buffer
     // dropped every one, so the dial always said "no slice open").
     line.clear();
@@ -1056,6 +1067,11 @@ async fn handle_line(
                     c.tx_asked = true;
                     c.seq_tx = c.seq;
                     send(w, &mut c.seq, "stream create type=remote_audio_tx compression=opus").await?;
+                    // The meter list (one status line per meter, ~33 on the
+                    // 6600), to find FWDPWR and SWR; narrowed to those two
+                    // once both are known (`meter ` below). All 33 come ~50
+                    // packets a second (6 kB/s); the two, 24 a second (<1 kB/s).
+                    send(w, &mut c.seq, "sub meter all").await?;
                 }
                 c.subscribed = true;
                 update(|s| s.link = Link::Up);
@@ -1230,6 +1246,38 @@ async fn handle_line(
                     let mut m = String::new();
                     let _ = m.push_str(&v[..v.len().min(8)]);
                     c.mic = Some(m);
+                }
+            } else if let Some(m) = body.strip_prefix("meter ") {
+                // `7.src=TX-#7.num=1#7.nam=FWDPWR#7.low=0.0#...#7.unit=dBm#`
+                let (mut id, mut tx, mut nam) = (0u16, false, "");
+                for tok in m.split('#') {
+                    let Some((k, v)) = tok.split_once('=') else { continue };
+                    let Some((n, key)) = k.split_once('.') else { continue };
+                    id = n.trim().parse().unwrap_or(id);
+                    match key {
+                        "src" => tx = v.starts_with("TX"),
+                        "nam" => nam = v,
+                        _ => {}
+                    }
+                }
+                if tx && id != 0 {
+                    match nam {
+                        "FWDPWR" => METER_FWD.store(id, Ordering::Relaxed),
+                        "SWR" => METER_SWR.store(id, Ordering::Relaxed),
+                        _ => {}
+                    }
+                }
+                let (f, s) = (METER_FWD.load(Ordering::Relaxed), METER_SWR.load(Ordering::Relaxed));
+                if !c.meters_narrowed && f != 0 && s != 0 {
+                    c.meters_narrowed = true;
+                    log::info!("flex: TX meters FWDPWR {f}, SWR {s}");
+                    send(w, &mut c.seq, "unsub meter all").await?;
+                    let mut cmd: String<24> = String::new();
+                    let _ = write!(cmd, "sub meter {f}");
+                    send(w, &mut c.seq, &cmd).await?;
+                    cmd.clear();
+                    let _ = write!(cmd, "sub meter {s}");
+                    send(w, &mut c.seq, &cmd).await?;
                 }
             } else if body.starts_with("interlock ") {
                 if let Some(v) = kv(body, "state") {

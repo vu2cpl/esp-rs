@@ -11,6 +11,14 @@
 //!   `error`; several are strings with spaces), plus binary frames (the
 //!   amp's screen), which are skipped.
 //!
+//! - The radio's own meters (Flex TRX: FWDPWR and SWR on the UDP stream,
+//!   [`on_radio`]), for a station with neither.
+//!
+//! The TX screen's power and SWR come from the first of these that answers
+//! ([`power`]): the LP-700, else the SPE while it is in Operate, else the
+//! radio (Manoj 2026-12-02: "if user doesnt install lp700, it should show
+//! if spe is available, if not then flex meters direct").
+//!
 //! The UI shows the TX screen while [`transmitting`] says so.
 
 use core::cell::RefCell;
@@ -55,14 +63,21 @@ pub struct Meters {
     pub peak: f32,
     pub swr: f32,
     pub alarm: String<24>,
-    /// Last LP-700 reading with power in it.
+    /// Last LP-700 reading with power in it, and last reading of any kind.
     pub lp_rf_at: Option<Instant>,
+    pub lp_at: Option<Instant>,
 
     pub spe_up: bool,
+    /// spe-remote's heartbeat says the amp answers (`"serial":"up"`). The
+    /// server stays connected with the amp switched off.
+    pub spe_alive: bool,
     pub oper: bool,
     pub spe_tx: bool,
     pub band: String<8>,
     pub out: f32,
+    /// The amp's peak output (spe-remote's peak hold) and antenna SWR.
+    pub out_peak: f32,
+    pub spe_swr: f32,
     pub temp: i32,
     pub level: String<4>,
     /// The amp's warning or error, in short words ([`spe_words`]).
@@ -70,6 +85,16 @@ pub struct Meters {
     /// `warn` is an error (the amp tripped), not a warning.
     pub spe_err: bool,
     pub spe_tx_at: Option<Instant>,
+
+    /// The radio's forward power (W): a ~1 s average, the highest of the
+    /// last second, and its SWR. `rad_at`: the last meter packet.
+    pub rad_avg: f32,
+    pub rad_peak: f32,
+    pub rad_peak_at: Option<Instant>,
+    pub rad_swr: f32,
+    pub rad_at: Option<Instant>,
+    /// Last radio reading with power in it.
+    pub rad_rf_at: Option<Instant>,
 }
 
 static STATE: Mutex<CriticalSectionRawMutex, RefCell<Meters>> = Mutex::new(RefCell::new(Meters {
@@ -79,23 +104,27 @@ static STATE: Mutex<CriticalSectionRawMutex, RefCell<Meters>> = Mutex::new(RefCe
     swr: 1.0,
     alarm: String::new(),
     lp_rf_at: None,
+    lp_at: None,
     spe_up: false,
+    spe_alive: false,
     oper: false,
     spe_tx: false,
     band: String::new(),
     out: 0.0,
+    out_peak: 0.0,
+    spe_swr: 1.0,
     temp: 0,
     level: String::new(),
     warn: String::new(),
     spe_err: false,
     spe_tx_at: None,
+    rad_avg: 0.0,
+    rad_peak: 0.0,
+    rad_peak_at: None,
+    rad_swr: 1.0,
+    rad_at: None,
+    rad_rf_at: None,
 }));
-
-/// The feeds are wanted off: the dial's own push-to-talk is held (Flex
-/// TRX). Everything that arrives while the mic's audio goes out costs
-/// part of it, and each telemetry frame is a TCP segment to acknowledge.
-/// The sockets are closed and opened again after.
-pub static PAUSE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Each feed on or off (the dial menu's LP-700 / SPE amp rows). Off: the
 /// feed closes and doesn't reconnect, and its part of the TX screen goes.
@@ -111,21 +140,10 @@ fn spe_on() -> bool {
 }
 
 fn paused() -> bool {
-    // Also while SmartLink signs in: the feeds' Wi-Fi traffic and that
-    // sign-in's TLS links didn't fit in the heap together (2026-12-01).
-    PAUSE.load(core::sync::atomic::Ordering::Relaxed) || crate::smartlink::busy()
-}
-
-/// Pause or resume the feeds; pausing forgets the last readings, so the
-/// meter screen doesn't come up with stale numbers after.
-pub fn pause(on: bool) {
-    if PAUSE.swap(on, core::sync::atomic::Ordering::Relaxed) != on && on {
-        STATE.lock(|s| {
-            let mut m = s.borrow_mut();
-            (m.avg, m.peak, m.out) = (0.0, 0.0, 0.0);
-            (m.lp_rf_at, m.spe_tx_at, m.spe_tx) = (None, None, false);
-        });
-    }
+    // While SmartLink signs in: the feeds' Wi-Fi traffic and that sign-in's
+    // TLS links didn't fit in the heap together (2026-12-01). (They also
+    // paused during the dial's own push-to-talk until 2026-12-02.)
+    crate::smartlink::busy()
 }
 
 fn update(f: impl FnOnce(&mut Meters)) {
@@ -151,7 +169,109 @@ pub const HOLD: Duration = Duration::from_millis(800);
 /// says TX.
 pub fn transmitting(m: &Meters) -> bool {
     let recent = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < HOLD);
-    m.spe_tx || recent(m.lp_rf_at) || recent(m.spe_tx_at)
+    m.spe_tx || recent(m.lp_rf_at) || recent(m.spe_tx_at) || recent(m.rad_rf_at)
+}
+
+/// Where the TX screen's power and SWR come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Lp700,
+    Spe,
+    Radio,
+}
+
+impl Source {
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Lp700 => "LP-700",
+            Source::Spe => "SPE",
+            Source::Radio => "RADIO",
+        }
+    }
+}
+
+/// One power reading for the TX screen: source, average W, peak W, SWR.
+#[derive(Clone, Copy, Debug)]
+pub struct Power {
+    pub src: Source,
+    pub avg: f32,
+    pub peak: f32,
+    pub swr: f32,
+}
+
+/// The radio's meters count as present this long after their last packet.
+const RADIO_FRESH: Duration = Duration::from_secs(3);
+
+/// The LP-700 itself answers, not only its server (which stays connected
+/// with the meter switched off; Manoj's test 2026-12-02): a reading in the
+/// last 3 s, or its last reading has power in it (the server holds back
+/// readings within 0.5 W of the last, so a steady carrier sends nothing).
+pub fn lp_live(m: &Meters) -> bool {
+    m.lp_up
+        && (m.lp_at.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+            || ((m.avg > RF_W || m.peak > RF_W) && m.lp_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60))))
+}
+
+/// The amp answers its server (and the server is connected).
+pub fn spe_live(m: &Meters) -> bool {
+    m.spe_up && m.spe_alive
+}
+
+/// The power reading to show: the LP-700 when the meter answers, else the
+/// SPE in Operate (in Standby the amp is bypassed and reads nothing), else
+/// the radio's own meters. None: no source.
+pub fn power(m: &Meters) -> Option<Power> {
+    if lp_live(m) {
+        return Some(Power { src: Source::Lp700, avg: m.avg, peak: m.peak, swr: m.swr });
+    }
+    if spe_live(m) && m.oper {
+        return Some(Power { src: Source::Spe, avg: m.out, peak: m.out_peak.max(m.out), swr: m.spe_swr });
+    }
+    if m.rad_at.is_some_and(|t| t.elapsed() < RADIO_FRESH) {
+        return Some(Power { src: Source::Radio, avg: m.rad_avg, peak: m.rad_peak, swr: m.rad_swr });
+    }
+    None
+}
+
+/// The radio's FWDPWR (dBm) and SWR from one meter packet (either may be
+/// missing). Readings that change nothing on the screen (receive: 0 W,
+/// SWR 1) wake nobody: the packets come ~24 a second.
+pub fn on_radio(fwd_dbm: Option<f32>, swr: Option<f32>) {
+    if paused() {
+        return;
+    }
+    let now = Instant::now();
+    let changed = STATE.lock(|s| {
+        let mut m = s.borrow_mut();
+        let before = (m.rad_avg, m.rad_peak, m.rad_swr, m.rad_at.is_some());
+        m.rad_at = Some(now);
+        if let Some(d) = fwd_dbm {
+            // dBm to W; below 0 dBm (1 mW) is nothing.
+            let w = if d <= 0.0 { 0.0 } else { libm::powf(10.0, (d - 30.0) / 10.0) };
+            // ~1 s average at the meter's 20 a second; small values snap
+            // to 0 so receive settles.
+            m.rad_avg += (w - m.rad_avg) * 0.1;
+            if m.rad_avg < 0.05 {
+                m.rad_avg = 0.0;
+            }
+            if w >= m.rad_peak || m.rad_peak_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                m.rad_peak = w;
+                m.rad_peak_at = Some(now);
+            }
+            if w > RF_W {
+                m.rad_rf_at = Some(now);
+            }
+        }
+        if let Some(s) = swr {
+            m.rad_swr = s.max(1.0);
+        }
+        let after = (m.rad_avg, m.rad_peak, m.rad_swr, true);
+        let moved = |a: f32, b: f32| (a - b).abs() >= 0.5;
+        !before.3 || moved(before.0, after.0) || moved(before.1, after.1) || (before.2 - after.2).abs() >= 0.01
+    });
+    if changed {
+        radio::CHANGED.signal(());
+    }
 }
 
 // ---- tiny JSON field readers (flat keys; values may be quoted) ----------
@@ -191,6 +311,7 @@ fn on_lp700(j: &str) {
     let tripped = field(j, "alarm_tripped") == Some("true");
     let msg = field(j, "status_message").unwrap_or("");
     update(|m| {
+        m.lp_at = Some(Instant::now());
         m.avg = avg;
         m.peak = peak;
         m.swr = swr;
@@ -206,9 +327,20 @@ fn on_lp700(j: &str) {
 }
 
 fn on_spe(j: &str) {
+    // The presence heartbeat: `{"heartbeat": true, "serial": "up"|"down"}`.
+    if let Some(s) = field(j, "serial") {
+        let alive = s.trim() == "up";
+        if snapshot().spe_alive != alive {
+            log::info!("spe: amp {}", if alive { "answers" } else { "does not answer" });
+            update(|m| m.spe_alive = alive);
+        }
+        return;
+    }
     let Some(op) = field(j, "op_status") else { return };
     let tx = field(j, "tx_status").is_some_and(|s| s.trim().eq_ignore_ascii_case("TX"));
     update(|m| {
+        // A state message comes only while the amp answers.
+        m.spe_alive = true;
         m.oper = op.trim().eq_ignore_ascii_case("Oper");
         m.spe_tx = tx;
         if tx {
@@ -218,6 +350,8 @@ fn on_spe(j: &str) {
             put(&mut m.band, b);
         }
         m.out = num(j, "p_out_avg").unwrap_or(0.0);
+        m.out_peak = num(j, "p_out_peak").unwrap_or(m.out);
+        m.spe_swr = num(j, "swr").filter(|s| *s >= 1.0).unwrap_or(1.0);
         m.temp = field(j, "pa_temp").and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         if let Some(l) = field(j, "p_level") {
             put(&mut m.level, l);
@@ -432,5 +566,12 @@ pub async fn run_lp700(stack: Stack<'static>) -> ! {
 
 pub async fn run_spe(stack: Stack<'static>) -> ! {
     let addr = || crate::shared::with_settings(|s| parse_addr(&s.spe_host, SPE));
-    feed(stack, "spe", addr, spe_on, on_spe, |up| update(|m| m.spe_up = up)).await
+    feed(stack, "spe", addr, spe_on, on_spe, |up| {
+        update(|m| {
+            m.spe_up = up;
+            // Not known until the heartbeat or a state message says so.
+            m.spe_alive = false;
+        })
+    })
+    .await
 }

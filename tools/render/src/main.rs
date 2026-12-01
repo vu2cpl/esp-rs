@@ -246,7 +246,8 @@ fn main() {
     // TX screen (view/src/tx_view.rs) with sample transmissions.
     {
         use dial_view::tx_view::{self, Lp, Spe, Tx};
-        let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { avg, peak: peak * 0.8, hold: peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
+        let src = |src: &'static str, avg: f32, peak: f32, swr: f32| Some(Lp { src, avg, peak: peak * 0.8, hold: peak, swr, scale: tx_view::scale_for(peak), alarm: Default::default() });
+        let lp = |avg: f32, peak: f32, swr: f32, alarm: &str| Some(Lp { src: "LP-700", avg, peak: peak * 0.8, hold: peak, swr, scale: tx_view::scale_for(peak), alarm: alarm.try_into().unwrap() });
         let spe = |oper: bool, out: f32, temp: i32, warn: &str| Some(Spe { oper, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: false });
         let spe_err = |out: f32, temp: i32, warn: &str| Some(Spe { oper: true, out, temp, level: "H".try_into().unwrap(), warn: warn.try_into().unwrap(), err: true });
         let txs: Vec<(&str, &str, Tx)> = vec![
@@ -256,6 +257,10 @@ fn main() {
             ("t4-alarm.png", "High SWR alarm", Tx { lp: lp(410.0, 520.0, 2.6, "HIGH SWR"), spe: spe(true, 400.0, 55, ""), band: "10m".try_into().unwrap(), lp_off: false }),
             ("t5-spe-warn.png", "SPE warning (grey)", Tx { lp: lp(560.0, 700.0, 1.2, ""), spe: spe(true, 550.0, 44, "SPE: tune, no power"), band: "17m".try_into().unwrap(), lp_off: false }),
             ("t6-spe-error.png", "SPE error (red)", Tx { lp: lp(300.0, 410.0, 1.4, ""), spe: spe_err(290.0, 51, "SPE: SWR too high"), band: "12m".try_into().unwrap(), lp_off: false }),
+            ("t7-spe-meter.png", "No LP-700: power and SWR from the SPE", Tx { lp: src("SPE", 940.0, 1180.0, 1.28), spe: spe(true, 940.0, 47, ""), band: "40m".try_into().unwrap(), lp_off: false }),
+            ("t8-radio-meter.png", "No LP-700, amp in standby: the radio's meters", Tx { lp: src("RADIO", 88.0, 102.0, 1.12), spe: spe(false, 0.0, 29, ""), band: "20m".try_into().unwrap(), lp_off: false }),
+            ("t9-radio-only.png", "Neither meter: the radio's own", Tx { lp: src("RADIO", 47.0, 58.0, 1.45), spe: None, band: "15m".try_into().unwrap(), lp_off: true }),
+            ("t10-no-meter.png", "No meter at all (Flex Controller)", Tx { lp: None, spe: None, band: "20m".try_into().unwrap(), lp_off: false }),
         ];
         let mut sheet = Canvas::new(txs.len() * tw, th, Rgb565::new(3, 6, 4));
         for (i, (file, cap, t)) in txs.iter().enumerate() {
@@ -277,8 +282,11 @@ fn main() {
         println!("tx.png");
         // The dial's own push-to-talk (Flex TRX): no meter data.
         let mics = [
-            ("m1-talk.png", "Talking: tap STOP (or anywhere) to end", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -22.0, peak: -9.0, secs: 7, max_secs: 180, sent_pct: Some(99) }),
-            ("m2-loss.png", "Loud, and packets being lost", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_064_000, rms: -8.0, peak: -1.0, secs: 23, max_secs: 180, sent_pct: Some(71) }),
+            ("m1-talk.png", "Talking: tap STOP (or anywhere) to end", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -22.0, peak: -9.0, secs: 7, max_secs: 180, sent_pct: Some(99), power: None }),
+            ("m3-talk-lp700.png", "Talking, LP-700 answering", tx_view::MicTx { band: "20m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 14_200_000, rms: -20.0, peak: -8.0, secs: 9, max_secs: 180, sent_pct: Some(99), power: Some(tx_view::Lp { src: "LP-700", avg: 38.0, peak: 92.0, hold: 96.0, swr: 1.06, scale: 100.0, alarm: Default::default() }) }),
+            ("m4-talk-spe.png", "Talking through the amp, no LP-700", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_150_000, rms: -18.0, peak: -6.0, secs: 14, max_secs: 180, sent_pct: Some(97), power: Some(tx_view::Lp { src: "SPE", avg: 410.0, peak: 880.0, hold: 905.0, swr: 1.32, scale: 1000.0, alarm: Default::default() }) }),
+            ("m5-talk-radio.png", "Talking barefoot, the radio's meters", tx_view::MicTx { band: "15m".try_into().unwrap(), mode: "USB".try_into().unwrap(), freq_hz: 21_300_000, rms: -24.0, peak: -11.0, secs: 4, max_secs: 180, sent_pct: Some(100), power: Some(tx_view::Lp { src: "RADIO", avg: 22.0, peak: 71.0, hold: 74.0, swr: 1.62, scale: 100.0, alarm: Default::default() }) }),
+            ("m2-loss.png", "Loud, and packets being lost", tx_view::MicTx { band: "40m".try_into().unwrap(), mode: "LSB".try_into().unwrap(), freq_hz: 7_064_000, rms: -8.0, peak: -1.0, secs: 23, max_secs: 180, sent_pct: Some(71), power: None }),
         ];
         let mut sheet = Canvas::new(mics.len() * (D + 24), D + 44, Rgb565::new(3, 6, 4));
         for (i, (file, cap, t)) in mics.iter().enumerate() {
