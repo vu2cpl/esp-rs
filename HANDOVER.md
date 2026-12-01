@@ -1079,7 +1079,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       callsign VU2CPL and the locator came from `shack.env` defaults.
       Log: Wi-Fi up, LP-700 and SPE feeds connected (shack.env address),
       Flex TRX session with audio and TX streams, then OWRX Receiver used
-      the home UberSDR box on the LAN. The repo is public now (Manoj).
+      the home UberSDR box on the LAN. HA page works with the local list
+      (Manoj confirmed). The repo is public now (Manoj).
     - **Licence: GPL-3.0-or-later** (Manoj: "3 or later"): it has to be
       GPL because the dial reuses madpsy's GPL-3.0 UberSDR Dial (init
       table, pin map, UberSDR screen, menu, audio set-up). `LICENSE` (text
