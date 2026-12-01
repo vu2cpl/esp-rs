@@ -1372,6 +1372,26 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         10 s at -57..-60 dBm. Cause not understood (coexistence with an idle
         controller?). So advertising did not cause the drops either; the
         remaining loss (~10%) is still open.
+      - **Flex receive audio is Opus now (FLASHED, works):** Manoj: the
+        uncompressed stream "still breaks" and gap filling "is not a
+        solution, we can try opus". The 6600 with `compression=opus`
+        (measured on the Mac, test id): 100 packets/s of 94 B (~66 B Opus,
+        24 kHz stereo, 10 ms), ~9.7 kB/s, class 0x8005, against 187.5/s and
+        ~197 kB/s. libopus 1.6.1 is vendored in `third_party/opus` (from the
+        opusic-sys crate's copy, BSD) and built by `build.rs` with the `cc`
+        crate and `xtensa-esp32s3-elf-gcc`: fixed point, NONTHREADSAFE_
+        PSEUDOSTACK (24 KB scratch), no malloc (`opus_esp.h` overrides
+        opus_alloc*; the scratch comes from `opus_esp_scratch` in
+        flexaudio.rs). Decoder state (18,340 B for mono) and scratch sit in
+        `FlexMem` (PSRAM). Decoded to mono at 24 kHz; a gap in the 4-bit
+        packet count (up to 3) gets Opus's own concealment. Decoder stack
+        chain ~3 KB (`-fstack-usage`), core 0 `.stack` 20,624 B. Result on
+        the dial at -56..-60 dBm: ~1,003 packets / 10 s, **0 lost, 0
+        underruns**, buffer 210-300 ms. Cost: the slowest decode is 6-7 ms
+        per 10 ms packet on core 0 (state and scratch in PSRAM, -O2): open
+        item, watch core 0's task delay; options: state in internal RAM,
+        -O3, or decode on core 1. Transmit is still uncompressed `dax_tx`;
+        AetherSDR notes the radio wants Opus on `remote_audio_tx`.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of
@@ -1767,9 +1787,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    TLS 1.2 client; RX audio and panadapter from the 6400). Still open:
    try it away from home on the phone hotspot; switching radios back and
    forth works (2026-12-01); TALK over SmartLink (only on his own 6600);
-   the first ~20 s of audio drops on the 6400 (an Opus stream would help
-   over the internet); the 6600's audio loss (see above: not the signal,
-   suspect the 6600 side); quiet the
+   the first ~20 s of audio drops on the 6400 (try again now that receive
+   is Opus); the 6600's audio loss: **resolved 2026-12-01 by Opus** (0
+   lost); Opus decode takes up to 6-7 ms per 10 ms packet on core 0 (make
+   it cheaper); quiet the
    harmless "TLS read: ConnectionClosed" warning after Auth0 (HTTP/1.0
    close).
    **Flex TRX transmit audio: good on the air when the signal holds

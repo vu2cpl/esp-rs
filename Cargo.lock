@@ -1835,6 +1835,7 @@ dependencies = [
  "aes-gcm",
  "blake2",
  "bt-hci",
+ "cc",
  "chacha20poly1305",
  "critical-section",
  "dial-view",

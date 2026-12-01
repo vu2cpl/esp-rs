@@ -5,7 +5,12 @@
 //! `compression=none` is packet class 0x03E3: a 28-byte header (stream id at
 //! 4, class code at 14), then 128 stereo frames of big-endian f32 at 24 kHz
 //! (checked against the 6600 from the Mac, 2026-11-25; AetherSDR's
-//! `PanadapterStream` reads the same). Our GUI client's panadapter frames
+//! `PanadapterStream` reads the same). We ask for `compression=opus`
+//! instead (2026-12-01): class 0x8005, one Opus packet per VITA packet
+//! (24 kHz stereo, 10 ms, ~66 bytes), 100 a second and ~10 kB/s against
+//! 187.5 and ~197 kB/s, so far less Wi-Fi airtime. libopus (fixed point,
+//! third_party/opus) decodes it to mono; a gap in the 4-bit packet count
+//! gets Opus's own loss concealment. Our GUI client's panadapter frames
 //! (0x8003, 360 points, 8 a second, ~6 kB/s) go to [`PAN`] for the TUNE
 //! page; its waterfall (0x8004) is slowed to nothing by flex.rs.
 //!
@@ -38,6 +43,11 @@ pub struct FlexMem {
     pub rm: [PacketMetadata; 48],
     pub tx: [u8; 2048],
     pub pkt: [u8; 1600],
+    /// The Opus decoder's state (opus_decoder_init; ~18 KB for one channel).
+    pub opus: [u8; 32768],
+    pub opus_scratch: [u8; OPUS_SCRATCH],
+    /// One decoded packet: up to 120 ms at 24 kHz, mono.
+    pub pcm: [i16; 2880],
 }
 
 /// DEBUG: the dry transmit test below (off in normal use). On, the dial
@@ -63,6 +73,27 @@ pub static RX_BACK_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::Atomi
 pub static SENT_PCT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(255);
 pub static RSSI: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 const PCC_AUDIO: u16 = 0x03E3;
+/// Opus audio (`compression=opus`).
+const PCC_OPUS: u16 = 0x8005;
+
+/// libopus's pseudostack (GLOBAL_STACK_SIZE in build.rs).
+const OPUS_SCRATCH: usize = 24_000;
+static SCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+unsafe extern "C" {
+    fn opus_decoder_get_size(channels: i32) -> i32;
+    fn opus_decoder_init(st: *mut u8, fs: i32, channels: i32) -> i32;
+    fn opus_decode(st: *mut u8, data: *const u8, len: i32, pcm: *mut i16, frame_size: i32, decode_fec: i32) -> i32;
+}
+
+/// libopus's scratch (opus_esp.h): the PSRAM area in [`FlexMem`], once.
+#[unsafe(no_mangle)]
+extern "C" fn opus_esp_scratch(size: usize) -> *mut u8 {
+    if size > OPUS_SCRATCH {
+        return core::ptr::null_mut();
+    }
+    SCRATCH.load(Ordering::Relaxed)
+}
 /// Our panadapter's frames (FFT as y pixels).
 const PCC_PAN: u16 = 0x8003;
 
@@ -148,7 +179,16 @@ pub fn dry() -> bool {
 }
 
 pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
-    let FlexMem { rx, rm, tx, pkt } = mem;
+    let FlexMem { rx, rm, tx, pkt, opus, opus_scratch, pcm } = mem;
+    SCRATCH.store(opus_scratch.as_mut_ptr(), Ordering::Relaxed);
+    // SAFETY: plain C call.
+    let need = unsafe { opus_decoder_get_size(1) } as usize;
+    log::info!("flex audio: Opus decoder {need} B");
+    assert!(need <= opus.len(), "Opus decoder state too big");
+    // The next packet count expected (None: the next packet starts over).
+    let mut next_count: Option<u8> = None;
+    let mut opus_ready = false;
+    let (mut lost, mut fails, mut decode_us) = (0u32, 0u32, 0u32);
     // The socket lives on the network the Flex link uses: Wi-Fi, or the
     // WireGuard tunnel's stack (`crate::wg`).
     loop {
@@ -350,7 +390,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
             let p = &pkt[..n];
             let sid = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
             let pcc = u16::from_be_bytes([p[14], p[15]]);
-            if want && pcc == PCC_AUDIO && sid == id {
+            if want && (pcc == PCC_AUDIO || pcc == PCC_OPUS) && sid == id {
                 if !playing {
                     let back = RX_BACK_AT.swap(0, Ordering::Relaxed);
                     if back != 0 {
@@ -359,13 +399,55 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                     log::info!("flex audio: playing");
                     audio::ext_start(RATE, VOLUME);
                     playing = true;
+                    next_count = None;
+                    // A fresh decoder per stream: no history from the last.
+                    // SAFETY: `opus` is ours, big enough (checked above).
+                    opus_ready = unsafe { opus_decoder_init(opus.as_mut_ptr(), RATE as i32, 1) } == 0;
                 }
                 last = Instant::now();
                 pkts += 1;
-                for f in p[28..].chunks_exact(8) {
-                    let l = f32::from_be_bytes([f[0], f[1], f[2], f[3]]);
-                    let r = f32::from_be_bytes([f[4], f[5], f[6], f[7]]);
-                    audio::ext_push(((l + r) * 16383.5).clamp(-32768.0, 32767.0) as i16);
+                if pcc == PCC_OPUS {
+                    // The decoder failed to start: nothing to play.
+                    if opus_ready {
+                        let count = p[1] & 0x0f;
+                        // Trailer present (T bit): its 4 bytes are not Opus.
+                        let end = if p[0] & 0x04 != 0 { n.saturating_sub(4) } else { n };
+                        let t0 = Instant::now();
+                        // Lost packets (up to 3 in a row): Opus conceals them
+                        // from its history, 10 ms each.
+                        if let Some(want_n) = next_count {
+                            let gap = count.wrapping_sub(want_n) & 0x0f;
+                            if gap > 0 && gap <= 3 {
+                                for _ in 0..gap {
+                                    // SAFETY: decoder initialised; pcm holds 2880.
+                                    let k = unsafe { opus_decode(opus.as_mut_ptr(), core::ptr::null(), 0, pcm.as_mut_ptr(), 240, 0) };
+                                    lost += 1;
+                                    for &v in pcm.iter().take(k.max(0) as usize) {
+                                        audio::ext_push(v);
+                                    }
+                                }
+                            } else if gap > 3 {
+                                lost += gap as u32;
+                            }
+                        }
+                        next_count = Some((count + 1) & 0x0f);
+                        let data = &p[28..end.max(28)];
+                        // SAFETY: as above; data is a live slice.
+                        let k = unsafe { opus_decode(opus.as_mut_ptr(), data.as_ptr(), data.len() as i32, pcm.as_mut_ptr(), pcm.len() as i32, 0) };
+                        if k < 0 {
+                            fails += 1;
+                        }
+                        for &v in pcm.iter().take(k.max(0) as usize) {
+                            audio::ext_push(v);
+                        }
+                        decode_us = decode_us.max(t0.elapsed().as_micros() as u32);
+                    }
+                } else {
+                    for f in p[28..].chunks_exact(8) {
+                        let l = f32::from_be_bytes([f[0], f[1], f[2], f[3]]);
+                        let r = f32::from_be_bytes([f[4], f[5], f[6], f[7]]);
+                        audio::ext_push(((l + r) * 16383.5).clamp(-32768.0, 32767.0) as i16);
+                    }
                 }
             } else if pcc == PCC_PAN && flex::TRX.load(Ordering::Relaxed) && !super::uber_active() {
                 pan_packet(&p[28..]);
@@ -387,7 +469,8 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
         }
         if stat_at.elapsed() >= Duration::from_secs(10) {
             if pkts + other + sent10 > 0 {
-                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s; Wi-Fi {rssi} dBm (lowest {rssi_low})");
+                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s; Wi-Fi {rssi} dBm (lowest {rssi_low}); Opus {lost} lost, {fails} bad, slowest decode {decode_us} us");
+                (lost, fails, decode_us) = (0, 0, 0);
             }
             (pkts, other, sent10, stat_at) = (0, 0, 0, Instant::now());
             rssi_low = 0;

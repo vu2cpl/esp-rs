@@ -130,7 +130,10 @@ nothing else can read the log or flash the dial.
 Chosen at start-up or in the menu, the dial registers with the radio as a
 GUI client of its own (`client gui`, station "KnobDial"): the radio gives
 it its own slice, the knob tunes that slice, and the radio's receive audio
-(`remote_audio_rx`, uncompressed, 24 kHz) plays on the dial's speaker.
+(`remote_audio_rx`, Opus, 24 kHz) plays on the dial's speaker. Opus is
+about 10 kB/s against 197 kB/s uncompressed; over the dial's Wi-Fi the
+uncompressed stream lost 10-20% of its packets and broke up, Opus loses
+none (2026-12-01).
 AetherSDR does not need to run; the dial takes one of the 6600's two
 client seats.
 
@@ -470,9 +473,11 @@ follow his `menu.cpp` and `screen_mode_select.cpp`. The microphone set-up
 (mono, right slot, 16 kHz) comes from **MichalZaniewicz**'s
 [ESPHome voice-assistant config](https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va)
 for this board. Flex TRX's stream formats and commands (VITA-49 headers,
-`dax_tx` class 0x0123, `remote_audio_rx`, `xmit`) were read from
-[AetherSDR](https://github.com/aethersdr/AetherSDR)'s source and checked
-against the 6600. OWRX Receiver speaks the protocol of
+`dax_tx` class 0x0123, `remote_audio_rx`, its Opus class 0x8005, `xmit`)
+were read from [AetherSDR](https://github.com/aethersdr/AetherSDR)'s source
+and checked against the 6600. The Opus audio is decoded with
+[libopus](https://opus-codec.org) 1.6.1 by Xiph.Org and the Opus
+contributors (BSD licence, `third_party/opus/COPYING`). OWRX Receiver speaks the protocol of
 [OpenWebRX](https://github.com/jketterl/openwebrx) by **Jakob DD5JFK**
 (after the original by **András HA7ILM**) and
 [OpenWebRX+](https://github.com/luarvique/openwebrx) by **Marat

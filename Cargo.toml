@@ -124,3 +124,6 @@ opt-level     = 's'
 # or the freeze is explained otherwise.
 [patch.crates-io]
 esp-rtos = { path = "patches/esp-rtos" }
+
+[build-dependencies]
+cc = "1.2"

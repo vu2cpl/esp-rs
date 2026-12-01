@@ -1,4 +1,5 @@
 fn main() {
+    opus();
     linker_be_nice();
     check_xtensa_linker_available();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
@@ -129,4 +130,61 @@ fn linker_be_nice() {
         "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
+}
+
+/// libopus 1.6.1 (third_party/opus, BSD), the decoder for the Flex's Opus
+/// audio: fixed point, its scratch from the firmware (opus_esp.h).
+fn opus() {
+    let dir = std::path::Path::new("third_party/opus");
+    println!("cargo:rerun-if-changed=third_party/opus");
+    let list = |mk: &str, var: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(dir.join(mk)).unwrap();
+        let mut out = Vec::new();
+        let mut on = false;
+        for l in text.lines() {
+            let t = l.trim();
+            if t.starts_with(&format!("{var} =")) {
+                on = true;
+                continue;
+            }
+            if on {
+                let f = t.trim_end_matches('\\').trim();
+                if !f.is_empty() {
+                    out.push(f.to_string());
+                }
+                if !t.ends_with('\\') {
+                    break;
+                }
+            }
+        }
+        out
+    };
+    let mut files = list("celt_sources.mk", "CELT_SOURCES");
+    files.extend(list("silk_sources.mk", "SILK_SOURCES"));
+    files.extend(list("silk_sources.mk", "SILK_SOURCES_FIXED"));
+    files.extend(list("opus_sources.mk", "OPUS_SOURCES"));
+    let mut b = cc::Build::new();
+    b.compiler("xtensa-esp32s3-elf-gcc")
+        .archiver("xtensa-esp32s3-elf-ar")
+        .include(dir.join("include"))
+        .include(dir.join("celt"))
+        .include(dir.join("silk"))
+        .include(dir.join("silk/fixed"))
+        .include(dir.join("src"))
+        .define("OPUS_BUILD", None)
+        .define("FIXED_POINT", None)
+        .define("DISABLE_FLOAT_API", None)
+        .define("NONTHREADSAFE_PSEUDOSTACK", None)
+        .define("GLOBAL_STACK_SIZE", "24000")
+        .flag("-include")
+        .flag(dir.join("opus_esp.h").to_str().unwrap())
+        .flag("-mlongcalls")
+        .flag("-ffunction-sections")
+        .flag("-fdata-sections")
+        .flag("-w")
+        .opt_level(2);
+    for f in files {
+        b.file(dir.join(f));
+    }
+    b.compile("opus");
 }

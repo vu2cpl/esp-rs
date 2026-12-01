@@ -785,7 +785,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
             } else if !rx_off && rx_id == 0 && !c.rx_asked {
                 c.rx_asked = true;
                 c.seq_audio = c.seq;
-                send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
+                send(w, &mut c.seq, "stream create type=remote_audio_rx compression=opus").await?;
             }
         }
         // Push-to-talk: key while the UI holds it, never past PTT_MAX.
@@ -1035,7 +1035,7 @@ async fn handle_line(
                     send(w, &mut c.seq, "sub pan all").await?;
                     c.rx_asked = true;
                     c.seq_audio = c.seq;
-                    send(w, &mut c.seq, "stream create type=remote_audio_rx compression=none").await?;
+                    send(w, &mut c.seq, "stream create type=remote_audio_rx compression=opus").await?;
                     // The transmit stream, ready for push-to-talk.
                     c.tx_asked = true;
                     c.seq_tx = c.seq;
