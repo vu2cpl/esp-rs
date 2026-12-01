@@ -1129,12 +1129,17 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       lives in PSRAM after the OTA buffers (`rig::init` from main.rs; a
       flash `EMPTY` answers before it); new string literals also land in
       DRAM here. `.stack` shack 17,992 B, site 19,712 B. Flashed on the main
-      dial and tried by Manoj: AGC, NR and NB up / down / off / on, RF and
-      tune power all sent and accepted (no failed command), every group
-      opened and closed, no crash. **Not yet tried on the radio:** Filter
-      width and the RX / TX antenna sheets (a TX antenna sheet was opened
-      and closed). One RF power step sent the same value twice (a radio
-      status arriving between knob steps); harmless.
+      dial and tried by Manoj: every group opened and closed, no crash, no
+      failed command. **The dial was on the 6400 over SmartLink, not the
+      6600** (its saved SmartLink radio; SmartLink said the 6400 was
+      In_Use, another client on it). AGC, NR and NB worked. RF and tune
+      power "fluctuated" and "went back to 4 W": the transmit power is
+      radio-wide, and the other client kept setting it back (each knob step
+      then started from the radio's 4 W). A read-only watcher on the 6600
+      (`sub tx all`) saw no change at all, which is how this was found.
+      **To do on the 6600:** RF and tune power, Filter width, RX / TX
+      antenna. Idea: ignore the radio's echo for ~1 s after a knob step so
+      the number doesn't jump while the radio catches up.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2129,9 +2134,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    untested on UberSDR and Flex TRX (it only acts on dropouts).
 10. Ideas for later: RIT/XIT page, show the S-meter, slice A/B
    switching. (OTA updates: done 0.2.0.)
-11. **Radio group (done 2026-12-02, cog → Radio):** still to try on the
-   radio: Filter width (SSB edge kept, CW / AM centred) and choosing an RX
-   / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
+11. **Radio group (done 2026-12-02, cog → Radio):** first test was on the
+   6400 over SmartLink (another client on it pulled the power back to
+   ~4 W). Still to try on the 6600: RF / tune power, Filter width (SSB
+   edge kept, CW / AM centred) and choosing an RX / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
    meters in **Flex Controller** (needs its own UDP port just for meters).
 
 ## Conventions (see ~/.claude/CLAUDE.md)
