@@ -45,7 +45,7 @@ pub static TRX: AtomicBool = AtomicBool::new(false);
 pub static RADIO_IP: AtomicU32 = AtomicU32::new(0);
 /// Our remote_audio_rx stream (0 = none).
 pub static RX_STREAM: AtomicU32 = AtomicU32::new(0);
-/// Our dax_tx stream (0 = none): the mic's audio goes out on it.
+/// Our remote_audio_tx stream (Opus; 0 = none): the mic's audio goes out on it.
 pub static TX_STREAM: AtomicU32 = AtomicU32::new(0);
 /// Push-to-talk is held (the UI sets it, TRX mode only). The link keys the
 /// radio while it is set, and clears it itself on its time-out.
@@ -542,12 +542,13 @@ struct Conn {
     /// The reply to `slice list`: the indices in use (bit n = slice n).
     listed: Option<u8>,
     asked_pan: bool,
-    /// The radio's TX audio source: `transmit dax=` as last reported.
-    dax: Option<bool>,
-    /// We switched it to DAX for this transmission: put it back after.
-    dax_changed: bool,
+    /// The radio's mic input: `transmit mic_selection=` as last reported.
+    mic: Option<String<8>>,
+    /// We switched it to PC (our Opus `remote_audio_tx`) for this
+    /// transmission: the input to put back after.
+    mic_was: Option<String<8>>,
     keyed: Option<Instant>,
-    /// `stream create type=dax_tx` sent, reply not yet in.
+    /// `stream create type=remote_audio_tx` sent, reply not yet in.
     tx_asked: bool,
     /// `stream create type=remote_audio_rx` sent, reply not yet in.
     rx_asked: bool,
@@ -586,6 +587,16 @@ async fn send(w: &mut Tx<'_, '_>, seq: &mut u32, cmd: &str) -> Result<(), End> {
     Ok(())
 }
 
+/// Put the radio's mic input back if a transmission switched it to PC.
+async fn restore_mic(w: &mut Tx<'_, '_>, c: &mut Conn) -> Result<(), End> {
+    if let Some(m) = c.mic_was.take() {
+        let mut cmd: String<24> = String::new();
+        let _ = write!(cmd, "mic input {m}");
+        send(w, &mut c.seq, &cmd).await?;
+    }
+    Ok(())
+}
+
 async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &mut String<4096>) -> Result<(), End> {
     let trx = TRX.load(Ordering::Relaxed);
     let mut c = Conn {
@@ -602,8 +613,8 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
         seq_slices: 0,
         listed: None,
         asked_pan: false,
-        dax: None,
-        dax_changed: false,
+        mic: None,
+        mic_was: None,
         keyed: None,
         tx_asked: false,
         rx_asked: false,
@@ -667,6 +678,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
             if c.keyed.is_some() {
                 send(w, &mut c.seq, "xmit 0").await?;
             }
+            restore_mic(w, &mut c).await?;
             if trx && crate::radio::released() {
                 // The radio keeps a GUI client's panafall and slice under its
                 // client id after it leaves (see the orphan sweep): give them
@@ -712,6 +724,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
             if c.keyed.is_some() {
                 send(w, &mut c.seq, "xmit 0").await?;
             }
+            restore_mic(w, &mut c).await?;
             // Our slice is left alone: it goes with our panadapter when
             // the session ends. (While the dial removed its panafall it had
             // to remove the slice here too; doing that with the panadapter
@@ -800,14 +813,18 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
                     if !c.tx_asked {
                         c.tx_asked = true;
                         c.seq_tx = c.seq;
-                        send(w, &mut c.seq, "stream create type=dax_tx").await?;
+                        send(w, &mut c.seq, "stream create type=remote_audio_tx compression=opus").await?;
                     }
                 } else {
-                    // SSB takes its audio from the mic socket unless
-                    // `transmit dax=1`: switch for this transmission only.
-                    if c.dax != Some(true) {
-                        send(w, &mut c.seq, "transmit set dax=1").await?;
-                        c.dax_changed = true;
+                    // SSB takes its audio from the chosen mic input: PC
+                    // (our remote_audio_tx) for this transmission only.
+                    if c.mic.as_deref() != Some("PC") && c.mic_was.is_none() {
+                        c.mic_was = Some(c.mic.clone().unwrap_or_else(|| {
+                            let mut m = String::new();
+                            let _ = m.push_str("MIC");
+                            m
+                        }));
+                        send(w, &mut c.seq, "mic input PC").await?;
                     }
                     send(w, &mut c.seq, "xmit 1").await?;
                     c.keyed = Some(Instant::now());
@@ -817,10 +834,7 @@ async fn session(r: &mut Rx<'_, '_>, w: &mut Tx<'_, '_>, st: &Settings, line: &m
             }
             Some(t) if !want || t.elapsed() > PTT_MAX => {
                 send(w, &mut c.seq, "xmit 0").await?;
-                if c.dax_changed {
-                    send(w, &mut c.seq, "transmit set dax=0").await?;
-                    c.dax_changed = false;
-                }
+                restore_mic(w, &mut c).await?;
                 log::info!("flex: PTT off after {} ms{}", t.elapsed().as_millis(), if want { " (time-out)" } else { "" });
                 c.keyed = None;
                 KEYED.store(false, Ordering::Relaxed);
@@ -1039,7 +1053,7 @@ async fn handle_line(
                     // The transmit stream, ready for push-to-talk.
                     c.tx_asked = true;
                     c.seq_tx = c.seq;
-                    send(w, &mut c.seq, "stream create type=dax_tx").await?;
+                    send(w, &mut c.seq, "stream create type=remote_audio_tx compression=opus").await?;
                 }
                 c.subscribed = true;
                 update(|s| s.link = Link::Up);
@@ -1210,8 +1224,10 @@ async fn handle_line(
                     }
                 }
             } else if body.starts_with("transmit ") {
-                if let Some(v) = kv(body, "dax") {
-                    c.dax = Some(v == "1");
+                if let Some(v) = kv(body, "mic_selection") {
+                    let mut m = String::new();
+                    let _ = m.push_str(&v[..v.len().min(8)]);
+                    c.mic = Some(m);
                 }
             } else if body.starts_with("interlock ") {
                 if let Some(v) = kv(body, "state") {

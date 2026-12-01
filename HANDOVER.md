@@ -1390,8 +1390,26 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         underruns**, buffer 210-300 ms. Cost: the slowest decode is 6-7 ms
         per 10 ms packet on core 0 (state and scratch in PSRAM, -O2): open
         item, watch core 0's task delay; options: state in internal RAM,
-        -O3, or decode on core 1. Transmit is still uncompressed `dax_tx`;
-        AetherSDR notes the radio wants Opus on `remote_audio_tx`.
+        -O3, or decode on core 1.
+      - **Transmit is Opus too (FLASHED, keyed the 6600):** `stream create
+        type=remote_audio_tx compression=opus` replaces `dax_tx` (both
+        places in flex.rs); for each transmission `mic input PC`, then the
+        previous `mic_selection` back (`restore_mic`, also on the early
+        exits that unkey); `transmit set dax=1` is gone. Packets as
+        AetherSDR builds them: class 0x8005, ext data with stream id, TSI 3,
+        TSF 1, no trailer, no count, zero timestamps, unpadded, size field
+        in words rounded up. Encoder: libopus `opus_encoder_init` in
+        `FlexMem` (15,228 B), VOIP, 32 kbps, voice, **effort 1, fed the mic's
+        own 10 ms 16 kHz blocks** (mono; the radio's 24 kHz decoder plays
+        them). First try resampled to 24 kHz at effort 3: encodes up to
+        17 ms per 10 ms frame, 170-173 of 200 packets / 2 s, the mic queue
+        dropped ~14%. Now: **200 of 200 per 2 s, 0 dropped**, slowest
+        encode 8.5-10.7 ms, sends <= 1.3 ms. Pseudostack raised to 48 KB
+        (decoder and encoder share it). Core 0 `.stack` 20,440 B.
+        The Wi-Fi signal falls from -60 to -78..-84 dBm while the 6600
+        transmits (RF near the dial). Fixed in passing: the decoder's "bad"
+        count shared a name with the transmit failure count. Still to hear:
+        how it sounds on the air.
       - **Yield after each Opus decode:** core 0's worst task delay was
         33-45 ms with Opus (0.7 ms before): a burst of queued packets came
         back from recv_from without waiting and was decoded back to back.

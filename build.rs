@@ -175,7 +175,7 @@ fn opus() {
         .define("FIXED_POINT", None)
         .define("DISABLE_FLOAT_API", None)
         .define("NONTHREADSAFE_PSEUDOSTACK", None)
-        .define("GLOBAL_STACK_SIZE", "24000")
+        .define("GLOBAL_STACK_SIZE", "48000")
         .flag("-include")
         .flag(dir.join("opus_esp.h").to_str().unwrap())
         .flag("-mlongcalls")

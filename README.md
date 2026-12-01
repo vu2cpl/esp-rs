@@ -144,22 +144,23 @@ the step; TALK still works. Tap it again to unlock.
 **Transmit:** on the TUNE page, in LSB / USB / AM / SAM / FM, tap **TALK**
 to key the radio and tap **STOP** (or anywhere above the page bar) to
 unkey; take your hand off the dial while you talk, it shadows the
-antenna. The mic's audio (compressed by a small AGC) goes out as a DAX TX
-stream; the radio's TX source is set to DAX for the transmission. While
+antenna. The mic's audio (compressed by a small AGC) goes out as Opus on a
+`remote_audio_tx` stream (16 kHz mono, 32 kbps, 100 packets a second); the
+radio's mic input is set to PC for the transmission and put back after. While
 you transmit the dial shows the mic level, the time on the air and how
 much of the audio is getting out, and it closes the LP-700 and SPE feeds
 and the receive audio. Limits: 180 s per transmission (185 s in the link),
 unkey on leaving the TUNE page or the mode, and when the link drops.
 CW (the keyer's) and digital modes (the Mac's) never key from the mic.
 While the dial is in Flex TRX, run FT8 from the Mac in Flex Controller
-mode instead: the dial's DAX TX stream may hold the transmit route.
+mode instead.
 
-**Not finished:** receive works; transmit audio was choppy on 2026-11-25
-(only part of the mic's packets left the dial's Wi-Fi in time). Since
-2026-11-26 the dial removes the receive stream while you hold PTT and
-makes it again on release (receive audio returns about a second later),
-which doubled the packets that get out in a test without RF; not yet
-tried on the air, and the link still has bad stretches.
+**Status (2026-12-01):** receive and transmit both run on Opus. Receive
+gets all its packets; on the 6600 every transmit packet left the dial
+(200 of 200 per 2 s). The uncompressed DAX TX stream used until then was
+choppy (only part of the mic's packets got out). The dial still removes
+the receive stream while you hold PTT (receive audio returns about a
+second after release). How it sounds on the air is still to be judged.
 See HANDOVER for what has been measured.
 
 **Panadapter (2026-11-26):** the radio's panadapter is behind the whole
@@ -473,7 +474,7 @@ follow his `menu.cpp` and `screen_mode_select.cpp`. The microphone set-up
 (mono, right slot, 16 kHz) comes from **MichalZaniewicz**'s
 [ESPHome voice-assistant config](https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va)
 for this board. Flex TRX's stream formats and commands (VITA-49 headers,
-`dax_tx` class 0x0123, `remote_audio_rx`, its Opus class 0x8005, `xmit`)
+`remote_audio_rx` / `remote_audio_tx` and their Opus class 0x8005, `xmit`)
 were read from [AetherSDR](https://github.com/aethersdr/AetherSDR)'s source
 and checked against the 6600. The Opus audio is decoded with
 [libopus](https://opus-codec.org) 1.6.1 by Xiph.Org and the Opus

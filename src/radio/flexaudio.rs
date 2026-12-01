@@ -15,11 +15,13 @@
 //! page; its waterfall (0x8004) is slowed to nothing by flex.rs.
 //!
 //! Transmit: while push-to-talk is held the mic's 16 kHz blocks
-//! ([`crate::mic::TXQ`]) are resampled to 24 kHz and sent to the radio's UDP
-//! port 4991 on our `dax_tx` stream, class 0x0123 ("reduced" DAX: 128 mono
-//! big-endian i16 per packet), header as AetherSDR builds it
-//! (`AudioEngine.cpp`: IF data with stream id, class id present, TSI 3,
-//! TSF 1, a 4-bit packet count, 7 header words).
+//! ([`crate::mic::TXQ`]) are resampled to 24 kHz, Opus-encoded in 10 ms mono
+//! frames and sent to the radio's UDP port 4991 on our `remote_audio_tx`
+//! stream (`compression=opus`, class 0x8005), header as AetherSDR builds it
+//! (`AudioEngine.cpp`: ext data with stream id, class id present, TSI 3,
+//! TSF 1, no trailer, zero timestamps). flex.rs switches the radio's mic
+//! input to PC for the transmission. Until 2026-12-01 it was `dax_tx`,
+//! class 0x0123 (128 mono i16 per packet, 187.5 a second).
 
 use core::sync::atomic::Ordering;
 
@@ -48,6 +50,8 @@ pub struct FlexMem {
     pub opus_scratch: [u8; OPUS_SCRATCH],
     /// One decoded packet: up to 120 ms at 24 kHz, mono.
     pub pcm: [i16; 2880],
+    /// The Opus encoder's state (mic, mono).
+    pub opus_enc: [u8; 40960],
 }
 
 /// DEBUG: the dry transmit test below (off in normal use). On, the dial
@@ -76,14 +80,34 @@ const PCC_AUDIO: u16 = 0x03E3;
 /// Opus audio (`compression=opus`).
 const PCC_OPUS: u16 = 0x8005;
 
-/// libopus's pseudostack (GLOBAL_STACK_SIZE in build.rs).
-const OPUS_SCRATCH: usize = 24_000;
+/// libopus's pseudostack (GLOBAL_STACK_SIZE in build.rs), shared by the
+/// decoder and the encoder (one task, never at once).
+const OPUS_SCRATCH: usize = 48_000;
+/// Opus transmit: the mic's own 10 ms blocks at 16 kHz, mono, straight
+/// into the encoder. An Opus packet does not depend on the input rate: the
+/// radio's 24 kHz stereo decoder plays it. At 24 kHz (resampled) with effort
+/// 3 an encode took up to 17 ms per 10 ms frame and the mic queue dropped
+/// ~14% of its blocks (2026-12-01).
+const TX_RATE: i32 = 16_000;
+const OPUS_APPLICATION_VOIP: i32 = 2048;
+const OPUS_SET_BITRATE: i32 = 4002;
+const OPUS_SET_COMPLEXITY: i32 = 4010;
+const OPUS_SET_SIGNAL: i32 = 4024;
+const OPUS_SIGNAL_VOICE: i32 = 3001;
+/// Bits per second for the mic (voice, mono).
+const TX_BITRATE: i32 = 32_000;
+/// Encoder effort, 0..10: low, for the ESP32-S3's time.
+const TX_COMPLEXITY: i32 = 1;
 static SCRATCH: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 unsafe extern "C" {
     fn opus_decoder_get_size(channels: i32) -> i32;
     fn opus_decoder_init(st: *mut u8, fs: i32, channels: i32) -> i32;
     fn opus_decode(st: *mut u8, data: *const u8, len: i32, pcm: *mut i16, frame_size: i32, decode_fec: i32) -> i32;
+    fn opus_encoder_get_size(channels: i32) -> i32;
+    fn opus_encoder_init(st: *mut u8, fs: i32, channels: i32, application: i32) -> i32;
+    fn opus_encoder_ctl(st: *mut u8, request: i32, ...) -> i32;
+    fn opus_encode(st: *mut u8, pcm: *const i16, frame_size: i32, data: *mut u8, max_bytes: i32) -> i32;
 }
 
 /// libopus's scratch (opus_esp.h): the PSRAM area in [`FlexMem`], once.
@@ -155,7 +179,6 @@ fn pan_packet(p: &[u8]) {
         super::CHANGED.signal(());
     }
 }
-const PCC_DAX_TX: u32 = 0x0123;
 /// The radio's VITA-49 port on the LAN.
 const RADIO_UDP: u16 = 4991;
 
@@ -167,8 +190,6 @@ fn radio_udp() -> u16 {
         p => p,
     }
 }
-/// Mono samples per transmit packet.
-const TX_SAMPLES: usize = 128;
 const RATE: u32 = 24_000;
 /// Speaker volume, percent: the slice's own audio level does the rest.
 const VOLUME: u32 = 85;
@@ -179,16 +200,23 @@ pub fn dry() -> bool {
 }
 
 pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
-    let FlexMem { rx, rm, tx, pkt, opus, opus_scratch, pcm } = mem;
+    let FlexMem { rx, rm, tx, pkt, opus, opus_scratch, pcm, opus_enc } = mem;
     SCRATCH.store(opus_scratch.as_mut_ptr(), Ordering::Relaxed);
     // SAFETY: plain C call.
     let need = unsafe { opus_decoder_get_size(1) } as usize;
     log::info!("flex audio: Opus decoder {need} B");
     assert!(need <= opus.len(), "Opus decoder state too big");
+    // SAFETY: plain C call.
+    let need_enc = unsafe { opus_encoder_get_size(1) } as usize;
+    log::info!("flex audio: Opus encoder {need_enc} B");
+    assert!(need_enc <= opus_enc.len(), "Opus encoder state too big");
+    // Made fresh for each transmission (no history from the last one).
+    let mut enc_ready = false;
+    let (mut enc_us, mut enc_bad) = (0u32, 0u32);
     // The next packet count expected (None: the next packet starts over).
     let mut next_count: Option<u8> = None;
     let mut opus_ready = false;
-    let (mut lost, mut fails, mut decode_us) = (0u32, 0u32, 0u32);
+    let (mut lost, mut dec_bad, mut decode_us) = (0u32, 0u32, 0u32);
     // The socket lives on the network the Flex link uses: Wi-Fi, or the
     // WireGuard tunnel's stack (`crate::wg`).
     loop {
@@ -207,11 +235,9 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
     let mut last = Instant::now();
     let (mut pkts, mut other, mut stat_at) = (0u32, 0u32, Instant::now());
     let mut rssi_low = 0i32;
-    // Transmit: the 16 -> 24 kHz resampler's last input sample, the packet
-    // being filled, and the 4-bit packet count.
-    let mut prev = 0i32;
-    let mut out = [0u8; 28 + TX_SAMPLES * 2];
-    let (mut fill, mut count, mut sent) = (0usize, 0u32, 0u32);
+    // The packet: header + Opus bytes.
+    let mut out = [0u8; 28 + 400];
+    let mut sent = 0u32;
     // Packets sent since the 10 s line (its own count: sharing `sent` zeroed
     // the 2 s window and showed "AUDIO SENT 10%" once every 10 s).
     let mut sent10 = 0u32;
@@ -289,7 +315,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                 let (tx_id, ip) = (flex::TX_STREAM.load(Ordering::Relaxed), flex::RADIO_IP.load(Ordering::Relaxed));
                 let dry = UPLINK_TEST && DRY.load(Ordering::Relaxed);
                 if !dry && (!flex::KEYED.load(Ordering::Relaxed) || tx_id == 0 || ip == 0) {
-                    fill = 0;
+                    enc_ready = false;
                     // The next transmission's counts start clean.
                     (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
                     (waits, wait_us) = (0, 0);
@@ -308,27 +334,47 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                 } else {
                     IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::from(ip.to_be_bytes())), radio_udp())
                 };
-                // 2 in -> 3 out, linear: outputs at input positions
-                // k * 2/3, between the previous sample and this one.
-                for pair in block.chunks_exact(2) {
-                    let (a, b) = (pair[0] as i32, pair[1] as i32);
-                    let o = [prev, (prev + 2 * a) / 3, (2 * a + b) / 3];
-                    prev = b;
-                    for v in o {
-                        out[28 + fill * 2..30 + fill * 2].copy_from_slice(&(v as i16).to_be_bytes());
-                        fill += 1;
-                        if fill == TX_SAMPLES {
-                            fill = 0;
-                            let words = (out.len() / 4) as u32;
-                            let hdr = (1 << 28) | (1 << 27) | (3 << 22) | (1 << 20) | ((count & 0xF) << 16) | words;
-                            count = count.wrapping_add(1);
+                'enc: {
+                            let t0 = Instant::now();
+                            if !enc_ready {
+                                // SAFETY: `opus_enc` is ours and big enough
+                                // (checked above); ctl takes one int each.
+                                enc_ready = unsafe {
+                                    let st = opus_enc.as_mut_ptr();
+                                    let ok = opus_encoder_init(st, TX_RATE, 1, OPUS_APPLICATION_VOIP) == 0;
+                                    opus_encoder_ctl(st, OPUS_SET_BITRATE, TX_BITRATE);
+                                    opus_encoder_ctl(st, OPUS_SET_COMPLEXITY, TX_COMPLEXITY);
+                                    opus_encoder_ctl(st, OPUS_SET_SIGNAL, OPUS_SIGNAL_VOICE);
+                                    ok
+                                };
+                            }
+                            // SAFETY: encoder initialised; out has 400 bytes
+                            // after the header.
+                            let n = if enc_ready {
+                                unsafe { opus_encode(opus_enc.as_mut_ptr(), block.as_ptr(), block.len() as i32, out[28..].as_mut_ptr(), (out.len() - 28) as i32) }
+                            } else {
+                                -1
+                            };
+                            enc_us = enc_us.max(t0.elapsed().as_micros() as u32);
+                            if n <= 0 {
+                                enc_bad += 1;
+                                break 'enc;
+                            }
+                            // As AetherSDR (after SmartSDR) builds it: ext
+                            // data with stream id, class id, TSI 3, TSF 1, no
+                            // trailer, no count, zero timestamps; the size
+                            // field in words (rounded up), the packet itself
+                            // not padded.
+                            let len = 28 + n as usize;
+                            let words = len.div_ceil(4) as u32;
+                            let hdr = (3 << 28) | (1 << 27) | (3 << 22) | (1 << 20) | words;
                             out[0..4].copy_from_slice(&hdr.to_be_bytes());
                             out[4..8].copy_from_slice(&tx_id.to_be_bytes());
                             out[8..12].copy_from_slice(&0x001C_2Du32.to_be_bytes());
-                            out[12..16].copy_from_slice(&((0x534C << 16) | PCC_DAX_TX).to_be_bytes());
+                            out[12..16].copy_from_slice(&((0x534C << 16) | PCC_OPUS as u32).to_be_bytes());
                             out[16..28].fill(0);
                             let t0 = Instant::now();
-                            match sock.send_to(&out, to).await {
+                            match sock.send_to(&out[..len], to).await {
                                 Ok(()) => {
                                     sent += 1;
                                     sent10 += 1;
@@ -346,20 +392,20 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                                 waits += 1;
                                 wait_us += us;
                             }
-                        }
-                    }
+                            embassy_futures::yield_now().await;
                 }
                 blocks += 1;
                 if tx_at.elapsed() >= Duration::from_secs(2) {
                     let mic = crate::mic::TX.load(Ordering::Relaxed);
                     log::info!(
-                        "flex audio: tx {blocks} blocks, {sent} sent, slowest send {slow} us, {waits} waits {} ms in 2 s; mic {mic}, in {} pkts, rssi {}",
+                        "flex audio: tx {blocks} blocks, {sent} Opus sent, slowest encode {enc_us} us, {enc_bad} bad, slowest send {slow} us, {waits} waits {} ms in 2 s; mic {mic}, in {} pkts, rssi {}",
                         wait_us / 1000,
                         pkts + other,
                         RSSI.load(Ordering::Relaxed)
                     );
-                    // 187.5 packets a second is all of it.
-                    let due = (tx_at.elapsed().as_millis() as u32 * 3 / 16).max(1);
+                    (enc_us, enc_bad) = (0, 0);
+                    // 100 packets a second is all of it.
+                    let due = (tx_at.elapsed().as_millis() as u32 / 10).max(1);
                     SENT_PCT.store((sent * 100 / due).min(100) as u8, Ordering::Relaxed);
                     (blocks, sent, fails, slow, tx_at) = (0, 0, 0, 0, Instant::now());
                     (waits, wait_us) = (0, 0);
@@ -435,7 +481,7 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
                         // SAFETY: as above; data is a live slice.
                         let k = unsafe { opus_decode(opus.as_mut_ptr(), data.as_ptr(), data.len() as i32, pcm.as_mut_ptr(), pcm.len() as i32, 0) };
                         if k < 0 {
-                            fails += 1;
+                            dec_bad += 1;
                         }
                         for &v in pcm.iter().take(k.max(0) as usize) {
                             audio::ext_push(v);
@@ -474,8 +520,8 @@ pub async fn run(stack: Stack<'static>, mem: &'static mut FlexMem) -> ! {
         }
         if stat_at.elapsed() >= Duration::from_secs(10) {
             if pkts + other + sent10 > 0 {
-                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s; Wi-Fi {rssi} dBm (lowest {rssi_low}); Opus {lost} lost, {fails} bad, slowest decode {decode_us} us");
-                (lost, fails, decode_us) = (0, 0, 0);
+                log::info!("flex audio: {pkts} audio packets, {other} others, {sent10} sent in 10 s; Wi-Fi {rssi} dBm (lowest {rssi_low}); Opus {lost} lost, {dec_bad} bad, slowest decode {decode_us} us");
+                (lost, dec_bad, decode_us) = (0, 0, 0);
             }
             (pkts, other, sent10, stat_at) = (0, 0, 0, Instant::now());
             rssi_low = 0;
