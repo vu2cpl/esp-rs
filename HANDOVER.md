@@ -1,7 +1,7 @@
 # Knob Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter and the panadapter now follows tuning (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-01 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1052,6 +1052,14 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
     centre. A re-centre held back by the 100 ms spacing now goes out on a
     110 ms tick, not the 2 s one. That boot the VPN (setting Always) did
     not come up and Flex connected directly.
+    **Tap to tune (flashed, Manoj: "works"):** Flex TRX, every page but
+    HA, picture behind (Background not Off), not locked or in TX: a tap
+    in `TAP_TUNE_Y` (150..210: the scale and top of the waterfall, down
+    to the step note; taps there did nothing before; TALK and the lock
+    are checked first) tunes to `Waterfall::hz_of(x)` (the picture's own
+    mapping, inverse of `x_of`), rounded to 100 Hz at spans >= 48 kHz,
+    else 10 Hz. Logged as `ui: tap x -> Hz`. The Background-Off strip
+    takes no taps (it overlaps TALK).
     Same day: an orphan 40 m slice (slice 3, 7.1475, gone client) removed
     with `tools/flex/cleanup.py`. A TALK tap 20 s after a boot keyed the
     radio (Manoj's, testing).
@@ -1457,8 +1465,8 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    get out in the dry test; **Manoj has not yet tried it on the air.** The
    link still has bad stretches (see the Flex TRX entry: weak antenna,
    what is not yet tried). SSB with the panadapter running is untested.
-   Panadapter: span choice done (ZOOM page, 2026-12-01); ideas left: tap
-   to tune, dBm range. The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
+   Panadapter: span choice (ZOOM) and tap to tune done 2026-12-01; idea
+   left: dBm range. The frequency memory is RAM only. Then: panadapter / waterfall on the TRX
    screen, CW with the vukeyer, the PTT hint can't be rendered (the Flex
    screen is drawn in `ui.rs`, not in `view/`).
 9. Ideas for later: RIT/XIT page, filter width, show the S-meter, slice A/B

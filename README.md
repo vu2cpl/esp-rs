@@ -166,7 +166,10 @@ a frequency scale, and a waterfall the dial makes from the same frames
 slice as you tune, 8 frames a second, the filter
 shaded, the tuned frequency marked). It follows the menu's Background
 setting; with Background off the TUNE page shows a small strip instead. A new TRX session comes back on the frequency and mode the
-dial's slice last had (until power-off).
+dial's slice last had (until power-off). **Tap to tune:** tap the frequency scale or
+the top of the waterfall (the band between the frequency and the step
+note) and the dial tunes there (100 Hz grid from 48 kHz span up, 10 Hz on
+the narrow spans); not when locked, transmitting or with Background off.
 
 ## Receiver mode (UberSDR without a page)
 

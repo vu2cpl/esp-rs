@@ -393,6 +393,16 @@ impl<'a> Waterfall<'a> {
         ((hz - (self.center as i64 - self.span as i64 / 2)) * W as i64 / self.span as i64) as i32
     }
 
+    /// The frequency under pixel column `x` (its middle), the inverse of
+    /// [`Self::x_of`]; None before the first line.
+    pub fn hz_of(&self, x: i32) -> Option<i64> {
+        if self.span == 0 || self.center == 0 {
+            return None;
+        }
+        let w = W as i64;
+        Some(self.center as i64 + (x.clamp(0, W as i32 - 1) as i64 * 2 + 1 - w) * self.span as i64 / (2 * w))
+    }
+
     /// The frequency scale strip (MHz labels and ticks), redrawn when the view moves.
     fn scale_update(&mut self) {
         if !self.scale_on || self.scale_for == (self.center, self.span, self.gap) || self.span == 0 {

@@ -65,6 +65,9 @@ enum Page {
 
 const PAGES: [(Page, &str); 6] =
     [(Page::Tune, "TUNE"), (Page::Volume, "VOL"), (Page::Zoom, "ZOOM"), (Page::Band, "BAND"), (Page::Mode, "MODE"), (Page::Ha, "HA")];
+/// Tap to tune: the rows under the frequency (scale and upper waterfall,
+/// down to the step note), on the Flex TRX picture.
+const TAP_TUNE_Y: core::ops::Range<i32> = flex_view::BG_FREQ_Y1..210;
 /// The ZOOM page's span is saved this long after the last knob click.
 const ZOOM_SAVE: Duration = Duration::from_secs(2);
 /// Tuning steps a tap on the frequency cycles through; 0 is AUTO.
@@ -798,9 +801,39 @@ impl Ui {
         } else if self.page == Page::Ha && y < HA_Y1 {
             let a = self.hui.tap(&self.ha, x, y);
             self.send(a);
+        } else if self.tap_tune_ok(y) {
+            self.tap_tune(x);
         } else if self.freq_zone().contains(&y) && self.page == Page::Tune && !self.locked {
             self.step_idx = (self.step_idx + 1) % STEPS.len();
         }
+    }
+
+    /// Tap to tune (Manoj 2026-12-01): Flex TRX with the panadapter behind
+    /// the screen, any page but HA, not locked or transmitting. The zone is
+    /// the band under the frequency, from the scale to the step note: taps
+    /// there did nothing before (TALK and the lock are checked first).
+    fn tap_tune_ok(&self, y: i32) -> bool {
+        TAP_TUNE_Y.contains(&y)
+            && self.page != Page::Ha
+            && !self.locked
+            && !self.tx_on
+            && self.pan_fresh()
+            && self.wf.bg() != uber_view::Bg::Off
+    }
+
+    /// Tune to the frequency under `x`: the picture spans the panadapter's
+    /// width across the screen, centred on its centre. Rounded to 10 Hz on
+    /// the narrow spans, 100 Hz from 48 kHz up (a pixel is ~130 Hz there).
+    fn tap_tune(&mut self, x: i32) {
+        // The picture's own mapping, so the tap lands where it shows.
+        let Some(hz) = self.wf.hz_of(x) else { return };
+        let span = radio::flexaudio::PAN_SPAN.load(core::sync::atomic::Ordering::Relaxed) as i64;
+        let grid = if span >= 48_000 { 100 } else { 10 };
+        let new = (((hz + grid / 2) / grid) * grid).clamp(30_000, 54_000_000) as u32;
+        log::info!("ui: tap {x} -> {new} Hz");
+        hw::HAPTIC.signal(Buzz::Click);
+        radio::update(|s| s.local_freq(new));
+        let _ = CMDS.try_send(Cmd::Tune(new));
     }
 
     /// Draw the frame. `top_only` redraws just the rows above SCALE_ROWS
