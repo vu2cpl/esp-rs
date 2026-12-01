@@ -1058,6 +1058,10 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       200 receivers fetched, an OpenWebRX one chosen; the meters stay
       quiet. Manoj set callsign VU2CPL and his locator on its page.
     - Core 0 `.stack`: shack 18,472 B, site 20,176 B.
+    - **GitHub repo recreated** (Manoj deleted the old one; checked first:
+      no tags, releases, issues, PRs, forks, hooks, keys or secrets):
+      `vu2cpl/esp-rs` private again with the clean history; old commit
+      hashes now give "No commit found". Making it public is Manoj's call.
     - **Still public elsewhere:** the published images on vu2cpl.com
       (site 0.2.1 / 0.2.2 hold the 192.168.1.x UberSDR default; the shack
       0.2.2 image holds all the shack addresses) and in the
