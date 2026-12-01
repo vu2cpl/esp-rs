@@ -41,3 +41,6 @@ target/
 
 # view is a library crate; its lock file comes from host builds
 view/Cargo.lock
+
+# The site image build when HUB_NVME is not mounted
+target-site/

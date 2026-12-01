@@ -1,0 +1,94 @@
+# Knob Dial site installer
+
+Programs a Knob Dial (Guition JC3636K718C) from scratch at a new place:
+the site firmware and the dial's settings in one pass, from **macOS,
+Windows or Linux** (a Raspberry Pi too). No Rust toolchain is needed.
+
+| File | What it is |
+| --- | --- |
+| `install.py` | The installer (Python 3.8+; installs esptool if it is missing) |
+| `knob-dial-site.bin` | The site firmware, merged image for address 0x0 |
+| `make-image.sh` | Rebuilds `knob-dial-site.bin` from the source (needs the esp-rs toolchain) |
+
+## The site build
+
+`cargo build --release --features site`. Against the shack build:
+
+- No Home Assistant page (its pill is greyed out).
+- No shack addresses behind a blank field: blank Flex radio IP = find the
+  radio by its broadcast; a blank UberSDR / OpenWebRX server = choose one on
+  the dial (menu, Choose receiver).
+- The LP-500 / LP-700 wattmeter and SPE amplifier meters are **optional**,
+  off until switched on (installer, setup page or menu).
+- Flex (Controller and TRX), UberSDR, OpenWebRX, WireGuard and SmartLink
+  are all in it.
+
+## Run it
+
+Copy this folder to the computer, plug the dial in with a USB-C **data**
+cable, then:
+
+macOS / Linux / Pi:
+
+```bash
+python3 install.py
+```
+
+Windows (Command Prompt or PowerShell, with Python from python.org):
+
+```bash
+py install.py
+```
+
+It asks, in order:
+
+1. The platform it detected, to confirm (`[Y/n]`).
+2. Wi-Fi: up to 4 networks and their passwords (typed with the echo off).
+   The dial joins the strongest. Leave it blank to set Wi-Fi on the dial's
+   own setup network instead.
+3. The start mode: Flex Controller, Flex TRX, UberSDR Controller, UberSDR
+   Receiver or OWRX Receiver.
+4. The Flex radio's IP (blank = discovery on the same subnet).
+5. UberSDR and OpenWebRX servers (both may be blank).
+6. Optional extras, each `[y/N]`: the LP-500 / LP-700 wattmeter
+   (LP-700-Server address), the SPE amplifier (spe-remote address),
+   WireGuard (reads the dial's `.conf` file, or type the values) and
+   SmartLink (signs in with your FlexRadio account, or paste a token).
+7. A summary (secrets shown as "(set)"), then the serial port from a list,
+   whether to erase the whole flash first (yes for a new dial), and
+   **Proceed? [Y/n]**.
+
+esptool: on macOS it offers `brew install esptool` (pip `--user` if there is
+no Homebrew); on Windows and Linux pip `--user`; on a Pi with PEP 668 it
+retries with `--break-system-packages`. If none works it prints the command
+to run by hand.
+
+Other uses:
+
+| Command | Does |
+| --- | --- |
+| `python3 install.py --settings-only` | Rewrites only the settings; the firmware stays |
+| `python3 install.py --smartlink` | Signs in to SmartLink and prints the token for the setup page |
+| `python3 install.py --save cfg.bin` | Writes the settings block (for 0x800000) to a file; flashes nothing |
+| `--port PORT` | Skips the port list |
+
+## If the dial doesn't answer on USB
+
+A dial with other firmware (the factory demo runs USB HID) needs download
+mode: switch it off, push a pin into the hole next to the USB-C port (BOOT)
+and hold it, switch on, let go. Then run the installer again.
+
+## Later changes
+
+Hold the screen for 5 seconds while the dial runs (or menu, Restart, Wi-Fi
+setup). It restarts into the hotspot **vu2cpl-knob-dial-setup** (password
+**vu2cpl1234**); open **http://192.168.71.1**. Once the dial is on Wi-Fi the
+same page is at http://&lt;dial IP&gt;/ (the IP is on the screen's bottom line).
+
+## How the settings are written
+
+The settings live in the `dialcfg` partition at 0x800000 (`partitions.csv`,
+`src/settings.rs`): two 4 KB slots. The installer writes slot 0 as
+`KD2\n`, sequence 1, length and CRC-32 (each u32 little-endian), then the
+text `KD1\n` and `key=value` lines; slot 1 is left erased. Keys it does not
+write take the firmware's defaults.

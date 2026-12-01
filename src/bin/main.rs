@@ -475,7 +475,10 @@ async fn main(spawner: Spawner) -> ! {
     // so every byte of settings cost six off core 0's stack (2026-11-27).
     let st_boot: &'static Settings = st;
     spawner.spawn(radio_task(stack, st_boot, link_mem).unwrap());
-    spawner.spawn(ha_task(stack, st_boot, ha_buf).unwrap());
+    // The site build has no HA page.
+    if !knob_dial::SITE {
+        spawner.spawn(ha_task(stack, st_boot, ha_buf).unwrap());
+    }
     spawner.spawn(lp700_task(stack).unwrap());
     spawner.spawn(spe_task(stack).unwrap());
     // UberSDR's web page over the USB port (the log shares it, framed).

@@ -595,6 +595,8 @@ pub const PAGE_COLOURS: [Rgb565; 6] = [P_CYAN, P_GREEN, P_INDIGO, P_VIOLET, P_BL
 /// The ZOOM pill (index in [`PAGE_NAMES`]): greyed where there is no
 /// panadapter of the dial's own (Flex Controller).
 pub const ZOOM_PILL: usize = 2;
+/// The HA pill (last).
+pub const HA_PILL: usize = 5;
 
 /// Battery for the bottom line.
 #[derive(Clone, Copy, Debug)]
@@ -649,17 +651,18 @@ pub fn rssi_bars<D: Target>(fb: &mut D, x: i32, y: i32, dbm: i32) {
 
 /// `rssi`: the Wi-Fi signal at the dial, dBm (None = not known / no Wi-Fi).
 pub fn bottom<D: Target>(fb: &mut D, page: usize, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
-    bottom_with(fb, page, true, dot, label, bat, ip, rssi)
+    bottom_with(fb, page, true, true, dot, label, bat, ip, rssi)
 }
 
-/// [`bottom`], with the ZOOM pill greyed when `zoom_ok` is false (it keeps
-/// its place: shared controls never move).
+/// [`bottom`], with the ZOOM pill greyed when `zoom_ok` is false and the HA
+/// pill when `ha_ok` is false (the site build has no HA). They keep their
+/// places: shared controls never move.
 #[allow(clippy::too_many_arguments)]
-pub fn bottom_with<D: Target>(fb: &mut D, page: usize, zoom_ok: bool, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
+pub fn bottom_with<D: Target>(fb: &mut D, page: usize, zoom_ok: bool, ha_ok: bool, dot: Rgb565, label: &str, bat: Option<Bat>, ip: &str, rssi: Option<i32>) {
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let x0 = BTN_X0 + i as i32 * BTN_PITCH;
         let c = PAGE_COLOURS[i];
-        let fg = if i == ZOOM_PILL && !zoom_ok {
+        let fg = if (i == ZOOM_PILL && !zoom_ok) || (i == HA_PILL && !ha_ok) {
             rbox(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, P_PANEL);
             rbox_line(fb, x0, BAR_Y, BTN_W, BAR_H, BAR_H / 2, P_EDGE, 2);
             P_EDGE

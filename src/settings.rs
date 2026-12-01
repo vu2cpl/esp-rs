@@ -163,8 +163,9 @@ impl Default for Settings {
             owrx_mode: 4,
             lp700_host: String::new(),
             spe_host: String::new(),
-            lp700_on: true,
-            spe_on: true,
+            // A site has these only if install.py (or the setup page) says so.
+            lp700_on: !crate::SITE,
+            spe_on: !crate::SITE,
             pan_span: 48_000,
             ha_port: 8123,
             ha_token: String::new(),
@@ -189,10 +190,12 @@ impl Default for Settings {
             wg_key: String::new(),
             wg_peer: String::new(),
             wg_psk: String::new(),
-            wg_endpoint: s("vu2cpl.ddns.net:51821"),
+            // The shack's tunnel; a site sets its own.
+            wg_endpoint: if crate::SITE { String::new() } else { s("vu2cpl.ddns.net:51821") },
             sl_mode: 1,
             sl_token: String::new(),
-            sl_radio: s("6600"),
+            // Blank: the account's first radio.
+            sl_radio: if crate::SITE { String::new() } else { s("6600") },
         }
     }
 }
@@ -646,6 +649,11 @@ pub fn from_form(body: &str, mut st: Settings) -> Settings {
     st.flex_bind = kv_form(body, "flex_bind");
     st.haptic = kv_form(body, "haptic");
     st.led_ring = kv_form(body, "led_ring");
+    // Only the site page has the meter switches (the shack's are in the menu).
+    if crate::SITE {
+        st.lp700_on = kv_form(body, "lp700_on");
+        st.spe_on = kv_form(body, "spe_on");
+    }
     st
 }
 

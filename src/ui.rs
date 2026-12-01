@@ -793,7 +793,8 @@ impl Ui {
         if (BAR_Y..BAR_Y + BAR_H as i32).contains(&y) {
             for (i, (p, _)) in PAGES.iter().enumerate() {
                 let x0 = BTN_X0 + i as i32 * BTN_PITCH;
-                if (x0..x0 + BTN_W as i32).contains(&x) {
+                // The site build's HA pill is greyed and does nothing.
+                if (x0..x0 + BTN_W as i32).contains(&x) && !(crate::SITE && *p == Page::Ha) {
                     if *p == Page::Ha && self.page == Page::Ha {
                         // HA again: the next HA page.
                         self.hui.turn_page(&self.ha, 1);
@@ -1221,7 +1222,7 @@ impl Ui {
             let ub = fit(&F_SMALL, &ub, 230);
             let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
             let ip = shared::ip();
-            ha_view::bottom_with(fb, page, Self::zoom_ok(), P_VIOLET, &ub, bat, ip.as_str(), rssi());
+            ha_view::bottom_with(fb, page, Self::zoom_ok(), !crate::SITE, P_VIOLET, &ub, bat, ip.as_str(), rssi());
             return;
         }
         let (dot, label): (Rgb565, &str) = match st.link {
@@ -1231,7 +1232,7 @@ impl Ui {
         };
         let bat = crate::battery::get().map(|b| Bat { percent: b.percent, charging: b.charging });
         let ip = shared::ip();
-        ha_view::bottom_with(fb, page, Self::zoom_ok(), dot, label, bat, ip.as_str(), rssi());
+        ha_view::bottom_with(fb, page, Self::zoom_ok(), !crate::SITE, dot, label, bat, ip.as_str(), rssi());
         if !self.tx_on {
             ha_view::menu_cog(fb);
         }

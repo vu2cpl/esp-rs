@@ -1430,6 +1430,33 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
         was the "frozen" dial after the Bluetooth test and a "crash" Manoj
         saw. Use the plain monitor (it restarts the dial) or flash with
         `--monitor`.
+      - **Site build and installer (2026-12-01, built, dry-run tested;
+        not yet flashed):** Manoj wants to program a dial "at a new place
+        with nothing and from scratch", from Mac, Windows and Linux, with
+        HA removed, WireGuard kept, and the LP-500/700 and SPE meters
+        optional "just like the pi rebuild script". Cargo feature `site`
+        (`knob_dial::SITE`): no `ha_task`, HA pill greyed and its taps
+        ignored, no HA fieldset on the setup page; WireGuard endpoint and
+        SmartLink radio default blank (blank `sl_radio` = the account's
+        first radio); `lp700_on` / `spe_on` default off and the setup page
+        has their checkboxes (saved only in the site build; the shack's
+        are in the menu); site wording without shack IPs on the page.
+        Still a shack fallback in code: a blank UberSDR / OpenWebRX server
+        or meter host falls back to the shack's address (`net.rs` HOME /
+        OWRX_HOME, `meters.rs` LP700 / SPE), so a site picks a receiver on
+        the dial. Core 0 `.stack`: shack 20,440 B, site 22,160 B.
+        `install/install.py` (stdlib + esptool): detect and confirm the
+        platform, install esptool (brew / pip --user /
+        --break-system-packages, else prints the command), ask the
+        questions, port from a list (Espressif USB first), optional full
+        erase, then one `write-flash` of `knob-dial-site.bin` at 0x0 and a
+        settings block at 0x800000 (slot 0 `KD2` seq 1 + zlib CRC-32, slot 1
+        erased). `--settings-only`, `--smartlink` (Auth0 password-realm
+        sign-in, the password typed by the user and never stored),
+        `--save`. Verified: the block's CRC equals the firmware's bitwise
+        CRC-32 and the text parses as `KD1`. `install/make-image.sh`
+        rebuilds the merged image (`espflash save-image --merge
+        --skip-padding`, 1.9 MB). Next: Manoj tests it on the spare dial.
   - **2026-11-26 night, WireGuard client (FLASHED 2026-11-26; the tunnel
     came up at home with Manoj's keys, Flex audio ran through it; not yet
     tried away from home):** `src/wg/proto.rs` = initiator side of

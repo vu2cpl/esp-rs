@@ -387,6 +387,16 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
    network (the IP is shown at the bottom of the screen). Leave the password
    box empty to keep the stored one.
 
+## Install at a new site (macOS, Windows, Linux)
+
+[`install/`](install/README.md) programs a dial from scratch with no Rust
+toolchain: `python3 install.py` (Windows: `py install.py`) asks for Wi-Fi,
+the start mode, the Flex radio, UberSDR / OpenWebRX servers and the optional
+extras (LP-500 / LP-700 and SPE meters, WireGuard, SmartLink), then flashes
+the prebuilt **site build** and the settings in one pass with esptool. The
+site build (`--features site`) has no Home Assistant page and no shack
+addresses; the meters stay off until switched on.
+
 ## Build and flash (macOS)
 
 One-time toolchain (ESP32-S3 is Xtensa, so it needs Espressif's Rust fork):

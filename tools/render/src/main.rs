@@ -383,7 +383,7 @@ fn main() {
         flex_view::top(&mut cv, &Top { freq_hz: 14_200_000, disp_x16: 14_200_000i64 * 16, step_hz: 10, band: "20m", mode: "USB" });
         theme::text(&mut cv, &theme::F_SMALL, "step AUTO 10 Hz", 180, 236, MUTED);
         flex_view::lock_button(&mut cv, false);
-        ha_view::bottom_with(&mut cv, 0, false, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
+        ha_view::bottom_with(&mut cv, 0, false, true, ACCENT, "Flex slice A", Some(Bat { percent: 82, charging: false }), "<dial-ip>", Some(-63));
         ha_view::menu_cog(&mut cv);
         save(&cv, &out.join("flex-controller.png"), true);
     }

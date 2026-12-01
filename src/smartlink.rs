@@ -452,7 +452,8 @@ async fn connect_inner(stack: Stack<'static>, m: &mut SlMem, hole_punch: u16) ->
                 let _ = names.push_str(name);
                 let _ = names.push(' ');
                 let w = want.trim();
-                if !(w.eq_ignore_ascii_case(name) || w.eq_ignore_ascii_case(serial) || w.eq_ignore_ascii_case(call)) {
+                // Blank (a new site): the first radio on the account.
+                if !(w.is_empty() || w.eq_ignore_ascii_case(name) || w.eq_ignore_ascii_case(serial) || w.eq_ignore_ascii_case(call)) {
                     continue;
                 }
                 let port = |k: &str| kv(part, k).and_then(|v| v.parse::<i32>().ok()).filter(|p| (1..=65535).contains(p)).map(|p| p as u16);

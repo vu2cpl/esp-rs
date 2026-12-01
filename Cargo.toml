@@ -8,6 +8,13 @@ version      = "0.1.0"
 name = "knob-dial"
 path = "./src/bin/main.rs"
 
+[features]
+# The build for other sites (install/): no Home Assistant, no shack
+# addresses as defaults; the LP-500/700 and SPE meters are off until set up.
+# Flex, UberSDR, OWRX, SmartLink and WireGuard stay.
+# `cargo build --release --features site`.
+site = []
+
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32s3", "log-04", "unstable"] }
 

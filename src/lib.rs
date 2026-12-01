@@ -1,5 +1,10 @@
 #![no_std]
 
+/// The build for other sites (`--features site`): no Home Assistant, no
+/// shack addresses as defaults; the LP-500/700 and SPE meters are off until
+/// set up (install.py or the setup page).
+pub const SITE: bool = cfg!(feature = "site");
+
 pub mod audio;
 pub mod battery;
 pub mod display;
