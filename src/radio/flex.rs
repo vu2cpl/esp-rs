@@ -1260,7 +1260,13 @@ async fn handle_line(
                     }
                 }
             } else if body.starts_with("transmit ") {
-                super::rig::on_transmit(body);
+                // Not `transmit band <n> ...`: each band's saved TX
+                // settings (rfpower, tunepower), not the power now. Read as
+                // the power now they made the menu show whichever band came
+                // last (AetherSDR keeps them apart too).
+                if !body.starts_with("transmit band") {
+                    super::rig::on_transmit(body);
+                }
                 if let Some(v) = kv(body, "mic_selection") {
                     let mut m = String::new();
                     let _ = m.push_str(&v[..v.len().min(8)]);

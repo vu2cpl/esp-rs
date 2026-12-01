@@ -3,7 +3,7 @@ edition      = "2024"
 name         = "esp-dial"
 license      = "GPL-3.0-or-later"
 rust-version = "1.95"
-version      = "0.2.3"
+version      = "0.2.4"
 
 [[bin]]
 name = "esp-dial"

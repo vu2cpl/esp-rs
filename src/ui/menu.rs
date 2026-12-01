@@ -232,8 +232,8 @@ fn rig_value(item: usize, r: &rig::Rig) -> heapless::String<24> {
         t
     };
     let _ = match item {
-        RFPOW => write!(t, "{}", watts(r.rfpower)),
-        TUNEPOW => write!(t, "{}", watts(r.tunepower)),
+        RFPOW => write!(t, "{}", watts(r.rf())),
+        TUNEPOW => write!(t, "{}", watts(r.tune())),
         _ => {
             let Some(s) = s else {
                 let _ = t.push_str("no slice yet");
@@ -248,7 +248,7 @@ fn rig_value(item: usize, r: &rig::Rig) -> heapless::String<24> {
                     let d = s.dsp[item - NR];
                     if d.on { write!(t, "On, {}", d.level) } else { write!(t, "Off") }
                 }
-                _ => write!(t, "{}  {}  {}", width(&s), rig::ant(&r.ants, s.rxant).unwrap_or(""), watts(r.rfpower)),
+                _ => write!(t, "{}  {}  {}", width(&s), rig::ant(&r.ants, s.rxant).unwrap_or(""), watts(r.rf())),
             }
         }
     };
@@ -304,7 +304,7 @@ fn rig_step(item: usize, dir: i32) {
     if tx_item(item) && on_air() {
         return;
     }
-    let (s, rf, tune, max) = rig::with(|r| (r.now(), r.rf_base(), r.tune_base(), r.max_power));
+    let (s, rf, tune, max) = rig::with(|r| (r.now(), r.rf(), r.tune(), r.max_power));
     match item {
         RFPOW | TUNEPOW => {
             let Some(w) = (if item == RFPOW { rf } else { tune }) else { return };
@@ -1493,7 +1493,7 @@ impl Ui {
             Menu::Adjust(i) => {
                 use core::fmt::Write as _;
                 let (r, value) = rig::with(|r| (r.now(), rig_value(i, r)));
-                let (rf, tune, max) = rig::with(|r| (r.rfpower, r.tunepower, r.max_power));
+                let (rf, tune, max) = rig::with(|r| (r.rf(), r.tune(), r.max_power));
                 let mut sub: heapless::String<40> = heapless::String::new();
                 let frac = match i {
                     RFPOW | TUNEPOW => {

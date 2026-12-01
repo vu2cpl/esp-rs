@@ -50,21 +50,11 @@ pub struct Rig {
     /// "ANT1,ANT2,RX_A,RX_B,XVTA,XVTB"
     pub ants: String<64>,
     pub tx_ants: String<48>,
+    /// The powers: as the radio last reported them, or as the menu last
+    /// set them if that came later (see [`apply`]).
     pub rfpower: Option<u8>,
     pub tunepower: Option<u8>,
     pub max_power: u8,
-    /// The power the menu last set, and when: the next knob step starts
-    /// from it for [`HOLD`] (a reply to an older step made the steps jump
-    /// back). The screen always shows what the radio reports, so a power
-    /// the amp's side drives back down shows as it is (Manoj 2026-12-02).
-    rf_set: Option<(u8, embassy_time::Instant)>,
-    tune_set: Option<(u8, embassy_time::Instant)>,
-}
-
-const HOLD: embassy_time::Duration = embassy_time::Duration::from_millis(1000);
-
-fn recent(set: Option<(u8, embassy_time::Instant)>) -> Option<u8> {
-    set.filter(|(_, t)| t.elapsed() < HOLD).map(|(w, _)| w)
 }
 
 impl Rig {
@@ -77,18 +67,16 @@ impl Rig {
             rfpower: None,
             tunepower: None,
             max_power: 100,
-            rf_set: None,
-            tune_set: None,
         }
     }
 
-    /// Where the next RF / tune power knob step starts.
-    pub fn rf_base(&self) -> Option<u8> {
-        recent(self.rf_set).or(self.rfpower)
+    /// RF / tune power to show and to step from.
+    pub fn rf(&self) -> Option<u8> {
+        self.rfpower
     }
 
-    pub fn tune_base(&self) -> Option<u8> {
-        recent(self.tune_set).or(self.tunepower)
+    pub fn tune(&self) -> Option<u8> {
+        self.tunepower
     }
 
     /// The slice in use's settings.
@@ -246,8 +234,13 @@ pub fn apply(s: Set) {
     update(|r| {
         let a = r.active.map(|i| i as usize);
         match s {
-            Set::RfPower(w) => (r.rfpower, r.rf_set) = (Some(w), Some((w, embassy_time::Instant::now()))),
-            Set::TunePower(w) => (r.tunepower, r.tune_set) = (Some(w), Some((w, embassy_time::Instant::now()))),
+            // As AetherSDR's TransmitModel::setRfPower / setTunePower: the
+            // value set is the value until the radio reports another. The
+            // radio doesn't always answer a tune power set with a status
+            // line, and going back to its older report made the knob's
+            // steps start over (Manoj 2026-12-02).
+            Set::RfPower(w) => r.rfpower = Some(w),
+            Set::TunePower(w) => r.tunepower = Some(w),
             _ => {
                 let Some(sl) = a.map(|i| &mut r.slices[i]) else { return false };
                 match s {

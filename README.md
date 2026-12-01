@@ -339,11 +339,11 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   - **Radio** (Flex Controller and Flex TRX): the slice's and the
     transmitter's settings, read from the radio and changed on it at once
     (`src/radio/rig.rs`); the row shows the filter, RX antenna and RF power.
-    The values follow the slice in use. First tried on 2026-12-02 over
-    SmartLink on the 6400 (AGC, NR and NB worked). RF and tune power are
-    the radio's, shared by every client: that radio had another client on
-    it, which kept setting the power back to about 4 W, so the powers, the
-    filter and the antennas are still to be tried on the 6600.
+    The values follow the slice in use. AGC, NR, NB and RF power work on
+    the 6600; the filter and the antennas are still to be tried. **Tune
+    power is not right yet:** the radio sometimes keeps its own tune power
+    after the dial sets one, and the dial then shows a value the radio
+    doesn't have.
     - **Filter width:** the knob widens or narrows it (50 Hz steps under
       1 kHz, 100 Hz to 4 kHz, then 500 Hz). On the sidebands the edge by
       the carrier stays; a filter across the carrier (CW, AM, FM) keeps its
@@ -354,7 +354,9 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
       down past 0 switches it off, the first step up switches it on at the
       level it had.
     - **RF power, Tune power:** 1 W steps to 10 W, then 5 W, up to the
-      radio's maximum; the screen shows the power the radio reports. A red
+      radio's maximum. As in AetherSDR, the screen shows the power last
+      set until the radio reports another (the radio may set RF power back
+      to its TX band setting). A red
       line says when the SPE is in Operate (on the radio on the LAN).
     - The TX antenna and the two powers stay as they are while the radio
       is on the air, on every radio; nothing is greyed out.

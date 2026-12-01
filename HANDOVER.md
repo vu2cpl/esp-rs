@@ -1,7 +1,7 @@
 # ESP Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-02 · **Status:** TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-02 · **Status:** v0.2.4: Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1176,6 +1176,31 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       8-10 and tune 9-40, no refused command. (An earlier "per client" guess
       of mine was wrong; Manoj.) The dial logs "rig: radio says rfpower ..
       tunepower .." when its view changes (in 150f75f, not flashed yet).
+    - **0.2.4: powers kept as AetherSDR keeps them; tune power still
+      open** (2026-12-02 night; Manoj: "tune power is misbehaving", "dial
+      should work exactly like other clients, simple"). Changes: `transmit
+      band <n> ...` lines (each band's saved settings) are no longer read
+      as the power now (`flex.rs`), as in AetherSDR, where they feed only
+      its TX Band dialog. The 1 s hold is gone: like AetherSDR's
+      `TransmitModel::setRfPower` / `setTunePower`, the value the menu sets
+      is the dial's value until the radio reports another (`rig::apply`).
+      With the hold, the knob's next step started again from the radio's
+      older report (log: tune 25, 30, 35, 25, 30, 35 ...). The main dial
+      runs this code built as 0.2.3 (shack, USB); the site build is 0.2.4
+      on vu2cpl.com.
+      **Measured, cause not known:** with Manoj turning tune power on the
+      dial (6600, 20 m), each set got a success reply, and the radio sent
+      the *other* clients `transmit rfpower=7 tunepower=10` after each one:
+      it kept 10 W. Manoj: dial and radio / AetherSDR don't match "in op
+      mode". From the Mac (`probe/twoclients.py`, `freshread.py` in
+      scratch, `FLEX_IP` env): `transmit set tunepower=31` with the radio
+      at 30 gave `R|0|`, the sending client got no status line, a second
+      client got `tunepower=30`, and a new client read 30. Other tune
+      changes did take that evening (to 90, 77, 30, 10, 12, from the dial
+      or AetherSDR), each reported in the long `transmit freq=...` line.
+      What decides whether a tune set takes is not known. Next: Manoj to
+      say whether AetherSDR's tune power sticks with the SPE in Operate;
+      then compare.
     - **Website, brief, credit** (2026-12-02): vu2cpl.com has the ESP Dial
       card and a project page, `/projects/esp-dial/`, whose image is three
       screen renders from `tools/render` (`f1-ssb`, `u1-tune`,
@@ -2170,9 +2195,11 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    untested on UberSDR and Flex TRX (it only acts on dropouts).
 10. Ideas for later: RIT/XIT page, show the S-meter, slice A/B
    switching. (OTA updates: done 0.2.0.)
-11. **Radio group (done 2026-12-02, cog → Radio):** first test was on the
-   6400 over SmartLink (another client on it pulled the power back to
-   ~4 W). Still to try on the 6600: RF / tune power, Filter width (SSB
+11. **Radio group (done 2026-12-02, cog → Radio):** AGC, NR, NB and RF
+   power work on the 6600. **Tune power open:** the radio often keeps its
+   own tune power after the dial's `transmit set tunepower=` (success
+   reply, no status to the sender), so the dial shows a value the radio
+   doesn't have; see the 0.2.4 entry. Still to try: Filter width (SSB
    edge kept, CW / AM centred) and choosing an RX / TX antenna. Ideas: APF and AGC threshold rows. Also open: the radio's
    meters in **Flex Controller** (needs its own UDP port just for meters).
 
