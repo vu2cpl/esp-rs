@@ -1,7 +1,8 @@
 # ESP Dial (esp-rs)
 
 A FlexRadio tuning dial on the Guition **JC3636K718C**: a 1.85-inch round
-360×360 touch screen on a rotary knob, ESP32-S3 inside. Firmware in Rust on
+360×360 touch screen on a rotary knob (mechanical, 30 detents per
+revolution), ESP32-S3 inside. Firmware in Rust on
 the [esp-rs](https://github.com/esp-rs) stack (`esp-hal` 1.2, `esp-radio`,
 Embassy, `no_std`).
 
