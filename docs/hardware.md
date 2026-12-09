@@ -62,6 +62,8 @@ mirroring needed. Known-good clock: 40 MHz.
 
 ## Knob
 
+A **mechanical** encoder with **30 detents per revolution**.
+
 **Not quadrature.** Each detent pulls one line low for about 50–80 ms:
 
 | Direction | GPIO |
