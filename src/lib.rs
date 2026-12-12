@@ -10,6 +10,7 @@ pub mod battery;
 pub mod display;
 pub mod ha;
 pub mod hw;
+pub mod media;
 pub mod meters;
 pub mod mic;
 pub mod net;

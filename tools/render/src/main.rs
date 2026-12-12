@@ -747,6 +747,30 @@ fn main() {
             })),
             ("m11-mic.png", "Mic test, listening", Box::new(|f: &mut Canvas| m::mic_test(f, -38.0, -21.0, m::MicState::Listening, 0.0))),
             ("m12-mic-rec.png", "Mic test, recording", Box::new(|f: &mut Canvas| m::mic_test(f, -30.0, -12.0, m::MicState::Recording, 1.4))),
+            ("m60-music-playing.png", "Music player, playing", Box::new(|f: &mut Canvas| {
+                m::music(f, &m::MusicView { state: m::MusicState::Playing, track: "Sultans of Swing (Live at Hammersmith)", sub: "3 of 12", pos_ms: 83_000, len_ms: 349_000, volume: 50 })
+            })),
+            ("m61-music-paused.png", "Music player, paused", Box::new(|f: &mut Canvas| {
+                m::music(f, &m::MusicView { state: m::MusicState::Paused, track: "Blue in Green", sub: "7 of 12", pos_ms: 12_000, len_ms: 337_000, volume: 64 })
+            })),
+            ("m62-music-nocard.png", "Music player, no card", Box::new(|f: &mut Canvas| {
+                m::music(f, &m::MusicView { state: m::MusicState::NoCard, track: "", sub: "tap to look again", pos_ms: 0, len_ms: 0, volume: 50 })
+            })),
+            ("m63-music-list.png", "Music player, the track list", Box::new(|f: &mut Canvas| {
+                let names = ["Autumn Leaves", "Blue in Green", "So What", "Sultans of Swing (Live at Hammersmith)", "Take Five", "Time", "Wish You Were Here"];
+                let r: Vec<Row> = names.iter().map(|n| Row { icon: "\u{f001}", title: n, value: None }).collect();
+                m::roller(f, "T R A C K S   12", ACCENT2, &r, 0, 3, r.len(), "PLAY")
+            })),
+            ("m64-menu-music.png", "Menu: the Music player row (after Mic test)", Box::new(|f: &mut Canvas| {
+                let r = [
+                    Row { icon: "\u{f0e7}", title: "Meters", value: Some("LP-700 and SPE") },
+                    Row { icon: "\u{f095}", title: "Mic test", value: Some("level and playback") },
+                    Row { icon: "\u{f001}", title: "Music player", value: Some("playing: Take Five") },
+                    Row { icon: "\u{f019}", title: "Firmware", value: Some("0.2.6") },
+                    Row { icon: "\u{f021}", title: "Restart", value: Some("choose the mode") },
+                ];
+                m::roller(f, "S E T T I N G S", ACCENT, &r, 0, 2, r.len(), "OPEN")
+            })),
             ("m10-flex-menu.png", "Menu on the Flex screen", Box::new(|f: &mut Canvas| {
                 let mut r = rows;
                 r[0] = Row { icon: "\u{f095}", title: "Flex TRX", value: Some("stand-alone") };

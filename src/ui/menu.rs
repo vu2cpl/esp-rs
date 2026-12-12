@@ -42,6 +42,10 @@ pub(super) enum Menu {
     Group(usize),
     /// A Radio value the knob changes (its item).
     Adjust(usize),
+    /// The music player (`crate::media`).
+    Music,
+    /// The music player's track list.
+    Tracks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -114,7 +118,9 @@ const ANF: usize = 39;
 const WNB: usize = 40;
 const RFPOW: usize = 41;
 const TUNEPOW: usize = 42;
-const N_ITEMS: usize = 43;
+/// Every mode: the music player (after Mic test).
+const MUSIC: usize = 43;
+const N_ITEMS: usize = 44;
 
 const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f053}", "Flex radio"),
@@ -160,6 +166,7 @@ const ITEMS: [(&str, &str); N_ITEMS] = [
     ("\u{f028}", "WNB  wideband NB"),
     ("\u{f0e7}", "RF power"),
     ("\u{f0e7}", "Tune power"),
+    ("\u{f001}", "Music player"),
 ];
 
 /// A group's title over its list.
@@ -480,6 +487,7 @@ fn order(at: u8) -> heapless::Vec<usize, N_ITEMS> {
     add(if flex(at) { GRP_NET } else { WIFI });
     add(GRP_METERS);
     add(MIC);
+    add(MUSIC);
     add(FIRMWARE);
     add(RESTART);
     add(CLOSE);
@@ -498,6 +506,7 @@ fn rows<'a>(
     band: &'a str,
     slr: &'a str,
     fw: &'a str,
+    music: &'a str,
     rigv: &'a [(usize, heapless::String<24>)],
 ) -> heapless::Vec<Row<'a>, N_ITEMS> {
     items
@@ -521,6 +530,7 @@ fn rows<'a>(
                     _ if is_group(i) || is_adjust(i) || is_rig_sheet(i) => rigv.iter().find(|r| r.0 == i).map(|r| r.1.as_str()),
                     RESTART => Some("choose the mode"),
                     MIC => Some("level and playback"),
+                    MUSIC => Some(music),
                     DISCONNECT if at == 3 => Some("free the slice"),
                     DISCONNECT => Some("free the slot"),
                     RECV => Some(recv),
@@ -533,6 +543,51 @@ fn rows<'a>(
             }
         })
         .collect()
+}
+
+/// The Music player row's value: what plays, else what it plays.
+fn music_label() -> heapless::String<48> {
+    use crate::media::{self, State};
+    let mut s: heapless::String<48> = heapless::String::new();
+    let lead = match media::state() {
+        State::Playing => "playing: ",
+        State::Paused => "paused: ",
+        _ => {
+            let _ = s.push_str("MP3 and WAV from microSD");
+            return s;
+        }
+    };
+    let _ = s.push_str(lead);
+    if let Some(n) = media::current().and_then(media::name) {
+        for c in track_title(&n).chars() {
+            if s.push(c).is_err() {
+                break;
+            }
+        }
+    }
+    s
+}
+
+/// Rows of the track list drawn at once.
+const TRACKS_WIN: usize = 2 * m::SIDE + 1;
+
+/// The track list's rows on screen: (first, how many). The whole list when
+/// it fits (it then goes round), else a window around `sel`.
+fn tracks_window(sel: usize, n: usize) -> (usize, usize) {
+    if n <= TRACKS_WIN {
+        (0, n)
+    } else {
+        let first = sel.saturating_sub(m::SIDE);
+        (first, (n - first).min(TRACKS_WIN))
+    }
+}
+
+/// A file name without its extension, as the player shows it.
+fn track_title(n: &str) -> &str {
+    match n.rsplit_once('.') {
+        Some((t, e)) if e.eq_ignore_ascii_case("mp3") || e.eq_ignore_ascii_case("wav") => t,
+        _ => n,
+    }
 }
 
 /// The Wi-Fi row's value: the chosen network, or Auto and the one in use.
@@ -942,6 +997,7 @@ impl Ui {
             Menu::SlRadios => sl_rows().len(),
             // With no bands yet, one row says so.
             Menu::Bands => 1 + owrx::bands().len().max(1),
+            Menu::Tracks => crate::media::count(),
             _ => 0,
         }
     }
@@ -957,8 +1013,13 @@ impl Ui {
     pub(super) fn menu_knob(&mut self, dir: i32) {
         match self.menu {
             Menu::Off | Menu::Mic => return,
+            // The player: the knob is the volume.
+            Menu::Music => {
+                let v = (crate::media::volume() as i32 + dir * 2).clamp(0, 100) as u32;
+                crate::media::set_volume(v);
+            }
             // The knob goes round: past the last row to the first.
-            Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
+            Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios | Menu::Tracks => {
                 let n = self.menu_len() as i32;
                 if n > 0 {
                     self.m_sel = (self.m_sel + dir).rem_euclid(n);
@@ -990,7 +1051,7 @@ impl Ui {
     /// A swipe moves the band a row per finger's row height; dragging
     /// down brings the rows above into it.
     pub(super) fn menu_swipe(&mut self, dy: i32) {
-        if matches!(self.menu, Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios) {
+        if matches!(self.menu, Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios | Menu::Tracks) {
             let rows = (dy + dy.signum() * 13) / 26;
             self.menu_move(-rows);
             self.m_dirty = true;
@@ -1001,6 +1062,40 @@ impl Ui {
         log::info!("menu: tap {x},{y} in {:?} (row {})", self.menu, self.m_sel);
         match self.menu {
             Menu::Off => return,
+            Menu::Music => {
+                use crate::media::{self, Cmd, State};
+                match m::music_hit(x, y) {
+                    m::MusicHit::Play => media::send(Cmd::Toggle),
+                    m::MusicHit::Prev => media::send(Cmd::Prev),
+                    m::MusicHit::Next => media::send(Cmd::Next),
+                    m::MusicHit::Name => match media::state() {
+                        // Nothing to list: look at the card again.
+                        State::NoCard | State::Empty | State::Idle => media::send(Cmd::Scan),
+                        State::Scanning => return,
+                        _ => {
+                            self.menu = Menu::Tracks;
+                            self.m_sel = media::current().unwrap_or(0) as i32;
+                        }
+                    },
+                    m::MusicHit::Back => self.back(),
+                    m::MusicHit::Nothing => return,
+                }
+            }
+            Menu::Tracks => {
+                let sel = self.m_sel.max(0) as usize;
+                let n = self.menu_len();
+                // As drawn: the whole list goes round when it fits, else a window.
+                let (first, shown) = tracks_window(sel, n);
+                match m::roller_hit(sel, n, x, y, m::looped(first, shown, n)) {
+                    m::Hit::Row(i) if i != sel => self.m_sel = i as i32,
+                    m::Hit::Row(_) | m::Hit::Action => {
+                        crate::media::send(crate::media::Cmd::Play(sel));
+                        self.menu = Menu::Music;
+                    }
+                    m::Hit::Outside => self.menu = Menu::Music,
+                    m::Hit::Nothing => return,
+                }
+            }
             Menu::List | Menu::Group(_) | Menu::Receivers | Menu::Wifi | Menu::Bands | Menu::SlRadios => {
                 let sel = self.m_sel.max(0) as usize;
                 let n = self.menu_len();
@@ -1292,6 +1387,15 @@ impl Ui {
                     crate::mic::TESTING.store(true, core::sync::atomic::Ordering::Relaxed);
                     self.menu = Menu::Mic;
                 }
+                Some(MUSIC) => {
+                    use crate::media::{self, State};
+                    // Read the card's list, unless a track is in hand.
+                    if !matches!(media::state(), State::Playing | State::Paused | State::Stopped | State::Scanning) {
+                        media::send(media::Cmd::Scan);
+                    }
+                    self.m_keep = self.m_sel;
+                    self.menu = Menu::Music;
+                }
                 Some(FIRMWARE) => {
                     // Straight to the answer: check on opening (unless an
                     // update is already on offer or under way).
@@ -1347,6 +1451,14 @@ impl Ui {
                 self.m_dirty = true;
             }
         }
+        // The music player moves on its own (and the menu's row says what plays).
+        if matches!(self.menu, Menu::Music | Menu::Tracks | Menu::List) {
+            let v = crate::media::version();
+            if v != self.m_music {
+                self.m_music = v;
+                self.m_dirty = true;
+            }
+        }
         // The receiver list fills in as it arrives.
         if self.menu == Menu::Receivers {
             let v = crate::radio::instances::version();
@@ -1383,7 +1495,8 @@ impl Ui {
                 }
                 let slr = shared::with_settings(|s| s.sl_radio.clone());
                 let fw = crate::ota::label();
-                let r = rows(&items, &s, at, &name, &wifi, &band, &slr, &fw, &rigv);
+                let music = music_label();
+                let r = rows(&items, &s, at, &name, &wifi, &band, &slr, &fw, &music, &rigv);
                 let action = match items.get(sel).copied() {
                     Some(UP) => "BACK",
                     Some(BACK | SWITCH | SWITCH2 | SWITCH3) => "SWITCH",
@@ -1394,6 +1507,45 @@ impl Ui {
                     _ => "OPEN",
                 };
                 m::roller(fb, title, if matches!(at, 1 | 2 | 4) { ACCENT2 } else { ACCENT }, &r, 0, sel, r.len(), action)
+            }
+            Menu::Music => {
+                use crate::media::{self, State};
+                let st = match media::state() {
+                    State::Idle | State::Scanning => m::MusicState::Scanning,
+                    State::NoCard => m::MusicState::NoCard,
+                    State::Empty => m::MusicState::Empty,
+                    State::Stopped => m::MusicState::Stopped,
+                    State::Playing => m::MusicState::Playing,
+                    State::Paused => m::MusicState::Paused,
+                };
+                let n = media::count();
+                let cur = media::current();
+                let name = cur.and_then(media::name).or_else(|| (n > 0).then(|| media::name(0)).flatten()).unwrap_or_default();
+                let note = media::note();
+                let mut sub: heapless::String<40> = heapless::String::new();
+                {
+                    use core::fmt::Write as _;
+                    if !note.is_empty() && !matches!(st, m::MusicState::NoCard | m::MusicState::Empty) {
+                        let _ = sub.push_str(&note);
+                    } else if matches!(st, m::MusicState::NoCard | m::MusicState::Empty) {
+                        let _ = sub.push_str("tap to look again");
+                    } else if n > 0 {
+                        let _ = write!(sub, "{} of {n}", cur.unwrap_or(0) + 1);
+                    }
+                }
+                let (pos, len) = media::position();
+                m::music(fb, &m::MusicView { state: st, track: track_title(&name), sub: &sub, pos_ms: pos, len_ms: len, volume: media::volume() });
+            }
+            Menu::Tracks => {
+                use core::fmt::Write as _;
+                let n = crate::media::count();
+                let (first, shown) = tracks_window(sel, n);
+                let names: heapless::Vec<heapless::String<{ crate::media::NAME }>, TRACKS_WIN> =
+                    (first..first + shown).filter_map(crate::media::name).collect();
+                let r: heapless::Vec<Row, TRACKS_WIN> = names.iter().map(|t| Row { icon: "\u{f001}", title: track_title(t), value: None }).collect();
+                let mut title: heapless::String<32> = heapless::String::new();
+                let _ = write!(title, "T R A C K S   {n}");
+                m::roller(fb, &title, ACCENT2, &r, first, sel, n, "\u{f04b}  PLAY")
             }
             Menu::Receivers => {
                 use core::fmt::Write as _;

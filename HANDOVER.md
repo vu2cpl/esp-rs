@@ -1,7 +1,7 @@
 # ESP Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-02 · **Status:** v0.2.5: two dials can share one Flex (own client id each, 2026-12-02); Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-12 · **Status:** music player from the microSD card (menu → Music player; **works on the spare**, site build over USB, 2026-12-12; main dial not flashed); v0.2.5: two dials can share one Flex (own client id each, 2026-12-02); Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -1267,6 +1267,59 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
       the main dial gets updates over USB or `install.py --ota`. GitHub
       still opens the three old release commits there by hash until
       GitHub Support purges them.
+  - **2026-12-12: music player from the microSD card (flashed to the spare,
+    works; main dial not flashed).** Manoj asked for a multimedia player
+    (USB OTG was discussed first and set aside: host mode takes the USB
+    port away from the log, flashing and UberSDR's Web Serial, and it is
+    not known whether the board can power a stick; the microSD slot is
+    already on the board). Menu → **Music player** (top list, after Mic
+    test): the track's name, its place ("3 of 12"), a progress bar with
+    elapsed / length, previous / play-pause / next, and the volume, which
+    the knob sets. A tap on the name opens the track list (a roller, PLAY);
+    with no card or no music, a tap there reads the card again. Music keeps
+    playing after the menu closes; the menu row then says "playing: …".
+    - **Card:** SPI mode on SPI3 (CLK 39, CMD = MOSI 38, D0 = MISO 40,
+      D3 = CS 47; D1 41 and D2 48 held up), `embedded-sdmmc` 0.10, FAT16 /
+      FAT32 with long names (not exFAT: a card over 32 GB must be formatted
+      FAT32). 400 kHz to start, then 20 MHz. esp-hal has no SDMMC host
+      driver, so the board's 4-bit wiring is used as SPI. Files: the
+      `MUSIC` folder if there is one, else the top folder; `.mp3` and
+      16-bit `.wav`; macOS `._` files skipped; sorted by name; 256 at most.
+      The list is read when the player opens with nothing in hand.
+    - **Decoder:** minimp3 in C (`third_party/minimp3`, CC0, Layer III, no
+      SIMD), built by `build.rs` like Opus. The pure-Rust port
+      `nanomp3-core` 0.2 stopped the Xtensa LLVM backend ("Cannot select:
+      i32 = Constant<4608>" in `mp3dec_decode_frame`, f32 and i16 output
+      both). minimp3 keeps a 16,236-byte scratch on the stack: patched
+      (`ESP DIAL PATCH`) to use a PSRAM buffer. Sizes checked with the
+      Xtensa gcc: scratch 16,236 B (buffer 20 KB), `mp3dec_t` 6,668 B (same
+      as the Rust mirror; `media::run` checks both at start). All the
+      player's memory (~110 KB: decoder, 16 KB input, two track lists and
+      the card driver's block cache) is in PSRAM after the Radio settings.
+      Core 0 `.stack`: 17,992 B at HEAD before the player, 17,016 B with it
+      (shack build). App image 2.07 MB of the 8 MB slot.
+    - **Sound:** stereo is mixed to mono, a 10 kHz low-pass (the output
+      runs at 24 kHz), then the speaker's ring through new `audio::media_*`
+      calls, kept ~450 ms ahead (below the 500 ms where the output speeds
+      up). While music plays it has the speaker: the radio's audio is
+      dropped (its rate changes are kept) and comes back on pause or stop.
+      PTT pauses the music. Volume is the player's own (default 50 %, not
+      saved). A pause drops the ~0.45 s that was queued.
+    - **Not known until tried on the board:** that the card starts in SPI
+      mode on these pins (embedded-sdmmc sends its wake-up clocks with CS
+      low, which most cards accept); decode load on core 0 next to Wi-Fi
+      and a radio link; how long "no card" blocks core 0 (5 tries).
+    - **On the spare (…40:74, site build, USB, 2026-12-12):** its 503 MB
+      card (FAT, Manoj's own files) gave "21 tracks in MUSIC", long and
+      Chinese names read; play and Next through ten tracks, ID3 tags up to
+      280 KB skipped. Ran with Flex TRX connected (its audio decoded and
+      dropped meanwhile). Output buffer 420-440 ms while playing, 0
+      underruns in a steady track; 1-5 per 10 s only while tracks were
+      being skipped (each start fills again). Card start-up in SPI mode
+      worked first time. Not yet checked: the sound by ear in the log,
+      pause / resume, PTT pause, no-card, a whole track to its end.
+    - Renders: `tools/render` `m60`-`m64` (playing, paused, no card, track
+      list, the menu row).
   - **2026-12-01 evening, v0.2.2: Firmware sheet goes straight to the
     answer; installer fixes; spare dial tested (Manoj: "firmware check ui
     is not intuitive"):** tapping menu **Firmware** now runs the check
@@ -2240,6 +2293,12 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
    and both connected at once (2026-12-02). Still to try: PTT from either
    dial with both on (both slices showed `tx=1`), and a longer run.
    Published as 0.2.5.
+13. **Music player (2026-12-12, works on the spare):** still to check
+   pause / resume, PTT pause, no card, end of the last track, WAV, the
+   main dial (shack build). Demo tracks: `~/Music/ESP Dial demo/MUSIC`. Then
+   ideas: save the volume, shuffle / repeat, folders, FLAC, karaoke mode
+   (instrumental from the Mac plus `.lrc` lyrics on screen; vocal removal
+   can't run on the S3).
 
 ## Conventions (see ~/.claude/CLAUDE.md)
 

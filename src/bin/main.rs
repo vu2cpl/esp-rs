@@ -360,6 +360,30 @@ async fn main(spawner: Spawner) -> ! {
         });
     }
 
+    // The music player's decoder, buffers, two track lists and card driver
+    // (~110 KB), after the Radio settings.
+    let (media_mem, media_list, card_mem) = {
+        use esp_dial::media::{CardMem, MediaMem, TrackList};
+        let rig_end = (ota_mem as *mut esp_dial::ota::OtaMem as usize + core::mem::size_of::<esp_dial::ota::OtaMem>())
+            .next_multiple_of(core::mem::align_of::<radio::rig::Rig>())
+            + core::mem::size_of::<radio::rig::Rig>();
+        let at = rig_end.next_multiple_of(core::mem::align_of::<MediaMem>());
+        let lat = (at + core::mem::size_of::<MediaMem>()).next_multiple_of(core::mem::align_of::<TrackList>());
+        let cat = (lat + core::mem::size_of::<TrackList>()).next_multiple_of(core::mem::align_of::<CardMem>());
+        assert!(cat + core::mem::size_of::<CardMem>() <= ptr as usize + len);
+        unsafe {
+            // SAFETY: PSRAM nobody else uses, written with valid values
+            // (copied from flash: built here they would not fit the stack).
+            let p = at as *mut MediaMem;
+            p.write(MediaMem::NEW);
+            let l = lat as *mut TrackList;
+            l.write(TrackList::new());
+            let c = cat as *mut CardMem;
+            c.write(CardMem::NEW);
+            (&mut *p, &mut *l, &mut *c)
+        }
+    };
+
     let dma_rx = dma_rx_buffer!(32).unwrap();
     let dma_tx = dma_tx_buffer!(DMA_CHUNK).unwrap();
     let spi = Spi::new(
@@ -599,6 +623,22 @@ async fn main(spawner: Spawner) -> ! {
     // The PDM microphone on I2S0 (only the mic test uses it so far).
     spawner.spawn(mic_task(peripherals.I2S0, peripherals.DMA_CH2, peripherals.GPIO5, peripherals.GPIO4, mic_mem).unwrap());
     spawner.spawn(knob_task(knob_cw, knob_ccw, peripherals.LPWR).unwrap());
+    // The music player: the microSD card in SPI mode on SPI3 (CLK 39, CMD =
+    // MOSI 38, D0 = MISO 40, D3 = CS 47). D1 and D2 are not used in SPI
+    // mode: held up so the card doesn't see them float.
+    {
+        let up = InputConfig::default().with_pull(Pull::Up);
+        core::mem::forget(Input::new(peripherals.GPIO41, up));
+        core::mem::forget(Input::new(peripherals.GPIO48, up));
+        let cs = Output::new(peripherals.GPIO47, Level::High, OutputConfig::default());
+        match Spi::new(peripherals.SPI3, SpiConfig::default().with_frequency(Rate::from_khz(400)).with_mode(SpiMode::_0)) {
+            Ok(spi) => {
+                let spi = spi.with_sck(peripherals.GPIO39).with_mosi(peripherals.GPIO38).with_miso(peripherals.GPIO40);
+                spawner.spawn(media_task(spi, cs, media_mem, media_list, card_mem).unwrap());
+            }
+            Err(e) => warn!("media: SPI3: {e:?}"),
+        }
+    }
     // The guard. The dial froze four times on 2026-11-26: the scheduler's
     // timer (TIMG0) stops firing, so nothing that waits on time runs again,
     // while interrupts still work (read with a debugger; the cause is not
@@ -960,6 +1000,17 @@ async fn audio_play_task(
     mute: esp_hal::peripherals::GPIO46<'static>,
 ) {
     esp_dial::audio::play(i2s, dma, bck, ws, dout, mute).await
+}
+
+#[embassy_executor::task]
+async fn media_task(
+    spi: Spi<'static, esp_hal::Blocking>,
+    cs: Output<'static>,
+    mem: &'static mut esp_dial::media::MediaMem,
+    list: &'static mut esp_dial::media::TrackList,
+    card: &'static mut esp_dial::media::CardMem,
+) {
+    esp_dial::media::run(spi, cs, mem, list, card).await
 }
 
 #[embassy_executor::task]

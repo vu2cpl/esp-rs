@@ -333,7 +333,7 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
 - **Groups (since 2026-12-02):** like rows sit together in a list of their
   own, so the top list is short: **Radio** (the Flex modes), **Switch
   mode**, **Disconnect**, **Display**, **Saver and sleep**, **Network**,
-  **TX meters**, **Mic test**, **Firmware**, **Restart**, **Close** (in
+  **TX meters**, **Mic test**, **Music player**, **Firmware**, **Restart**, **Close** (in
   the receiver modes **Choose receiver** and, in OWRX, **Band** come
   first; there Network is just the **Wi-Fi** row). A group's first row,
   Back, or a tap on its title, goes up to the top list; a sheet's ✕ goes
@@ -386,6 +386,15 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   - **Mic test:** the board's microphone level, and **Record 3 s**, which
     plays the recording back on the speaker (UberSDR audio pauses
     meanwhile). The first step towards a Flex client with transmit.
+  - **Music player (since 2026-12-12):** MP3
+    and WAV (16-bit) from the microSD card on the dial's speaker. Put the
+    files in a `MUSIC` folder (or the top folder) of a **FAT32** card (not
+    exFAT: format a card over 32 GB as FAT32). The screen shows the track,
+    its progress, previous / play-pause / next; the knob is the volume; a
+    tap on the name lists the tracks. Music keeps playing when the menu
+    closes. While it plays, the radio's audio is silent; pause it and the
+    radio comes back. Push-to-talk pauses it. Mono on the speaker, sound up
+    to ~10 kHz.
   - **TX meters → LP-700 meter, SPE amp:** each feed On / Off.
   - **Network → Wi-Fi:** Auto (the strongest saved network heard) or one of the
     saved networks, with its signal; a tap joins it at once and is kept.
@@ -554,6 +563,8 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 | `tools/tls12test/` | Mac build of `src/tls12.rs`: HTTPS test and the SmartLink radio link |
 | `src/audio.rs` | UberSDR audio on the dial's speaker (pcm-zstd stream, PCM5100A over I2S1) |
 | `src/mic.rs` | The PDM microphone on I2S0 (mic test: level, record and play back) |
+| `src/media.rs` | Music player: the microSD card in SPI mode (FAT32), MP3 / WAV decode, play / pause / next |
+| `third_party/minimp3/` | minimp3 (CC0), the MP3 decoder, with its scratch moved to PSRAM (its README) |
 | `src/ha.rs` | Home Assistant REST link for the HA pages |
 | `src/meters.rs` | LP-700 and SPE WebSocket feeds (listen only), the radio's FWDPWR / SWR, which source the TX screen shows, and the "transmitting" test |
 | `view/src/tx_view.rs` | The TX screen |
@@ -574,7 +585,8 @@ what it wrote (even after an update over Wi-Fi ran from ota_1).
 GPL-3.0-or-later ([LICENSE](LICENSE)). The dial reuses parts of **madpsy**'s
 GPL-3.0 [UberSDR Dial](https://github.com/madpsy/ubersdr_dial) (see
 Credits), so it is under the GPL too. Parts from others keep their own
-licences: libopus in `third_party/opus` is BSD (`COPYING` there), the
+licences: libopus in `third_party/opus` is BSD (`COPYING` there), minimp3
+in `third_party/minimp3` is CC0 (`LICENSE` there), the
 patched esp-rtos in `patches/esp-rtos` is MIT or Apache-2.0 (its
 `LICENSE-MIT` / `LICENSE-APACHE`), and the Montserrat and Font Awesome
 glyphs in `view/src/lvfont` are SIL OFL 1.1 (`FONTS-LICENSE.txt` there).
@@ -598,7 +610,9 @@ for this board. Flex TRX's stream formats and commands (VITA-49 headers,
 were read from [AetherSDR](https://github.com/aethersdr/AetherSDR)'s source
 and checked against the 6600. The Opus audio is decoded with
 [libopus](https://opus-codec.org) 1.6.1 by Xiph.Org and the Opus
-contributors (BSD licence, `third_party/opus/COPYING`). OWRX Receiver speaks the protocol of
+contributors (BSD licence, `third_party/opus/COPYING`). The music player decodes MP3 with
+**lieff**'s [minimp3](https://github.com/lieff/minimp3) (CC0) and reads the
+card with [embedded-sdmmc](https://github.com/rust-embedded-community/embedded-sdmmc-rs). OWRX Receiver speaks the protocol of
 [OpenWebRX](https://github.com/jketterl/openwebrx) by **Jakob DD5JFK**
 (after the original by **András HA7ILM**) and
 [OpenWebRX+](https://github.com/luarvique/openwebrx) by **Marat

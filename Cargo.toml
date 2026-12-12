@@ -113,6 +113,11 @@ sha2 = { version = "0.10", default-features = false }
 aead = { version = "0.5", default-features = false }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdh"] }
+# The music player (src/media.rs): the microSD card in SPI mode (FAT, long
+# names). Its MP3 decoder is minimp3 in C (third_party/minimp3, build.rs).
+embedded-sdmmc   = { version = "0.10", default-features = false, features = ["log"] }
+embedded-hal     = "1.0"
+embedded-hal-bus = "0.3"
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]

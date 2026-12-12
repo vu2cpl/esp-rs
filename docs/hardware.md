@@ -83,7 +83,7 @@ Both have 10 k pull-ups to 3V3. Decode with two falling-edge inputs, not PCNT.
 | Speaker amp | NS4150B enable on **GPIO46**, high = on (vendor calls it AUDIO_MUTE, low = mute). |
 | Microphone | PDM: CLK 5, DATA 4. Tested 2026-11-25: mono, **right slot**, 16 kHz on I2S0 (only I2S0 has the PDM-to-PCM filter, so the DAC is on I2S1). Its samples carry a large constant offset (~-27 dBFS) the hardware high-pass leaves in: remove it in software. Voice peaks ~-20 dBFS close up. |
 | Battery | GPIO6 (ADC1_CH5), system rail × ½ (10 k/10 k). 12 dB attenuation. |
-| microSD | SDMMC 4-bit: CLK 39, CMD 38, D0 40, D1 41, D2 48, D3 47 |
+| microSD | SDMMC 4-bit: CLK 39, CMD 38, D0 40, D1 41, D2 48, D3 47. The firmware uses it in **SPI mode** on SPI3 (esp-hal has no SDMMC host): SCK 39, MOSI = CMD 38, MISO = D0 40, CS = D3 47, D1 / D2 held up. Works (spare dial, 2026-12-12). |
 
 Every bonded-out GPIO is used; there are no spares.
 

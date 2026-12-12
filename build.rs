@@ -1,6 +1,7 @@
 fn main() {
     shack();
     opus();
+    minimp3();
     linker_be_nice();
     check_xtensa_linker_available();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
@@ -135,6 +136,21 @@ fn linker_be_nice() {
 
 /// libopus 1.6.1 (third_party/opus, BSD), the decoder for the Flex's Opus
 /// audio: fixed point, its scratch from the firmware (opus_esp.h).
+/// The music player's MP3 decoder (third_party/minimp3/README.md).
+fn minimp3() {
+    println!("cargo:rerun-if-changed=third_party/minimp3");
+    cc::Build::new()
+        .compiler("xtensa-esp32s3-elf-gcc")
+        .archiver("xtensa-esp32s3-elf-ar")
+        .file("third_party/minimp3/minimp3_esp.c")
+        .flag("-mlongcalls")
+        .flag("-ffunction-sections")
+        .flag("-fdata-sections")
+        .flag("-w")
+        .opt_level(2)
+        .compile("minimp3");
+}
+
 fn opus() {
     let dir = std::path::Path::new("third_party/opus");
     println!("cargo:rerun-if-changed=third_party/opus");

@@ -120,7 +120,7 @@ static EXT: AtomicU32 = AtomicU32::new(0);
 /// Give the ring to another source at `rate`, played at `volume` percent.
 pub fn ext_start(rate: u32, volume: u32) {
     flush();
-    RATE.store(rate, Ordering::Relaxed);
+    set_rate(rate);
     EXT.store(volume.clamp(1, 100), Ordering::Relaxed);
 }
 
@@ -190,7 +190,7 @@ pub fn uber_busy() -> bool {
 /// Start a stream at `rate`.
 pub fn feed_start(rate: u32) {
     flush();
-    RATE.store(rate, Ordering::Relaxed);
+    set_rate(rate);
     SNR.store(f32::NAN.to_bits(), Ordering::Relaxed);
     DBFS.store(f32::NAN.to_bits(), Ordering::Relaxed);
     JITTER_MS.store(0, Ordering::Relaxed);
@@ -199,7 +199,9 @@ pub fn feed_start(rate: u32) {
 
 /// The stream's rate changed (OpenWebRX's FM comes at the HD rate).
 pub fn feed_rate(rate: u32) {
-    if RATE.swap(rate, Ordering::Relaxed) != rate {
+    if MEDIA.load(Ordering::Relaxed) {
+        SAVED_RATE.store(rate, Ordering::Relaxed);
+    } else if RATE.swap(rate, Ordering::Relaxed) != rate {
         flush();
     }
 }
@@ -232,11 +234,87 @@ pub fn set_squelch(db: Option<i32>) {
     }
 }
 
+// ---------------------------------------------------------------- media
+// The music player (`crate::media`, from the microSD card). While it plays
+// it has the speaker: the other sources keep running, but their samples
+// are dropped and their rate changes are kept for later. Pause or stop it
+// and the radio is heard again.
+
+static MEDIA: AtomicBool = AtomicBool::new(false);
+/// The player's volume, percent.
+static MEDIA_VOL: AtomicU32 = AtomicU32::new(50);
+/// The other sources' rate while the player has the ring.
+static SAVED_RATE: AtomicU32 = AtomicU32::new(12_000);
+/// How much the player keeps queued, ms: under the 500 ms at which the
+/// output starts playing faster to catch up (`Out::fill`).
+const MEDIA_MS: usize = 450;
+
+/// The player takes the speaker, at `rate` (a new track: what was queued is
+/// dropped).
+pub fn media_start(rate: u32) {
+    if !MEDIA.swap(true, Ordering::Relaxed) {
+        SAVED_RATE.store(RATE.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+    RATE.store(rate, Ordering::Relaxed);
+    flush_raw();
+}
+
+/// Room for `n` more samples (the player decodes a frame at a time).
+pub fn media_room(n: usize) -> bool {
+    level() + n <= RATE.load(Ordering::Relaxed) as usize * MEDIA_MS / 1000
+}
+
+pub fn media_push(s: i16) {
+    push_raw(s);
+}
+
+/// Samples queued and not yet played.
+pub fn media_queued() -> usize {
+    level()
+}
+
+pub fn media_volume(pct: u32) {
+    MEDIA_VOL.store(pct.min(100), Ordering::Relaxed);
+}
+
+pub fn media_vol() -> u32 {
+    MEDIA_VOL.load(Ordering::Relaxed)
+}
+
+/// The player has the speaker.
+pub fn media_on() -> bool {
+    MEDIA.load(Ordering::Relaxed)
+}
+
+/// The player lets the speaker go: the other sources are heard again.
+pub fn media_end() {
+    if MEDIA.swap(false, Ordering::Relaxed) {
+        RATE.store(SAVED_RATE.load(Ordering::Relaxed), Ordering::Relaxed);
+        flush_raw();
+    }
+}
+
+/// A source other than the player sets the rate.
+fn set_rate(rate: u32) {
+    if MEDIA.load(Ordering::Relaxed) {
+        SAVED_RATE.store(rate, Ordering::Relaxed);
+    } else {
+        RATE.store(rate, Ordering::Relaxed);
+    }
+}
+
 fn level() -> usize {
     WR.load(Ordering::Acquire).wrapping_sub(RD.load(Ordering::Acquire))
 }
 
+/// A sample from a source other than the player (dropped while it plays).
 fn push(s: i16) {
+    if !MEDIA.load(Ordering::Relaxed) {
+        push_raw(s);
+    }
+}
+
+fn push_raw(s: i16) {
     let p = BUF.load(Ordering::Relaxed);
     let w = WR.load(Ordering::Relaxed);
     if p.is_null() || w.wrapping_sub(RD.load(Ordering::Acquire)) >= RING {
@@ -257,7 +335,15 @@ fn pop() -> Option<i16> {
     Some(s)
 }
 
+/// A source other than the player empties the ring (not while it plays:
+/// that would cut the music).
 fn flush() {
+    if !MEDIA.load(Ordering::Relaxed) {
+        flush_raw();
+    }
+}
+
+fn flush_raw() {
     RD.store(WR.load(Ordering::Acquire), Ordering::Release);
 }
 
@@ -299,7 +385,7 @@ pub async fn play(
         // (250 wake-ups a second) cost the Bluetooth link ~40 % of its
         // writes even with no audio (2026-11-25).
         mute.set_level(Level::Low);
-        while !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 {
+        while !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 && !MEDIA.load(Ordering::Relaxed) {
             Timer::after(Duration::from_millis(50)).await;
         }
         let mut tr = match tx.write(buf) {
@@ -325,7 +411,7 @@ pub async fn play(
                 });
             }
             mute.set_level(if o.audible { Level::High } else { Level::Low });
-            if !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 && o.gain == 0 {
+            if !LIVE.load(Ordering::Relaxed) && EXT.load(Ordering::Relaxed) == 0 && !MEDIA.load(Ordering::Relaxed) && o.gain == 0 {
                 quiet += 1;
                 if quiet > 6 {
                     break;
@@ -372,11 +458,13 @@ impl Out {
         let rate = RATE.load(Ordering::Relaxed).clamp(8_000, 48_000);
         let ms = |m: u32| (rate * m / 1000) as usize;
         let ext = EXT.load(Ordering::Relaxed) as i32;
-        let live = LIVE.load(Ordering::Relaxed) || ext != 0;
+        let media = MEDIA.load(Ordering::Relaxed);
+        let live = media || LIVE.load(Ordering::Relaxed) || ext != 0;
         // 300 ms in hand rides over Wi-Fi gaps; audio that arrives in
         // bursts needs a burst and a bit. Above `ahead` it plays 1 %
         // faster, above `jump` (a stall delivered a backlog) it drops back.
-        let j = JITTER_MS.load(Ordering::Relaxed).min(2_500);
+        // (The player reads a local card: no arrival gaps to cover.)
+        let j = if media { 0 } else { JITTER_MS.load(Ordering::Relaxed).min(2_500) };
         let cap = (RING as u32 * 1000 / rate).saturating_sub(300);
         let t = (j + j / 4 + 150).max(300).min(cap * 6 / 10);
         let a = (t + j.max(200)).min(cap * 8 / 10);
@@ -405,7 +493,7 @@ impl Out {
             self.vol_at = Instant::now();
             let st = uber::state();
             // Another source plays at its own fixed volume.
-            let vol = if ext != 0 { ext } else if st.muted { 0 } else { st.volume.min(100) as i32 };
+            let vol = if media { MEDIA_VOL.load(Ordering::Relaxed) as i32 } else if ext != 0 { ext } else if st.muted { 0 } else { st.volume.min(100) as i32 };
             self.want = vol.pow(2) * 32768 / 10_000;
         }
         let want = if live { self.want } else { 0 };

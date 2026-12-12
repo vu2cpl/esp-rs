@@ -432,3 +432,184 @@ pub fn mic_test<S: Surface + ?Sized>(fb: &mut S, rms: f32, peak: f32, state: Mic
     rbox(fb, bx - br, by - br, 2 * br, 2 * br, br, PANEL, 255, Some(EDGE), 2);
     centre(fb, &M16, "\u{f00d}", bx, by - M16.line_height / 2, DIM);
 }
+
+// ---------------------------------------------------------------- music
+
+/// What the music player is doing (`src/media.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MusicState {
+    Scanning,
+    NoCard,
+    Empty,
+    Stopped,
+    Playing,
+    Paused,
+}
+
+/// The music player's screen.
+pub struct MusicView<'a> {
+    pub state: MusicState,
+    /// The track's name (its file name; the extension is left off here).
+    pub track: &'a str,
+    /// Under the name: "3 of 12", or why something failed.
+    pub sub: &'a str,
+    pub pos_ms: u32,
+    /// 0 = not known.
+    pub len_ms: u32,
+    pub volume: u32,
+}
+
+/// Previous, play / pause, next: centre x, y and radius.
+pub const MUSIC_PREV: (i32, i32, i32) = (106, 220, 26);
+pub const MUSIC_PLAY: (i32, i32, i32) = (180, 220, 36);
+pub const MUSIC_NEXT: (i32, i32, i32) = (254, 220, 26);
+/// The name: a tap opens the track list (or looks at the card again).
+pub const MUSIC_NAME_Y: core::ops::Range<i32> = 56..136;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MusicHit {
+    Prev,
+    Play,
+    Next,
+    Name,
+    Back,
+    Nothing,
+}
+
+pub fn music_hit(x: i32, y: i32) -> MusicHit {
+    let near = |(cx, cy, r): (i32, i32, i32), slack: i32| (x - cx).pow(2) + (y - cy).pow(2) <= (r + slack).pow(2);
+    let (_, by, br) = BACK;
+    if near(MUSIC_PLAY, 8) {
+        MusicHit::Play
+    } else if near(MUSIC_PREV, 10) {
+        MusicHit::Prev
+    } else if near(MUSIC_NEXT, 10) {
+        MusicHit::Next
+    } else if near(BACK, 12) || y > by + br {
+        MusicHit::Back
+    } else if MUSIC_NAME_Y.contains(&y) {
+        MusicHit::Name
+    } else {
+        MusicHit::Nothing
+    }
+}
+
+/// "m:ss".
+fn mmss(ms: u32) -> heapless::String<8> {
+    use core::fmt::Write as _;
+    let s = ms / 1000;
+    let mut t = heapless::String::new();
+    let _ = write!(t, "{}:{:02}", s / 60, s % 60);
+    t
+}
+
+/// `s` in at most two lines of `w` px (broken at spaces where it can), the
+/// second cut with "..." if it still doesn't fit.
+fn two_lines(f: &LvFont, s: &str, w: i32) -> heapless::String<80> {
+    let mut out: heapless::String<80> = heapless::String::new();
+    let mut line: heapless::String<64> = heapless::String::new();
+    let mut second = false;
+    for word in s.split(' ') {
+        let mut cand = line.clone();
+        if !cand.is_empty() {
+            let _ = cand.push(' ');
+        }
+        let _ = cand.push_str(word);
+        if f.width(&cand) <= w || line.is_empty() && !second {
+            line = cand;
+            if !second && f.width(&line) > w {
+                // One long word: break it where it overflows.
+                let mut head: heapless::String<64> = heapless::String::new();
+                let mut rest: heapless::String<64> = heapless::String::new();
+                for ch in line.chars() {
+                    if rest.is_empty() && f.width(&head) + f.width(ch.encode_utf8(&mut [0; 4])) <= w {
+                        let _ = head.push(ch);
+                    } else {
+                        let _ = rest.push(ch);
+                    }
+                }
+                let _ = out.push_str(&head);
+                let _ = out.push('\n');
+                second = true;
+                line = rest;
+            }
+        } else if !second {
+            let _ = out.push_str(&line);
+            let _ = out.push('\n');
+            second = true;
+            line.clear();
+            let _ = line.push_str(word);
+        } else {
+            let _ = line.push(' ');
+            let _ = line.push_str(word);
+        }
+    }
+    if f.width(&line) > w {
+        while line.pop().is_some() && f.width(&line) + f.width("...") > w {}
+        let _ = line.push_str("...");
+    }
+    let _ = out.push_str(&line);
+    out
+}
+
+/// The player: the track's name, where it is, previous / play / next, the
+/// volume (the knob), and the round X back to the menu. With no card or no
+/// music the name says so and the buttons are greyed.
+pub fn music<S: Surface + ?Sized>(fb: &mut S, v: &MusicView) {
+    use core::fmt::Write as _;
+    fill(fb);
+    centre(fb, &M16, "\u{f001}  Music", 180, 34, ACCENT2);
+    let ready = matches!(v.state, MusicState::Stopped | MusicState::Playing | MusicState::Paused);
+    let (name, col): (&str, u32) = match v.state {
+        MusicState::Scanning => ("Reading the card...", DIM),
+        MusicState::NoCard => ("No card", TEXT),
+        MusicState::Empty => ("No music on the card", TEXT),
+        _ => (v.track, TEXT),
+    };
+    let name = two_lines(&M20, name, 270);
+    lines(fb, &M20, &name, 180, 92, col);
+    centre(fb, &M12, v.sub, 180, 124, if ready { DIM } else { BAD });
+
+    // Where the track is.
+    let (x0, w, y, h) = (74, 212, 148, 6);
+    rbox(fb, x0, y, w, h, h / 2, PANEL, 255, Some(EDGE), 1);
+    if ready && v.len_ms > 0 {
+        let fw = (v.pos_ms.min(v.len_ms) as u64 * w as u64 / v.len_ms as u64) as i32;
+        if fw >= h {
+            rbox(fb, x0, y, fw, h, h / 2, ACCENT, 255, None, 0);
+        }
+    }
+    if ready {
+        let el = mmss(v.pos_ms);
+        M12.draw(fb, &el, x0, y + 12, hex565(DIM), 255);
+        if v.len_ms > 0 {
+            let tl = mmss(v.len_ms);
+            M12.draw(fb, &tl, x0 + w - M12.width(&tl), y + 12, hex565(DIM), 255);
+        }
+    }
+
+    // Previous, play / pause, next (greyed with nothing to play).
+    let playing = v.state == MusicState::Playing;
+    let icol = if ready { TEXT } else { EDGE };
+    for (b, icon, font) in [(MUSIC_PREV, "\u{f048}", &M20), (MUSIC_NEXT, "\u{f051}", &M20)] {
+        let (cx, cy, r) = b;
+        rbox(fb, cx - r, cy - r, 2 * r, 2 * r, r, PANEL, 255, Some(EDGE), 2);
+        centre(fb, font, icon, cx, cy - font.line_height / 2, icol);
+    }
+    let (cx, cy, r) = MUSIC_PLAY;
+    let pcol = if ready { ACCENT } else { EDGE };
+    rbox(fb, cx - r, cy - r, 2 * r, 2 * r, r, pcol, if playing { 255 } else { 25 }, Some(pcol), 2);
+    let icon = if playing { "\u{f04c}" } else { "\u{f04b}" };
+    // The play triangle looks centred a little right of its box.
+    let nudge = if playing { 0 } else { 3 };
+    centre(fb, &M20, icon, cx + nudge, cy - M20.line_height / 2, if playing { BG } else { icol });
+
+    // The volume, which the knob sets.
+    let mut t: heapless::String<16> = heapless::String::new();
+    let _ = write!(t, "\u{f028}  {} %", v.volume);
+    centre(fb, &M14, &t, 180, 264, DIM);
+
+    let (bx, by, br) = BACK;
+    rbox(fb, bx - br, by - br, 2 * br, 2 * br, br, PANEL, 255, Some(EDGE), 2);
+    centre(fb, &M16, "\u{f00d}", bx, by - M16.line_height / 2, DIM);
+}
