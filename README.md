@@ -461,6 +461,8 @@ extras (LP-500 / LP-700 and SPE meters, WireGuard, SmartLink), then flashes
 the prebuilt **site build** and the settings in one pass with esptool. The
 site build (`--features site`) has no Home Assistant page and no shack
 addresses; the meters stay off until switched on.
+New to Terminal on a Mac? The install README has a
+[step-by-step and the common mistakes](install/README.md#step-by-step-on-a-mac-new-to-terminal).
 
 ## Firmware updates over Wi-Fi (since 2026-12-01, v0.2.0)
 

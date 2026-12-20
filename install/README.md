@@ -42,6 +42,43 @@ Windows (Command Prompt or PowerShell, with Python from python.org):
 py install.py
 ```
 
+### Step by step on a Mac (new to Terminal)
+
+1. Get the whole repo as one download, so the script and the image come
+   together: open
+   https://github.com/vu2cpl/esp-rs/archive/refs/heads/master.zip in
+   Safari. Safari unzips it into **esp-rs-master** in Downloads (if you
+   see `esp-rs-master.zip`, double-click it). Do not fetch `install.py`
+   and `esp-dial-site.bin` one by one: they must sit in the same folder.
+2. Plug the dial in with a USB-C cable that carries data (a charge-only
+   cable shows no port).
+3. Open Terminal (Finder → Applications → Utilities → Terminal) and type
+   these two lines, Return after each:
+
+   ```bash
+   cd ~/Downloads/esp-rs-master/install
+   python3 install.py
+   ```
+
+4. Answer the questions (Return takes the default). At the port list pick
+   the `usbmodem` one, answer **yes** to erasing the whole flash for a new
+   dial, then **Proceed**. It takes a minute or two.
+5. A new dial still runs the factory demo. If no port shows up or the
+   flash fails, put it in download mode (see
+   [If the dial doesn't answer on USB](#if-the-dial-doesnt-answer-on-usb))
+   and run `python3 install.py` again.
+
+### Common mistakes
+
+| You see | Why | Do this |
+| --- | --- | --- |
+| `can't open file ... install.py: [Errno 2] No such file or directory` | Terminal is not in the folder that holds `install.py` | `cd` into the `install` folder first (step 3 above) |
+| `zsh: event not found: /usr/bin/env` | The text of `install.py` was pasted into Terminal; zsh reads the `!` in `#!` as a history command | Never paste the script; run it with `python3 install.py` |
+| `zsh: permission denied: .../esp-dial-site.bin` | The `.bin` was dragged into Terminal and Return pressed, which tries to run it as a program | Leave the `.bin` alone; the installer finds it next to itself |
+| The `.bin` has a zipper icon and won't unzip | macOS shows every `.bin` with that icon; it is not an archive | Nothing to unzip; keep it as it is |
+| `No firmware image at .../esp-dial-site.bin.` | The image is in another folder or was renamed (for example `esp-dial-site-0.2.5.bin` from the website) | Use the repo download from step 1, which has it in `install/` |
+| No serial port in the list | Charge-only cable, or the dial still runs the factory demo (USB HID) | Use a data cable; put the dial in download mode (BOOT pin) |
+
 It asks, in order:
 
 1. The platform it detected, to confirm (`[Y/n]`), then your callsign or

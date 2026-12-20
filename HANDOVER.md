@@ -1,7 +1,7 @@
 # ESP Dial (esp-rs) — Project Handover
 *For continuation in a new Claude session*
 
-**Created:** 2026-11-24 · **Last updated:** 2026-12-12 · **Status:** music player from the microSD card (menu → Music player; **works on the spare**, site build over USB, 2026-12-12; main dial not flashed); v0.2.5: two dials can share one Flex (own client id each, 2026-12-02); Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
+**Created:** 2026-11-24 · **Last updated:** 2026-12-20 · **Status:** music player from the microSD card (menu → Music player; **works on the spare**, site build over USB, 2026-12-12; main dial not flashed); v0.2.5: two dials can share one Flex (own client id each, 2026-12-02); Radio group in the cog menu (tune power still open); TX screen follows the radio's TX/RX on the Flex link, LED ring during TX, SPE warnings in short words, meter addresses on the settings page, meter On / Off in the dial menu, ZOOM page for the Flex TRX panadapter (span saved), the panadapter now follows tuning, tap to tune, menu Disconnect frees the UberSDR slot / Flex slice, Sleep works in Receiver mode, **OWRX Receiver** (fifth mode: OpenWebRX receivers, public list, Band row), audio before waterfall on every receiver, HTTPS OpenWebRX receivers, UberSDR tunnel uses the LAN at home, **SmartLink in the dial** (own TLS 1.2 client, radio picker in the menu, tested on the 6400) (2026-12-01); menus are rollers like madpsy's receiver picker (2026-11-27); tunes the Flex 6600; new animated screen, battery level (2026-11-24); HA page works on the board, settings save fixed; HA pages now come from HA labels; HA screens redesigned (list, prompt, dimmer, compass, lightning) with a shared view crate and a PNG renderer (2026-11-25); madpsy's UberSDR dial screen rebuilt full-screen in our firmware, tested with the real page; over Bluetooth too; UberSDR audio on the dial's own speaker; madpsy's menu (background, readout, brightness, haptics, screen saver, sleep, start-up choice) on the UberSDR and Flex screens; **Receiver mode**: the dial streams UberSDR over Wi-Fi itself, no page; mic test; **Flex TRX** (own Flex client: RX audio works, PTT + mic TX work but the audio is choppy, open) (2026-11-25)
 
 ---
 
@@ -18,6 +18,13 @@ JC3636K718C-I-Y1(RD). Hardware facts and sources: `docs/hardware.md`.
 
 ## Current state
 
+- **2026-12-20, install README:** a user on macOS hit three errors running the
+  installer (script and `.bin` downloaded separately into different folders;
+  script text pasted into zsh; the `.bin` dragged into Terminal) and took the
+  `.bin`'s zipper icon for a zip. `install/README.md` now has "Step by step on
+  a Mac (new to Terminal)" (repo Download ZIP, `cd` into `install`, run) and a
+  "Common mistakes" table; the top README points to it. Manoj mailed the user
+  the same steps.
 - Repo: https://github.com/vu2cpl/esp-rs (public since 2026-12-02, GPL-3.0-or-later, branch `master`).
 - `cargo build --release` is clean (one linker RWX warning, the same as the
   stock esp-generate template). App image 650 KB of an 8 MB slot.
