@@ -623,7 +623,7 @@ def main():
     if a.smartlink:
         tok = smartlink_login()
         if tok:
-            say("\nToken (paste it into the dial's setup page, SmartLink, Token):\n")
+            say("\nToken (paste it into the dial's setup page, SmartLink, Account token):\n")
             say(tok)
         return
 

@@ -307,6 +307,9 @@ does: no VPN needed, and any radio on the account (here the 6600, 6600M and
   up).
 - Some radios on the account may belong to other people: do not use TALK
   on them.
+- A site dial gets its token from `python3 install.py --smartlink`; the
+  steps, and what to do on "SmartLink: sign in again", are in the
+  [install README](install/README.md#smartlink-token-or-smartlink-sign-in-again).
 
 ## Start-up and the menu (after madpsy's UberSDR dial)
 
@@ -462,7 +465,8 @@ the prebuilt **site build** and the settings in one pass with esptool. The
 site build (`--features site`) has no Home Assistant page and no shack
 addresses; the meters stay off until switched on.
 New to Terminal on a Mac? The install README has a
-[step-by-step and the common mistakes](install/README.md#step-by-step-on-a-mac-new-to-terminal).
+[step-by-step and the common mistakes](install/README.md#step-by-step-on-a-mac-new-to-terminal), and how to get a
+[SmartLink token](install/README.md#smartlink-token-or-smartlink-sign-in-again).
 
 ## Firmware updates over Wi-Fi (since 2026-12-01, v0.2.0)
 

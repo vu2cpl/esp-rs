@@ -110,10 +110,43 @@ Other uses:
 | Command | Does |
 | --- | --- |
 | `python3 install.py --settings-only` | Rewrites only the settings; the firmware stays |
-| `python3 install.py --smartlink` | Signs in to SmartLink and prints the token for the setup page |
+| `python3 install.py --smartlink` | Signs in to SmartLink and prints the token for the setup page (see [SmartLink token](#smartlink-token-or-smartlink-sign-in-again)) |
 | `python3 install.py --save cfg.bin` | Writes the settings block (for 0x800000) to a file; flashes nothing |
 | `python3 install.py --ota DIAL_IP` | Updates a running dial over Wi-Fi |
 | `--port PORT` | Skips the port list |
+
+## SmartLink token (or "SmartLink: sign in again")
+
+The dial reaches a Flex over SmartLink with a token from your FlexRadio
+account, not with the password. Get the token on the Mac with `install.py`
+and paste it into the dial's setup page. Nothing is needed in SmartSDR or
+on the FlexRadio website.
+
+Do this when you skipped SmartLink at install time, or when the dial shows
+**SmartLink: sign in again** (FlexRadio refused the saved token) or
+**SmartLink: no token**.
+
+1. In Terminal, go to the install folder:
+   `cd ~/Downloads/esp-rs-master/install`
+2. Run `python3 install.py --smartlink`. It flashes nothing and changes no
+   settings.
+3. Type the e-mail and password of your FlexRadio (SmartLink) account, the
+   same login as in SmartSDR. The password goes to FlexRadio's sign-in
+   server only and is not saved.
+4. It prints a long token. Select all of it and copy it (Cmd+C).
+5. In Safari, open the dial's setup page: http://&lt;dial IP&gt;/ (the IP is on
+   the dial screen's bottom line; the Mac must be on the same Wi-Fi). Or
+   use the setup hotspot (see [Later changes](#later-changes)).
+6. In the **SmartLink** box: paste the token into **Account token**
+   (Cmd+V), choose **Auto**, and type the radio's name or serial in
+   **Radio** (blank = the account's first radio). Click **Save and
+   restart**.
+7. On the dial, on a Flex screen: menu → Network → **SmartLink radio** lists
+   the account's radios; tap yours.
+
+If you sign in to SmartSDR with Google or Apple instead of an e-mail and
+password, step 3 is refused ("Sign-in refused"): this sign-in works only
+with an e-mail and password account.
 
 ## Update a dial over Wi-Fi
 
